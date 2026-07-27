@@ -363,8 +363,13 @@ export class AnalysisRequestManager {
 
   public constructor(
     private readonly fetchImpl: typeof fetch,
-    private readonly createTimer: typeof setTimeout = setTimeout,
-    private readonly clearTimer: typeof clearTimeout = clearTimeout
+    private readonly createTimer: (
+      callback: () => void,
+      delay: number
+    ) => ReturnType<typeof setTimeout> = (callback, delay) => globalThis.setTimeout(callback, delay),
+    private readonly clearTimer: (
+      timeoutId: ReturnType<typeof setTimeout>
+    ) => void = (timeoutId) => globalThis.clearTimeout(timeoutId)
   ) {}
 
   public isRunning(): boolean {
@@ -404,6 +409,7 @@ export class AnalysisRequestManager {
     const timeout = this.createTimer(() => {
       controller.abort();
     }, input.timeoutMs);
+    let settledResult: AnalysisRunResult | null = null;
 
     try {
       const response = await this.fetchImpl(
@@ -432,24 +438,26 @@ export class AnalysisRequestManager {
       }
 
       if (!response.ok) {
-        return {
+        settledResult = {
           ok: false,
           rawResponse,
           durationMs: Date.now() - startedAt,
           error: createSafeErrorFromHttp(response.status, parsed)
         };
+        return settledResult;
       }
 
       if (!isDashboardSnapshot(parsed)) {
         throw new Error("INVALID_JSON");
       }
 
-      return {
+      settledResult = {
         ok: true,
         snapshot: parsed,
         rawResponse,
         durationMs: Date.now() - startedAt
       };
+      return settledResult;
     } catch (error) {
       const durationMs = Date.now() - startedAt;
       const abortedByTimeout = durationMs >= input.timeoutMs;
@@ -458,13 +466,28 @@ export class AnalysisRequestManager {
           ? createSafeErrorFromThrownValue(new Error("CLIENT_TIMEOUT"))
           : createSafeErrorFromThrownValue(error);
 
-      return {
+      settledResult = {
         ok: false,
         durationMs,
         error: normalizedError
       };
+      return settledResult;
     } finally {
-      this.clearTimer(timeout);
+      try {
+        this.clearTimer(timeout);
+      } catch {
+        if (!settledResult) {
+          settledResult = {
+            ok: false,
+            durationMs: Date.now() - startedAt,
+            error: {
+              title: "Analysis request failed.",
+              message:
+                "The browser could not complete the analysis request. Check connectivity or server diagnostics and try again."
+            }
+          };
+        }
+      }
       if (this.activeController === controller) {
         this.activeController = null;
       }

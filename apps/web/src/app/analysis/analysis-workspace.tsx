@@ -170,24 +170,32 @@ export default function AnalysisWorkspace(props: {
     setShowRawResponse(false);
     setRunModeLabel(mode);
     setSelectedTab("overview");
+    try {
+      const result = await manager.run({
+        mode,
+        timeoutMs: mode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS
+      });
 
-    const result = await manager.run({
-      mode,
-      timeoutMs: mode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS
-    });
+      setElapsedMs(result.durationMs);
 
-    setIsRunning(false);
-    setElapsedMs(result.durationMs);
+      if (result.ok) {
+        setSnapshot(result.snapshot);
+        setRawResponse(result.rawResponse);
+        return;
+      }
 
-    if (result.ok) {
-      setSnapshot(result.snapshot);
-      setRawResponse(result.rawResponse);
-      return;
-    }
-
-    setUiError(result.error);
-    if (result.rawResponse) {
-      setRawResponse(result.rawResponse);
+      setUiError(result.error);
+      if (result.rawResponse) {
+        setRawResponse(result.rawResponse);
+      }
+    } catch {
+      setUiError({
+        title: "Analysis request failed.",
+        message:
+          "The browser could not complete the analysis request. Check connectivity or server diagnostics and try again."
+      });
+    } finally {
+      setIsRunning(false);
     }
   }
 

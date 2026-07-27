@@ -190,6 +190,55 @@ describe("AnalysisRequestManager", () => {
       })
     );
     expect(result.ok).toBe(true);
+    expect(manager.isRunning()).toBe(false);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.snapshot.summary.capturedElements).toBe(24);
+    expect(result.snapshot.stageStatuses[0]?.status).toBe("COMPLETED");
+  });
+
+  it("works with browser-compatible timer invocation and does not get stuck after success", async () => {
+    const browserTimers = {
+      currentId: 0,
+      ids: new Set<number>(),
+      setTimeout(this: { currentId: number; ids: Set<number> }, callback: () => void) {
+        this.currentId += 1;
+        const id = this.currentId;
+        this.ids.add(id);
+        void callback;
+        return id;
+      },
+      clearTimeout(this: { ids: Set<number> }, id: number) {
+        if (this !== browserTimers) {
+          throw new TypeError("Illegal invocation");
+        }
+        this.ids.delete(id);
+      }
+    };
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(createSnapshot()), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json"
+        }
+      })
+    );
+    const manager = new AnalysisRequestManager(
+      fetchMock as typeof fetch,
+      (callback, _delay) => browserTimers.setTimeout(callback),
+      (timeoutId) => browserTimers.clearTimeout(timeoutId as number)
+    );
+
+    const result = await manager.run({
+      mode: "fixture",
+      timeoutMs: 1000
+    });
+
+    expect(result.ok).toBe(true);
+    expect(manager.isRunning()).toBe(false);
+    expect(browserTimers.ids.size).toBe(0);
   });
 
   it("prevents duplicate requests while one is already active", async () => {
@@ -221,6 +270,7 @@ describe("AnalysisRequestManager", () => {
     expect(secondRun.error.title).toBe("Analysis already running.");
     manager.cancel();
     await firstRun;
+    expect(manager.isRunning()).toBe(false);
   });
 
   it("cancels the active browser request", async () => {
@@ -247,6 +297,7 @@ describe("AnalysisRequestManager", () => {
     }
 
     expect(result.error.title).toBe("Analysis request cancelled.");
+    expect(manager.isRunning()).toBe(false);
   });
 
   it("shows a safe empty-response error state", async () => {
@@ -271,5 +322,51 @@ describe("AnalysisRequestManager", () => {
     }
 
     expect(result.error.message).toContain("connection ended before a complete response was received");
+    expect(manager.isRunning()).toBe(false);
+  });
+
+  it("handles invalid JSON safely and clears the running state", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response("{not-json", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json"
+        }
+      })
+    );
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+
+    const result = await manager.run({
+      mode: "fixture",
+      timeoutMs: 1000
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.title).toBe("Analysis response was invalid.");
+    expect(manager.isRunning()).toBe(false);
+  });
+
+  it("clears the running state and returns a safe error when fetch throws unexpectedly", async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError("Illegal invocation");
+    });
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+
+    const result = await manager.run({
+      mode: "fixture",
+      timeoutMs: 1000
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.title).toBe("Analysis request failed.");
+    expect(manager.isRunning()).toBe(false);
   });
 });
