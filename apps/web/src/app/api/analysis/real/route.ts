@@ -1,0 +1,73 @@
+import { NextResponse } from "next/server";
+
+import {
+  getRealDashboardSnapshot,
+  prepareRealModeExecution,
+  type RealAnalysisInput
+} from "../../../../lib/analysis-dashboard";
+
+export const dynamic = "force-dynamic";
+
+const parseInteger = (value: string | null): number | undefined => {
+  if (value === null) {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+};
+
+const resolveOverridesFromRequest = (
+  request: Request
+): Partial<RealAnalysisInput> => {
+  const url = new URL(request.url);
+  const projectId = url.searchParams.get("projectId");
+  const productId = url.searchParams.get("productId");
+  const productionUrl = url.searchParams.get("productionUrl");
+  const figmaFileKey = url.searchParams.get("figmaFileKey");
+  const viewportWidth = parseInteger(url.searchParams.get("viewportWidth"));
+  const viewportHeight = parseInteger(url.searchParams.get("viewportHeight"));
+  const authenticationReferenceId =
+    url.searchParams.get("authenticationReferenceId");
+
+  return {
+    ...(projectId ? { projectId } : {}),
+    ...(productId ? { productId } : {}),
+    ...(productionUrl ? { productionUrl } : {}),
+    ...(figmaFileKey ? { figmaFileKey } : {}),
+    ...(typeof viewportWidth === "number" ? { viewportWidth } : {}),
+    ...(typeof viewportHeight === "number" ? { viewportHeight } : {}),
+    ...(authenticationReferenceId ? { authenticationReferenceId } : {})
+  };
+};
+
+export async function GET(request: Request): Promise<NextResponse> {
+  const preparation = await prepareRealModeExecution(
+    resolveOverridesFromRequest(request)
+  );
+
+  if (!preparation.preflight.ready) {
+    return NextResponse.json(
+      {
+        error: "Real-mode preflight failed.",
+        checks: preparation.preflight.checks
+      },
+      { status: 412 }
+    );
+  }
+
+  try {
+    const snapshot = await getRealDashboardSnapshot(preparation.input);
+    return NextResponse.json(snapshot);
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Real analysis failed."
+      },
+      { status: 500 }
+    );
+  }
+}

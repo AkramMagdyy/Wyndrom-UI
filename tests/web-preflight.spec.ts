@@ -1,5 +1,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { validateFigmaSourceAccess as ValidateFigmaSourceAccess } from "../apps/web/src/lib/analysis-dashboard";
+import type {
+  getRealModePreflightReport as GetRealModePreflightReport,
+  prepareRealModeExecution as PrepareRealModeExecution,
+  resolveRealInputFromEnvironment as ResolveRealInputFromEnvironment,
+  validateFigmaSourceAccess as ValidateFigmaSourceAccess
+} from "../apps/web/src/lib/analysis-dashboard";
 
 vi.mock("server-only", () => ({}));
 
@@ -12,15 +17,25 @@ const createJsonResponse = (status: number, body: unknown): Response =>
   });
 
 let validateFigmaSourceAccess: typeof ValidateFigmaSourceAccess;
+let resolveRealInputFromEnvironment: typeof ResolveRealInputFromEnvironment;
+let getRealModePreflightReport: typeof GetRealModePreflightReport;
+let prepareRealModeExecution: typeof PrepareRealModeExecution;
+const originalEnv = { ...process.env };
 
 beforeAll(async () => {
-  ({ validateFigmaSourceAccess } = await import("../apps/web/src/lib/analysis-dashboard"));
+  ({
+    validateFigmaSourceAccess,
+    resolveRealInputFromEnvironment,
+    getRealModePreflightReport,
+    prepareRealModeExecution
+  } = await import("../apps/web/src/lib/analysis-dashboard"));
 });
 
 describe("web preflight Figma access", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    process.env = { ...originalEnv };
   });
 
   it("marks Figma source access as pass on HTTP 200", async () => {
@@ -65,5 +80,75 @@ describe("web preflight Figma access", () => {
     expect(check.detail).toContain("category: figma_source_access");
     expect(check.detail).toContain("retryable: no");
     expect(check.detail).not.toContain("top-secret-token");
+  });
+
+  it("resolves identical real-mode configuration for preflight and execution", async () => {
+    process.env.WYNDROM_TEST_PROJECT_ID = "project_prod_dashboard";
+    process.env.WYNDROM_TEST_PRODUCT_ID = "product_prod_dashboard";
+    process.env.WYNDROM_TEST_PRODUCTION_URL = "https://example.com/dashboard";
+    process.env.WYNDROM_TEST_VIEWPORT_WIDTH = "1600";
+    process.env.WYNDROM_TEST_VIEWPORT_HEIGHT = "900";
+    process.env.WYNDROM_TEST_FIGMA_FILE_KEY = "FileKey123";
+    process.env.WYNDROM_TEST_AUTH_REFERENCE_ID = "vault://auth/reference";
+    process.env.FIGMA_ACCESS_TOKEN = "top-secret-token";
+    process.env.ANALYSIS_ALLOW_REAL_MODE = "true";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+
+        if (url === "https://example.com/dashboard") {
+          return createJsonResponse(200, {});
+        }
+
+        if (url === "https://api.figma.com/v1/files/FileKey123?depth=1") {
+          return createJsonResponse(200, { name: "Design system" });
+        }
+
+        throw new Error(`Unexpected request: ${url}`);
+      })
+    );
+
+    const resolvedInput = resolveRealInputFromEnvironment();
+    const preparation = await prepareRealModeExecution();
+    const preflight = await getRealModePreflightReport();
+
+    expect(resolvedInput).toEqual(preparation.input);
+    expect(resolvedInput).toMatchObject({
+      projectId: "project_prod_dashboard",
+      productId: "product_prod_dashboard",
+      productionUrl: "https://example.com/dashboard",
+      figmaFileKey: "FileKey123",
+      viewportWidth: 1600,
+      viewportHeight: 900,
+      authenticationReferenceId: "vault://auth/reference"
+    });
+    expect(preparation.preflight.ready).toBe(true);
+    expect(preparation.preflight.resolvedInput).toEqual({
+      projectId: "project_prod_dashboard",
+      productId: "product_prod_dashboard",
+      productionUrl: "https://example.com/dashboard",
+      figmaFileKey: "FileKey123",
+      viewportWidth: 1600,
+      viewportHeight: 900,
+      authenticationReferenceConfigured: true
+    });
+    expect(preflight.resolvedInput).toEqual(preparation.preflight.resolvedInput);
+  });
+
+  it("does not fall back to localhost or fixture identifiers in real-mode resolution", () => {
+    delete process.env.WYNDROM_TEST_PROJECT_ID;
+    delete process.env.WYNDROM_TEST_PRODUCT_ID;
+    delete process.env.WYNDROM_TEST_PRODUCTION_URL;
+    delete process.env.ANALYSIS_PROJECT_ID;
+    delete process.env.ANALYSIS_PRODUCT_ID;
+    delete process.env.ANALYSIS_PRODUCTION_URL;
+
+    const resolvedInput = resolveRealInputFromEnvironment();
+
+    expect(resolvedInput.projectId).not.toBe("project_localhostweb");
+    expect(resolvedInput.productId).not.toBe("product_localhostweb");
+    expect(resolvedInput.productionUrl).not.toBe("http://127.0.0.1:4017");
   });
 });

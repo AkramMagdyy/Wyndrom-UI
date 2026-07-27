@@ -64,6 +64,11 @@ export interface RealModePreflightReport {
   };
 }
 
+export interface RealModeExecutionPreparation {
+  input: RealAnalysisInput;
+  preflight: RealModePreflightReport;
+}
+
 const DEFAULT_REAL_VIEWPORT = {
   width: 1440,
   height: 900
@@ -85,6 +90,14 @@ const parsePositiveInteger = (
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
+const tryParseUrl = (value: string): URL | null => {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+};
+
 const resolveRealAnalysisInput = (
   overrides: Partial<RealAnalysisInput> = {}
 ): RealAnalysisInput => {
@@ -92,7 +105,7 @@ const resolveRealAnalysisInput = (
     overrides.productionUrl ??
     process.env.WYNDROM_TEST_PRODUCTION_URL ??
     process.env.ANALYSIS_PRODUCTION_URL ??
-    "http://127.0.0.1:4017";
+    "";
   const figmaFileKey =
     overrides.figmaFileKey ??
     process.env.WYNDROM_TEST_FIGMA_FILE_KEY ??
@@ -108,12 +121,12 @@ const resolveRealAnalysisInput = (
       overrides.projectId ??
       process.env.WYNDROM_TEST_PROJECT_ID ??
       process.env.ANALYSIS_PROJECT_ID ??
-      "project_realwebtest",
+      "",
     productId:
       overrides.productId ??
       process.env.WYNDROM_TEST_PRODUCT_ID ??
       process.env.ANALYSIS_PRODUCT_ID ??
-      "product_realwebtest",
+      "",
     productionUrl,
     figmaFileKey,
     viewportWidth:
@@ -133,7 +146,7 @@ const resolveRealAnalysisInput = (
 };
 
 const getResolvedConfigEnv = (productionUrl: string) => {
-  const hostname = new URL(productionUrl).hostname;
+  const hostname = tryParseUrl(productionUrl)?.hostname ?? "";
   return {
     ...createConfig(),
     ANALYSIS_ALLOW_REAL_MODE:
@@ -348,16 +361,16 @@ export const getRealDashboardSnapshot = async (
   return toDashboardSnapshot(result.value);
 };
 
-export const getRealModePreflightReport = async (
-  overrides: Partial<RealAnalysisInput> = {}
+const buildRealModePreflightReport = async (
+  input: RealAnalysisInput
 ): Promise<RealModePreflightReport> => {
   const [{ parseConfig }] = await Promise.all([
     import("../../../../dist/packages/shared-types/src/index.js")
   ]);
-  const input = resolveRealAnalysisInput(overrides);
   const resolvedEnv = getResolvedConfigEnv(input.productionUrl);
   const config = parseConfig(resolvedEnv);
   const checks: PreflightCheck[] = [];
+  const parsedProductionUrl = tryParseUrl(input.productionUrl);
 
   checks.push({
     name: "Real mode enabled",
@@ -368,7 +381,10 @@ export const getRealModePreflightReport = async (
   });
 
   try {
-    new URL(input.productionUrl);
+    if (!parsedProductionUrl) {
+      throw new Error("invalid-url");
+    }
+
     checks.push({
       name: "Production URL",
       status: "pass",
@@ -378,11 +394,29 @@ export const getRealModePreflightReport = async (
     checks.push({
       name: "Production URL",
       status: "fail",
-      detail: "The configured production URL is invalid."
+      detail: input.productionUrl
+        ? "The configured production URL is invalid."
+        : "WYNDROM_TEST_PRODUCTION_URL is missing from the local environment."
     });
   }
 
-  if (input.productionUrl) {
+  checks.push({
+    name: "Project ID",
+    status: input.projectId ? "pass" : "fail",
+    detail: input.projectId
+      ? "A real-mode project ID is configured."
+      : "WYNDROM_TEST_PROJECT_ID is missing from the local environment."
+  });
+
+  checks.push({
+    name: "Product ID",
+    status: input.productId ? "pass" : "fail",
+    detail: input.productId
+      ? "A real-mode product ID is configured."
+      : "WYNDROM_TEST_PRODUCT_ID is missing from the local environment."
+  });
+
+  if (parsedProductionUrl) {
     try {
       const response = await fetch(input.productionUrl, {
         method: "HEAD",
@@ -404,15 +438,18 @@ export const getRealModePreflightReport = async (
     }
   }
 
-  const hostname = new URL(input.productionUrl).hostname;
   checks.push({
     name: "Network policy",
     status:
-      !isPrivateHost(hostname) || config.browserCapture.allowPrivateNetworks
+      !parsedProductionUrl ||
+      !isPrivateHost(parsedProductionUrl.hostname) ||
+      config.browserCapture.allowPrivateNetworks
         ? "pass"
         : "fail",
     detail:
-      !isPrivateHost(hostname) || config.browserCapture.allowPrivateNetworks
+      !parsedProductionUrl ||
+      !isPrivateHost(parsedProductionUrl.hostname) ||
+      config.browserCapture.allowPrivateNetworks
         ? "Network policy permits the configured target."
         : "The current capture policy blocks private or loopback hosts."
   });
@@ -495,6 +532,22 @@ export const getRealModePreflightReport = async (
     }
   };
 };
+
+export const prepareRealModeExecution = async (
+  overrides: Partial<RealAnalysisInput> = {}
+): Promise<RealModeExecutionPreparation> => {
+  const input = resolveRealAnalysisInput(overrides);
+
+  return {
+    input,
+    preflight: await buildRealModePreflightReport(input)
+  };
+};
+
+export const getRealModePreflightReport = async (
+  overrides: Partial<RealAnalysisInput> = {}
+): Promise<RealModePreflightReport> =>
+  (await prepareRealModeExecution(overrides)).preflight;
 
 export const resolveRealInputFromEnvironment = (
   overrides: Partial<RealAnalysisInput> = {}
