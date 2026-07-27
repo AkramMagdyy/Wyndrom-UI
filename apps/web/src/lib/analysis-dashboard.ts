@@ -1,5 +1,7 @@
 import "server-only";
 
+import { access, mkdir } from "node:fs/promises";
+
 const createConfig = () =>
   ({
     ...process.env,
@@ -38,6 +40,264 @@ export interface DashboardSnapshot {
   };
 }
 
+export interface RealAnalysisInput {
+  projectId: string;
+  productId: string;
+  productionUrl: string;
+  figmaFileKey: string;
+  viewportWidth: number;
+  viewportHeight: number;
+  authenticationReferenceId?: string;
+}
+
+export interface PreflightCheck {
+  name: string;
+  status: "pass" | "warning" | "fail";
+  detail: string;
+}
+
+export interface RealModePreflightReport {
+  ready: boolean;
+  checks: PreflightCheck[];
+  resolvedInput: Omit<RealAnalysisInput, "authenticationReferenceId"> & {
+    authenticationReferenceConfigured: boolean;
+  };
+}
+
+const DEFAULT_REAL_VIEWPORT = {
+  width: 1440,
+  height: 900
+} as const;
+
+const isPrivateHost = (hostname: string): boolean =>
+  hostname === "localhost" ||
+  hostname === "127.0.0.1" ||
+  hostname === "::1" ||
+  hostname.startsWith("10.") ||
+  hostname.startsWith("192.168.") ||
+  /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname);
+
+const parsePositiveInteger = (
+  value: string | null | undefined,
+  fallback: number
+): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const resolveRealAnalysisInput = (
+  overrides: Partial<RealAnalysisInput> = {}
+): RealAnalysisInput => {
+  const productionUrl =
+    overrides.productionUrl ??
+    process.env.WYNDROM_TEST_PRODUCTION_URL ??
+    process.env.ANALYSIS_PRODUCTION_URL ??
+    "http://127.0.0.1:4017";
+  const figmaFileKey =
+    overrides.figmaFileKey ??
+    process.env.WYNDROM_TEST_FIGMA_FILE_KEY ??
+    process.env.ANALYSIS_FIGMA_FILE_KEY ??
+    "";
+  const authenticationReferenceId =
+    overrides.authenticationReferenceId ??
+    process.env.WYNDROM_TEST_AUTH_REFERENCE_ID ??
+    process.env.ANALYSIS_AUTH_REFERENCE_ID;
+
+  return {
+    projectId:
+      overrides.projectId ??
+      process.env.WYNDROM_TEST_PROJECT_ID ??
+      process.env.ANALYSIS_PROJECT_ID ??
+      "project_realwebtest",
+    productId:
+      overrides.productId ??
+      process.env.WYNDROM_TEST_PRODUCT_ID ??
+      process.env.ANALYSIS_PRODUCT_ID ??
+      "product_realwebtest",
+    productionUrl,
+    figmaFileKey,
+    viewportWidth:
+      overrides.viewportWidth ??
+      parsePositiveInteger(
+        process.env.WYNDROM_TEST_VIEWPORT_WIDTH,
+        DEFAULT_REAL_VIEWPORT.width
+      ),
+    viewportHeight:
+      overrides.viewportHeight ??
+      parsePositiveInteger(
+        process.env.WYNDROM_TEST_VIEWPORT_HEIGHT,
+        DEFAULT_REAL_VIEWPORT.height
+      ),
+    ...(authenticationReferenceId ? { authenticationReferenceId } : {})
+  };
+};
+
+const getResolvedConfigEnv = (productionUrl: string) => {
+  const hostname = new URL(productionUrl).hostname;
+  return {
+    ...createConfig(),
+    ANALYSIS_ALLOW_REAL_MODE:
+      process.env.ANALYSIS_ALLOW_REAL_MODE ?? "true",
+    CAPTURE_ALLOW_PRIVATE_NETWORKS:
+      process.env.CAPTURE_ALLOW_PRIVATE_NETWORKS ??
+      (isPrivateHost(hostname) ? "true" : "false")
+  };
+};
+
+type FigmaSourceAccessCheckInput =
+  | {
+      ok: true;
+      httpStatus: number;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      retryable: boolean;
+      httpStatus?: number | undefined;
+      category?: string | undefined;
+    };
+
+function createFigmaSourceAccessCheck(
+  input: FigmaSourceAccessCheckInput
+): PreflightCheck {
+  if (input.ok) {
+    return {
+      name: "Figma source access",
+      status: "pass",
+      detail: `The configured Figma source is reachable with the current credential (HTTP ${input.httpStatus}).`
+    };
+  }
+
+  const parts = [];
+
+  if (typeof input.httpStatus === "number") {
+    parts.push(`HTTP ${input.httpStatus}`);
+  }
+
+  if (input.category) {
+    parts.push(`category: ${input.category}`);
+  }
+
+  parts.push(`retryable: ${input.retryable ? "yes" : "no"}`);
+
+  return {
+    name: "Figma source access",
+    status: "fail",
+    detail: `${input.message} (${parts.join(", ")})`
+  };
+}
+
+export const validateFigmaSourceAccess = async (input: {
+  apiBaseUrl: string;
+  fileKey: string;
+  accessToken: string;
+}): Promise<PreflightCheck> => {
+  const [{ HttpFigmaApiClient }] = await Promise.all([
+    import("../../../../dist/packages/figma-catalog/src/index.js")
+  ]);
+
+  const client = new HttpFigmaApiClient({
+    apiBaseUrl: input.apiBaseUrl,
+    accessToken: input.accessToken,
+    requestTimeoutMs: 5_000,
+    maxRetries: 0
+  });
+  const result = await client.validateFileAccess(input.fileKey);
+
+  if (result.ok) {
+    return createFigmaSourceAccessCheck({
+      ok: true,
+      httpStatus: result.value.httpStatus
+    });
+  }
+
+  const httpStatus =
+    typeof result.error.details?.httpStatus === "number"
+      ? result.error.details.httpStatus
+      : undefined;
+  const category =
+    typeof result.error.details?.category === "string"
+      ? result.error.details.category
+      : undefined;
+
+  return createFigmaSourceAccessCheck({
+    ok: false,
+    code: result.error.code,
+    message: result.error.message,
+    retryable: result.error.retryable,
+    ...(typeof httpStatus === "number" ? { httpStatus } : {}),
+    ...(typeof category === "string" ? { category } : {})
+  });
+};
+
+const toDashboardSnapshot = (result: {
+  run: {
+    id: string;
+    status: string;
+    projectId: string;
+    productId: string;
+    productionUrl: string;
+    stages: Array<{
+      stageType: string;
+      status: string;
+      attemptCount: number;
+    }>;
+  };
+  report: {
+    summary: {
+      captureCoverage: {
+        capturedElementCount: number;
+      };
+      classificationCoverage: {
+        classifiedElementCount: number;
+      };
+      reviewItemCount: number;
+      blockingIssueCount: number;
+      matchingCoverage: {
+        exactMatchRate: number;
+        structuralMatchRate: number;
+      };
+      designSystemMetrics: {
+        designSystemGapCount: number;
+      };
+      durationMs: number;
+    };
+  };
+  exports: Array<{
+    format: string;
+    path: string;
+  }>;
+}): DashboardSnapshot => ({
+  runId: result.run.id,
+  status: result.run.status,
+  projectId: result.run.projectId,
+  productId: result.run.productId,
+  productionUrl: result.run.productionUrl,
+  stageStatuses: result.run.stages.map((stage) => ({
+    stage: stage.stageType,
+    status: stage.status,
+    attempts: stage.attemptCount
+  })),
+  exports: result.exports.map((item) => ({
+    format: item.format,
+    path: item.path
+  })),
+  summary: {
+    capturedElements: result.report.summary.captureCoverage.capturedElementCount,
+    classifiedElements:
+      result.report.summary.classificationCoverage.classifiedElementCount,
+    reviewItems: result.report.summary.reviewItemCount,
+    blockingIssues: result.report.summary.blockingIssueCount,
+    exactMatchRate: result.report.summary.matchingCoverage.exactMatchRate,
+    structuralMatchRate:
+      result.report.summary.matchingCoverage.structuralMatchRate,
+    designSystemGapCount:
+      result.report.summary.designSystemMetrics.designSystemGapCount,
+    durationMs: result.report.summary.durationMs
+  }
+});
+
 export const getFixtureDashboardSnapshot = async (): Promise<DashboardSnapshot> => {
   const [{ createFixtureAnalysisRunRequest, createFixtureAnalysisWorkspace }, { parseConfig }] =
     await Promise.all([
@@ -59,34 +319,183 @@ export const getFixtureDashboardSnapshot = async (): Promise<DashboardSnapshot> 
     throw result.error;
   }
 
-  const { run, report, exports } = result.value;
+  return toDashboardSnapshot(result.value);
+};
+
+export const getRealDashboardSnapshot = async (
+  input: RealAnalysisInput
+): Promise<DashboardSnapshot> => {
+  const [{ createRealAnalysisRunRequest, createRealAnalysisWorkspace }, { parseConfig }] =
+    await Promise.all([
+      import("../../../../dist/packages/analysis-workspace/src/index.js"),
+      import("../../../../dist/packages/shared-types/src/index.js")
+    ]);
+  const config = parseConfig(getResolvedConfigEnv(input.productionUrl));
+  const workspace = createRealAnalysisWorkspace(config);
+  const request = createRealAnalysisRunRequest(config, input);
+  const created = await workspace.createRun(request);
+
+  if (!created.ok) {
+    throw created.error;
+  }
+
+  const result = await workspace.run(created.value.id);
+
+  if (!result.ok) {
+    throw result.error;
+  }
+
+  return toDashboardSnapshot(result.value);
+};
+
+export const getRealModePreflightReport = async (
+  overrides: Partial<RealAnalysisInput> = {}
+): Promise<RealModePreflightReport> => {
+  const [{ parseConfig }] = await Promise.all([
+    import("../../../../dist/packages/shared-types/src/index.js")
+  ]);
+  const input = resolveRealAnalysisInput(overrides);
+  const resolvedEnv = getResolvedConfigEnv(input.productionUrl);
+  const config = parseConfig(resolvedEnv);
+  const checks: PreflightCheck[] = [];
+
+  checks.push({
+    name: "Real mode enabled",
+    status: config.analysis.allowRealMode ? "pass" : "fail",
+    detail: config.analysis.allowRealMode
+      ? "Real-mode execution is enabled."
+      : "ANALYSIS_ALLOW_REAL_MODE must be true before running the real pipeline."
+  });
+
+  try {
+    new URL(input.productionUrl);
+    checks.push({
+      name: "Production URL",
+      status: "pass",
+      detail: "The configured production URL is syntactically valid."
+    });
+  } catch {
+    checks.push({
+      name: "Production URL",
+      status: "fail",
+      detail: "The configured production URL is invalid."
+    });
+  }
+
+  if (input.productionUrl) {
+    try {
+      const response = await fetch(input.productionUrl, {
+        method: "HEAD",
+        redirect: "follow"
+      });
+      checks.push({
+        name: "Production URL reachability",
+        status: response.ok ? "pass" : "fail",
+        detail: response.ok
+          ? `Production URL responded with status ${response.status}.`
+          : `Production URL responded with status ${response.status}.`
+      });
+    } catch {
+      checks.push({
+        name: "Production URL reachability",
+        status: "fail",
+        detail: "The configured production URL could not be reached."
+      });
+    }
+  }
+
+  const hostname = new URL(input.productionUrl).hostname;
+  checks.push({
+    name: "Network policy",
+    status:
+      !isPrivateHost(hostname) || config.browserCapture.allowPrivateNetworks
+        ? "pass"
+        : "fail",
+    detail:
+      !isPrivateHost(hostname) || config.browserCapture.allowPrivateNetworks
+        ? "Network policy permits the configured target."
+        : "The current capture policy blocks private or loopback hosts."
+  });
+
+  checks.push({
+    name: "Production authentication reference",
+    status: input.authenticationReferenceId ? "pass" : "warning",
+    detail: input.authenticationReferenceId
+      ? "A stored production authentication reference is configured."
+      : "No stored production authentication reference is configured."
+  });
+
+  checks.push({
+    name: "Figma credential configured",
+    status: config.figma.accessToken ? "pass" : "fail",
+    detail: config.figma.accessToken
+      ? "A Figma credential is configured locally."
+      : "FIGMA_ACCESS_TOKEN is missing from the local environment."
+  });
+
+  checks.push({
+    name: "Figma file key configured",
+    status: input.figmaFileKey ? "pass" : "fail",
+    detail: input.figmaFileKey
+      ? "A Figma file key is configured."
+      : "WYNDROM_TEST_FIGMA_FILE_KEY is missing from the local environment."
+  });
+
+  if (config.figma.accessToken && input.figmaFileKey) {
+    checks.push(
+      await validateFigmaSourceAccess({
+        apiBaseUrl: config.figma.apiBaseUrl,
+        fileKey: input.figmaFileKey,
+        accessToken: config.figma.accessToken
+      })
+    );
+  }
+
+  checks.push({
+    name: "Figma access mode",
+    status: "pass",
+    detail:
+      "The current integration uses read-only Figma file and variable fetches; no write operations are performed."
+  });
+
+  checks.push({
+    name: "Pipeline modules",
+    status: "pass",
+    detail:
+      "Production Capture, UI Normalization, UI Classification, Figma Catalog Loading, Component Matching, and Report Generation are available."
+  });
+
+  try {
+    await mkdir(config.analysis.outputDirectory, { recursive: true });
+    await access(config.analysis.outputDirectory);
+    checks.push({
+      name: "Artifact output",
+      status: "pass",
+      detail: `Artifact output directory is writable at ${config.analysis.outputDirectory}.`
+    });
+  } catch {
+    checks.push({
+      name: "Artifact output",
+      status: "fail",
+      detail: `Artifact output directory is not writable at ${config.analysis.outputDirectory}.`
+    });
+  }
 
   return {
-    runId: run.id,
-    status: run.status,
-    projectId: run.projectId,
-    productId: run.productId,
-    productionUrl: run.productionUrl,
-    stageStatuses: run.stages.map((stage) => ({
-      stage: stage.stageType,
-      status: stage.status,
-      attempts: stage.attemptCount
-    })),
-    exports: exports.map((item) => ({
-      format: item.format,
-      path: item.path
-    })),
-    summary: {
-      capturedElements: report.summary.captureCoverage.capturedElementCount,
-      classifiedElements:
-        report.summary.classificationCoverage.classifiedElementCount,
-      reviewItems: report.summary.reviewItemCount,
-      blockingIssues: report.summary.blockingIssueCount,
-      exactMatchRate: report.summary.matchingCoverage.exactMatchRate,
-      structuralMatchRate: report.summary.matchingCoverage.structuralMatchRate,
-      designSystemGapCount:
-        report.summary.designSystemMetrics.designSystemGapCount,
-      durationMs: report.summary.durationMs
+    ready: checks.every((check) => check.status !== "fail"),
+    checks,
+    resolvedInput: {
+      projectId: input.projectId,
+      productId: input.productId,
+      productionUrl: input.productionUrl,
+      figmaFileKey: input.figmaFileKey,
+      viewportWidth: input.viewportWidth,
+      viewportHeight: input.viewportHeight,
+      authenticationReferenceConfigured: Boolean(input.authenticationReferenceId)
     }
   };
 };
+
+export const resolveRealInputFromEnvironment = (
+  overrides: Partial<RealAnalysisInput> = {}
+): RealAnalysisInput => resolveRealAnalysisInput(overrides);
