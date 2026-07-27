@@ -1,0 +1,32 @@
+import { randomUUID } from "node:crypto";
+
+const ENTITY_PREFIXES = [
+  "project",
+  "product",
+  "capture_request",
+  "capture",
+  "asset",
+  "element",
+  "normalized_page",
+  "normalized_element",
+  "catalog",
+  "match",
+  "review",
+  "reconstruction",
+  "validation",
+  "job",
+  "audit",
+  "decision"
+] as const;
+
+export type EntityPrefix = (typeof ENTITY_PREFIXES)[number];
+
+export type StableId = `${EntityPrefix}_${string}`;
+
+export const createStableId = (
+  prefix: EntityPrefix,
+  seed: string = randomUUID().replace(/-/g, "")
+): StableId => `${prefix}_${seed}`;
+
+export const isStableId = (value: string): value is StableId =>
+  ENTITY_PREFIXES.some((prefix) => value.startsWith(`${prefix}_`));

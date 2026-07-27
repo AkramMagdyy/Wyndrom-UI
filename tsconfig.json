@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "useUnknownInCatchVariables": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@wyndrom/analyzer": ["apps/analyzer/src/index.ts"],
+      "@wyndrom/browser-capture": ["packages/browser-capture/src/index.ts"],
+      "@wyndrom/component-matcher": ["packages/component-matcher/src/index.ts"],
+      "@wyndrom/design-system-governance": ["packages/design-system-governance/src/index.ts"],
+      "@wyndrom/figma-catalog": ["packages/figma-catalog/src/index.ts"],
+      "@wyndrom/persistence": ["packages/persistence/src/index.ts"],
+      "@wyndrom/production-model": ["packages/production-model/src/index.ts"],
+      "@wyndrom/reconstruction-engine": ["packages/reconstruction-engine/src/index.ts"],
+      "@wyndrom/shared-types": ["packages/shared-types/src/index.ts"],
+      "@wyndrom/ui-classifier": ["packages/ui-classifier/src/index.ts"],
+      "@wyndrom/validation-engine": ["packages/validation-engine/src/index.ts"]
+    }
+  },
+  "include": ["apps/**/*.ts", "packages/**/*.ts", "tests/**/*.ts"]
+}

@@ -1,0 +1,113 @@
+import { z } from "zod";
+
+import { DomainError } from "./errors.js";
+
+const booleanFromEnv = z
+  .enum(["true", "false"])
+  .transform((value) => value === "true");
+
+export const AppConfigSchema = z.object({
+  environment: z.object({
+    nodeEnv: z.enum(["development", "test", "production"]).default("development")
+  }),
+  logging: z.object({
+    level: z.enum(["debug", "info", "warn", "error"]).default("info"),
+    redactProductionText: z.boolean().default(true)
+  }),
+  persistence: z.object({
+    driver: z.enum(["memory"]).default("memory")
+  }),
+  browserCapture: z.object({
+    defaultTimeoutMs: z.number().int().positive().default(15000),
+    defaultWaitStrategy: z
+      .enum(["load", "domcontentloaded", "networkidle"])
+      .default("networkidle")
+  }),
+  figma: z.object({
+    apiBaseUrl: z.url().default("https://api.figma.com"),
+    accessToken: z.string().optional(),
+    fileKey: z.string().optional()
+  }),
+  ai: z.object({
+    provider: z.string().default("disabled"),
+    model: z.string().optional()
+  }),
+  featureFlags: z.object({
+    enableFixtureCapture: z.boolean().default(true),
+    enableFixtureFigmaCatalog: z.boolean().default(true)
+  }),
+  security: z.object({
+    sensitiveQueryParams: z.array(z.string()).default(["token", "auth", "password", "session"])
+  }),
+  artifactStorage: z.object({
+    directory: z.string().default(".artifacts")
+  }),
+  jobProcessing: z.object({
+    maxRetries: z.number().int().min(0).default(2)
+  })
+});
+
+export type AppConfig = z.infer<typeof AppConfigSchema>;
+
+export const parseConfig = (
+  env: Record<string, string | undefined>
+): AppConfig => {
+  const parsed = AppConfigSchema.safeParse({
+    environment: {
+      nodeEnv: env.NODE_ENV
+    },
+    logging: {
+      level: env.LOG_LEVEL,
+      redactProductionText: env.LOG_REDACT_PRODUCTION_TEXT
+        ? booleanFromEnv.parse(env.LOG_REDACT_PRODUCTION_TEXT)
+        : undefined
+    },
+    persistence: {
+      driver: env.PERSISTENCE_DRIVER
+    },
+    browserCapture: {
+      defaultTimeoutMs: env.CAPTURE_DEFAULT_TIMEOUT_MS
+        ? Number(env.CAPTURE_DEFAULT_TIMEOUT_MS)
+        : undefined,
+      defaultWaitStrategy: env.CAPTURE_DEFAULT_WAIT_STRATEGY
+    },
+    figma: {
+      apiBaseUrl: env.FIGMA_API_BASE_URL,
+      accessToken: env.FIGMA_ACCESS_TOKEN || undefined,
+      fileKey: env.FIGMA_FILE_KEY || undefined
+    },
+    ai: {
+      provider: env.AI_PROVIDER,
+      model: env.AI_MODEL || undefined
+    },
+    featureFlags: {
+      enableFixtureCapture: env.FEATURE_ENABLE_FIXTURE_CAPTURE
+        ? booleanFromEnv.parse(env.FEATURE_ENABLE_FIXTURE_CAPTURE)
+        : undefined,
+      enableFixtureFigmaCatalog: env.FEATURE_ENABLE_FIXTURE_FIGMA_CATALOG
+        ? booleanFromEnv.parse(env.FEATURE_ENABLE_FIXTURE_FIGMA_CATALOG)
+        : undefined
+    },
+    security: {
+      sensitiveQueryParams: env.SECURITY_REDACT_QUERY_PARAMS?.split(",").filter(Boolean)
+    },
+    artifactStorage: {
+      directory: env.CAPTURE_ARTIFACT_DIRECTORY
+    },
+    jobProcessing: {
+      maxRetries: env.JOB_MAX_RETRIES ? Number(env.JOB_MAX_RETRIES) : undefined
+    }
+  });
+
+  if (!parsed.success) {
+    throw new DomainError({
+      code: "CONFIGURATION_ERROR",
+      message: "Invalid application configuration.",
+      details: {
+        issues: parsed.error.issues.length
+      }
+    });
+  }
+
+  return parsed.data;
+};
