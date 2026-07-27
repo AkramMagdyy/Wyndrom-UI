@@ -525,6 +525,14 @@
   align-content: end;
 }
 
+.checkboxLabel,
+.inlineActionRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .capturedUiInput,
 .capturedUiSelect {
   min-height: 2.8rem;
@@ -618,6 +626,18 @@
   background: rgba(255, 255, 255, 0.04);
 }
 
+.linkButton {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #82b6ff;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
 .rawPanel {
   margin-top: 12px;
   padding: 14px;
@@ -644,7 +664,8 @@
 .rawButton:focus-visible,
 .capturedUiCard:focus-visible,
 .capturedUiInput:focus-visible,
-.capturedUiSelect:focus-visible {
+.capturedUiSelect:focus-visible,
+.linkButton:focus-visible {
   outline: 2px solid #82b6ff;
   outline-offset: 3px;
 }
@@ -656,6 +677,10 @@
   .tabButton:hover,
   .rawButton:hover {
     transform: translateY(-1px);
+  }
+
+  .linkButton:hover {
+    color: #a7cbff;
   }
 
   .actionButton:hover {

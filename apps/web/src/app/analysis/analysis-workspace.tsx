@@ -6,21 +6,28 @@ import type { DashboardSnapshot, RealModePreflightReport } from "../../lib/analy
 import {
   AnalysisRequestManager,
   canRunAnalysis,
+  filterClassifiedUiElements,
   filterCapturedUiElements,
+  getCapturedUiElementById,
   formatDuration,
   formatPercentage,
   getBlockingChecks,
+  getClassificationForCapturedElement,
+  getClassificationPrimaryTypeOptions,
+  getClassifiedUiElements,
   getCapturedUiElementTypeOptions,
   getCapturedUiElements,
   getEnvironmentLabel,
   getPreflightStatusLabel,
   getResultHeadline,
+  getSelectedClassifiedUiElement,
   getSelectedCapturedUiElement,
   getStageViewModels,
   getStatusLabel,
   getSummaryMetricValue,
   stringifyRawResponse,
   type AnalysisUiError,
+  type ClassificationConfidenceFilter,
   type CapturedUiVisibilityFilter,
   type WorkspaceMode
 } from "../../lib/analysis-interface";
@@ -58,6 +65,17 @@ const formatCapturedUiElementTypeLabel = (value: string): string =>
 const formatCapturedUiFlagLabel = (value: boolean): string =>
   value ? "Yes" : "No";
 
+const formatConfidenceLabel = (
+  confidenceLabel: "High" | "Medium" | "Low" | "Unknown",
+  confidence?: number
+): string => {
+  if (typeof confidence === "number" && Number.isFinite(confidence) && confidence > 0) {
+    return `${confidenceLabel} (${Math.round(confidence * 100)}%)`;
+  }
+
+  return confidenceLabel;
+};
+
 export default function AnalysisWorkspace(props: {
   nodeEnv?: string;
   initialSnapshot?: DashboardSnapshot | null;
@@ -67,6 +85,11 @@ export default function AnalysisWorkspace(props: {
   initialCapturedUiVisibility?: CapturedUiVisibilityFilter;
   initialCapturedUiInteractiveOnly?: boolean;
   initialSelectedCapturedUiElementId?: string | null;
+  initialClassificationSearchQuery?: string;
+  initialClassificationPrimaryType?: string;
+  initialClassificationConfidence?: ClassificationConfidenceFilter;
+  initialClassificationReviewRequiredOnly?: boolean;
+  initialSelectedClassificationId?: string | null;
 }) {
   const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
 
@@ -107,6 +130,21 @@ export default function AnalysisWorkspace(props: {
   const [selectedCapturedUiElementId, setSelectedCapturedUiElementId] = useState<
     string | null
   >(props.initialSelectedCapturedUiElementId ?? null);
+  const [classificationSearchQuery, setClassificationSearchQuery] = useState(
+    props.initialClassificationSearchQuery ?? ""
+  );
+  const [classificationPrimaryType, setClassificationPrimaryType] = useState(
+    props.initialClassificationPrimaryType ?? ""
+  );
+  const [classificationConfidence, setClassificationConfidence] =
+    useState<ClassificationConfidenceFilter>(
+      props.initialClassificationConfidence ?? "all"
+    );
+  const [classificationReviewRequiredOnly, setClassificationReviewRequiredOnly] =
+    useState(props.initialClassificationReviewRequiredOnly ?? false);
+  const [selectedClassificationId, setSelectedClassificationId] = useState<
+    string | null
+  >(props.initialSelectedClassificationId ?? null);
 
   useEffect(() => {
     if (!isRunning) {
@@ -228,6 +266,9 @@ export default function AnalysisWorkspace(props: {
         setSelectedCapturedUiElementId(
           result.snapshot.capturedUiElements?.[0]?.id ?? null
         );
+        setSelectedClassificationId(
+          result.snapshot.classifiedUiElements?.[0]?.id ?? null
+        );
         return;
       }
 
@@ -260,8 +301,11 @@ export default function AnalysisWorkspace(props: {
   const blockingChecks = getBlockingChecks(preflight);
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
   const capturedUiElements = getCapturedUiElements(snapshot);
+  const classifiedUiElements = getClassifiedUiElements(snapshot);
   const capturedUiElementTypeOptions =
     getCapturedUiElementTypeOptions(capturedUiElements);
+  const classificationPrimaryTypeOptions =
+    getClassificationPrimaryTypeOptions(classifiedUiElements);
   const filteredCapturedUiElements = filterCapturedUiElements(
     capturedUiElements,
     {
@@ -271,9 +315,31 @@ export default function AnalysisWorkspace(props: {
       interactiveOnly: capturedUiInteractiveOnly
     }
   );
+  const filteredClassifiedUiElements = filterClassifiedUiElements(
+    classifiedUiElements,
+    capturedUiElements,
+    {
+      searchQuery: classificationSearchQuery,
+      primaryType: classificationPrimaryType,
+      confidence: classificationConfidence,
+      reviewRequiredOnly: classificationReviewRequiredOnly
+    }
+  );
   const selectedCapturedUiElement = getSelectedCapturedUiElement(
     filteredCapturedUiElements,
     selectedCapturedUiElementId
+  );
+  const selectedClassification = getSelectedClassifiedUiElement(
+    filteredClassifiedUiElements,
+    selectedClassificationId
+  );
+  const selectedClassificationCapturedElement = getCapturedUiElementById(
+    capturedUiElements,
+    selectedClassification?.capturedElementId ?? null
+  );
+  const selectedCapturedElementClassification = getClassificationForCapturedElement(
+    classifiedUiElements,
+    selectedCapturedUiElement?.id ?? null
   );
 
   useEffect(() => {
@@ -281,6 +347,38 @@ export default function AnalysisWorkspace(props: {
       setSelectedCapturedUiElementId(selectedCapturedUiElement?.id ?? null);
     }
   }, [selectedCapturedUiElement?.id, selectedCapturedUiElementId]);
+
+  useEffect(() => {
+    if (selectedClassification?.id !== selectedClassificationId) {
+      setSelectedClassificationId(selectedClassification?.id ?? null);
+    }
+  }, [selectedClassification?.id, selectedClassificationId]);
+
+  function handleViewClassificationFromCaptured(): void {
+    if (!selectedCapturedElementClassification) {
+      return;
+    }
+
+    setClassificationSearchQuery("");
+    setClassificationPrimaryType("");
+    setClassificationConfidence("all");
+    setClassificationReviewRequiredOnly(false);
+    setSelectedClassificationId(selectedCapturedElementClassification.id);
+    setSelectedTab("classification");
+  }
+
+  function handleViewCapturedElementFromClassification(): void {
+    if (!selectedClassificationCapturedElement) {
+      return;
+    }
+
+    setCapturedUiSearchQuery("");
+    setCapturedUiElementType("");
+    setCapturedUiVisibility("all");
+    setCapturedUiInteractiveOnly(false);
+    setSelectedCapturedUiElementId(selectedClassificationCapturedElement.id);
+    setSelectedTab("captured-ui");
+  }
 
   return (
     <main className={styles.page}>
@@ -887,9 +985,20 @@ export default function AnalysisWorkspace(props: {
                                     <h4 className={styles.detailTitle}>
                                       Element details
                                     </h4>
-                                    <span className={styles.tag}>
-                                      #{selectedCapturedUiElement.sourceOrder}
-                                    </span>
+                                    <div className={styles.inlineActionRow}>
+                                      <span className={styles.tag}>
+                                        #{selectedCapturedUiElement.sourceOrder}
+                                      </span>
+                                      {selectedCapturedElementClassification ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewClassificationFromCaptured}
+                                        >
+                                          View classification
+                                        </button>
+                                      ) : null}
+                                    </div>
                                   </div>
 
                                   <div className={styles.capturedUiDefinitionGrid}>
@@ -1045,15 +1154,369 @@ export default function AnalysisWorkspace(props: {
                   <>
                     <h3 className={styles.tabTitle}>Classification</h3>
                     <p className={styles.tabText}>
-                      Classified UI types are summarized in the current API response, but per-element
-                      details are not yet returned to the interface.
+                      Explore the safely structured per-element classification results
+                      linked to the captured UI evidence.
                     </p>
-                    <div className={styles.emptyState}>
-                      <h4 className={styles.emptyTitle}>No detailed classification list yet.</h4>
-                      <p className={styles.emptyCopy}>
-                        Use the summary metrics and stage timeline until the API exposes structured classification details.
-                      </p>
-                    </div>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the classification explorer.
+                        </p>
+                      </div>
+                    ) : !snapshot.classifiedUiElements ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Detailed classification records are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response only includes the summary count, so the
+                          explorer stays in its backward-compatible empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={classificationSearchQuery}
+                              onChange={(event) =>
+                                setClassificationSearchQuery(event.target.value)
+                              }
+                              placeholder="Search type, reasoning, evidence, or linked text"
+                              className={styles.capturedUiInput}
+                              aria-label="Search classification results"
+                            />
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Primary type</span>
+                            <select
+                              value={classificationPrimaryType}
+                              onChange={(event) =>
+                                setClassificationPrimaryType(event.target.value)
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter classification by primary type"
+                            >
+                              <option value="">All primary types</option>
+                              {classificationPrimaryTypeOptions.map((type) => (
+                                <option key={type} value={type}>
+                                  {type}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Confidence</span>
+                            <select
+                              value={classificationConfidence}
+                              onChange={(event) =>
+                                setClassificationConfidence(
+                                  event.target.value as ClassificationConfidenceFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter classification by confidence"
+                            >
+                              <option value="all">All confidence levels</option>
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                              <option value="unknown">Unknown</option>
+                            </select>
+                          </label>
+
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Review state</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={classificationReviewRequiredOnly}
+                                onChange={(event) =>
+                                  setClassificationReviewRequiredOnly(
+                                    event.target.checked
+                                  )
+                                }
+                                aria-label="Show only review-required classifications"
+                              />
+                              Review required only
+                            </span>
+                          </label>
+                        </div>
+
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Total classifications: {classifiedUiElements.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Filtered: {filteredClassifiedUiElements.length}
+                          </span>
+                        </div>
+
+                        {filteredClassifiedUiElements.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredClassifiedUiElements.map((classification) => {
+                                const linkedCapturedElement = getCapturedUiElementById(
+                                  capturedUiElements,
+                                  classification.capturedElementId
+                                );
+
+                                return (
+                                  <button
+                                    type="button"
+                                    key={classification.id}
+                                    className={`${styles.capturedUiCard} ${
+                                      selectedClassification?.id === classification.id
+                                        ? styles.capturedUiCardSelected
+                                        : ""
+                                    }`}
+                                    onClick={() =>
+                                      setSelectedClassificationId(classification.id)
+                                    }
+                                    aria-pressed={
+                                      selectedClassification?.id === classification.id
+                                    }
+                                    aria-label={`Select classification ${classification.sourceOrder}`}
+                                  >
+                                    <div className={styles.capturedUiCardHeader}>
+                                      <div>
+                                        <h4 className={styles.detailTitle}>
+                                          {classification.primaryType}
+                                        </h4>
+                                        <p className={styles.detailCopy}>
+                                          {linkedCapturedElement?.textPreview ??
+                                            "No linked safe text preview available."}
+                                        </p>
+                                      </div>
+                                      <span
+                                        className={`${styles.statusChip} ${
+                                          classification.reviewRequired
+                                            ? styles.statusPartiallyCompleted
+                                            : styles.statusCompleted
+                                        }`}
+                                      >
+                                        {classification.reviewRequired
+                                          ? "Review Required"
+                                          : "Ready"}
+                                      </span>
+                                    </div>
+
+                                    <div className={styles.capturedUiMeta}>
+                                      <span>
+                                        Role:{" "}
+                                        {classification.semanticRole ?? "Not provided"}
+                                      </span>
+                                      <span>
+                                        Confidence:{" "}
+                                        {formatConfidenceLabel(
+                                          classification.confidenceLabel,
+                                          classification.confidence
+                                        )}
+                                      </span>
+                                      <span>
+                                        Source order: {classification.sourceOrder}
+                                      </span>
+                                    </div>
+
+                                    <p className={styles.capturedUiPreview}>
+                                      {classification.reasoningSummary ??
+                                        "No safe reasoning summary available."}
+                                    </p>
+
+                                    {classification.alternativeTypes.length > 0 ? (
+                                      <div className={styles.inlineList}>
+                                        {classification.alternativeTypes.map((type) => (
+                                          <span className={styles.tag} key={type}>
+                                            Alt: {type}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    ) : null}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected classification details"
+                            >
+                              {selectedClassification ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Classification details
+                                    </h4>
+                                    <div className={styles.inlineActionRow}>
+                                      <span className={styles.tag}>
+                                        #{selectedClassification.sourceOrder}
+                                      </span>
+                                      {selectedClassificationCapturedElement ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={
+                                            handleViewCapturedElementFromClassification
+                                          }
+                                        >
+                                          View captured element
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </div>
+
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Classification ID
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked captured element ID
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.capturedElementId}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Captured element text preview
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassificationCapturedElement?.textPreview ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Primary type
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.primaryType}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Semantic role
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.semanticRole ??
+                                          "Not provided"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Confidence
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatConfidenceLabel(
+                                          selectedClassification.confidenceLabel,
+                                          selectedClassification.confidence
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Confidence label
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.confidenceLabel}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Classification status
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.classificationStatus}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Review required
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiFlagLabel(
+                                          selectedClassification.reviewRequired
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe reasoning summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.reasoningSummary ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe evidence list
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.evidence.length > 0
+                                          ? selectedClassification.evidence.join(", ")
+                                          : "No safe evidence returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Alternative candidate types
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.alternativeTypes.length > 0
+                                          ? selectedClassification.alternativeTypes.join(
+                                              ", "
+                                            )
+                                          : "No alternatives returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Source order
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedClassification.sourceOrder}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No classification selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a classification to inspect its safe
+                                    details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No classifications match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more
+                              classification results.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
                 ) : null}
 

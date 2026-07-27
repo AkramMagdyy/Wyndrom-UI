@@ -1,4 +1,6 @@
 import type {
+  ClassifiedUiElementSnapshot,
+  CapturedUiElementSnapshot,
   DashboardSnapshot,
   PreflightCheck,
   RealModePreflightReport
@@ -31,6 +33,12 @@ export interface AnalysisUiError {
 }
 
 export type CapturedUiVisibilityFilter = "all" | "visible" | "hidden";
+export type ClassificationConfidenceFilter =
+  | "all"
+  | "high"
+  | "medium"
+  | "low"
+  | "unknown";
 
 export interface CapturedUiExplorerFilters {
   searchQuery: string;
@@ -39,7 +47,15 @@ export interface CapturedUiExplorerFilters {
   interactiveOnly: boolean;
 }
 
-type CapturedUiElement = NonNullable<DashboardSnapshot["capturedUiElements"]>[number];
+export interface ClassificationExplorerFilters {
+  searchQuery: string;
+  primaryType: string;
+  confidence: ClassificationConfidenceFilter;
+  reviewRequiredOnly: boolean;
+}
+
+type CapturedUiElement = CapturedUiElementSnapshot;
+type ClassifiedUiElement = ClassifiedUiElementSnapshot;
 
 export interface AnalysisRunSuccess {
   ok: true;
@@ -348,6 +364,112 @@ export const getSelectedCapturedUiElement = (
   }
 
   return elements[0] ?? null;
+};
+
+export const getCapturedUiElementById = (
+  elements: CapturedUiElement[],
+  capturedElementId: string | null
+): CapturedUiElement | null => {
+  if (!capturedElementId) {
+    return null;
+  }
+
+  return elements.find((element) => element.id === capturedElementId) ?? null;
+};
+
+export const getClassifiedUiElements = (
+  snapshot: DashboardSnapshot | null
+): ClassifiedUiElement[] => snapshot?.classifiedUiElements ?? [];
+
+export const getClassificationPrimaryTypeOptions = (
+  elements: ClassifiedUiElement[]
+): string[] =>
+  Array.from(new Set(elements.map((element) => element.primaryType))).sort(
+    (left, right) => left.localeCompare(right)
+  );
+
+export const filterClassifiedUiElements = (
+  elements: ClassifiedUiElement[],
+  capturedElements: CapturedUiElement[],
+  filters: ClassificationExplorerFilters
+): ClassifiedUiElement[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+  const capturedElementById = new Map(
+    capturedElements.map((element) => [element.id, element] as const)
+  );
+
+  return elements.filter((element) => {
+    if (filters.primaryType && element.primaryType !== filters.primaryType) {
+      return false;
+    }
+
+    if (
+      filters.confidence !== "all" &&
+      element.confidenceLabel.toLowerCase() !== filters.confidence
+    ) {
+      return false;
+    }
+
+    if (filters.reviewRequiredOnly && !element.reviewRequired) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    const linkedCapturedElement = capturedElementById.get(element.capturedElementId);
+    const searchableText = [
+      element.id,
+      element.capturedElementId,
+      element.primaryType,
+      element.semanticRole,
+      element.confidenceLabel,
+      element.reasoningSummary,
+      ...element.evidence,
+      ...element.alternativeTypes,
+      linkedCapturedElement?.textPreview,
+      linkedCapturedElement?.tagName,
+      linkedCapturedElement?.selector
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase();
+
+    return searchableText.includes(normalizedQuery);
+  });
+};
+
+export const getSelectedClassifiedUiElement = (
+  elements: ClassifiedUiElement[],
+  selectedClassificationId: string | null
+): ClassifiedUiElement | null => {
+  if (elements.length === 0) {
+    return null;
+  }
+
+  if (selectedClassificationId) {
+    const matched = elements.find((element) => element.id === selectedClassificationId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return elements[0] ?? null;
+};
+
+export const getClassificationForCapturedElement = (
+  elements: ClassifiedUiElement[],
+  capturedElementId: string | null
+): ClassifiedUiElement | null => {
+  if (!capturedElementId) {
+    return null;
+  }
+
+  return (
+    elements.find((element) => element.capturedElementId === capturedElementId) ??
+    null
+  );
 };
 
 export const isDashboardSnapshot = (value: unknown): value is DashboardSnapshot => {

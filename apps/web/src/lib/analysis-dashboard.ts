@@ -3,7 +3,10 @@ import "server-only";
 import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analysis-workspace/src/index.js";
-import type { ProductionPageCapture } from "../../../../dist/packages/shared-types/src/index.js";
+import type {
+  ProductionPageCapture,
+  UIClassificationResult
+} from "../../../../dist/packages/shared-types/src/index.js";
 
 const isServerlessRuntime = (
   env: Record<string, string | undefined>
@@ -69,6 +72,7 @@ export interface DashboardSnapshot {
     path: string;
   }>;
   capturedUiElements?: CapturedUiElementSnapshot[];
+  classifiedUiElements?: ClassifiedUiElementSnapshot[];
   summary: {
     capturedElements: number;
     classifiedElements: number;
@@ -100,6 +104,21 @@ export interface CapturedUiElementSnapshot {
   attributesSummary: string[];
   sourceOrder: number;
   captureStatus: string;
+}
+
+export interface ClassifiedUiElementSnapshot {
+  id: string;
+  capturedElementId: string;
+  primaryType: string;
+  semanticRole?: string;
+  confidence?: number;
+  confidenceLabel: "High" | "Medium" | "Low" | "Unknown";
+  classificationStatus: string;
+  reviewRequired: boolean;
+  reasoningSummary?: string;
+  evidence: string[];
+  alternativeTypes: string[];
+  sourceOrder: number;
 }
 
 export interface RealAnalysisInput {
@@ -149,6 +168,9 @@ const DEFAULT_REAL_CAPTURE_CONFIGURATION = {
 const MAX_TEXT_PREVIEW_LENGTH = 80;
 const MAX_SELECTOR_LENGTH = 120;
 const MAX_ATTRIBUTE_SUMMARY_ITEMS = 6;
+const MAX_REASONING_SUMMARY_LENGTH = 140;
+const MAX_CLASSIFICATION_EVIDENCE_ITEMS = 3;
+const MAX_CLASSIFICATION_ALTERNATIVES = 3;
 const SENSITIVE_ATTRIBUTE_NAME_PATTERN =
   /(auth|authorization|cookie|csrf|password|secret|session|token|value)/i;
 
@@ -197,6 +219,65 @@ const sanitizeSelector = (value: string | undefined): string | undefined =>
       .replace(IDENTIFIER_PATTERN, "[redacted identifier]"),
     MAX_SELECTOR_LENGTH
   );
+
+const toTitleCase = (value: string): string =>
+  value
+    .split(/[_\s-]+/g)
+    .filter((part) => part.length > 0)
+    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`)
+    .join(" ");
+
+const getConfidenceLabel = (
+  value: UIClassificationResult["elementClassifications"][number]["confidenceLevel"]
+): ClassifiedUiElementSnapshot["confidenceLabel"] => {
+  if (value === "HIGH") {
+    return "High";
+  }
+
+  if (value === "MEDIUM") {
+    return "Medium";
+  }
+
+  if (value === "LOW") {
+    return "Low";
+  }
+
+  return "Unknown";
+};
+
+const getPrimaryClassificationType = (
+  classification: UIClassificationResult["elementClassifications"][number],
+  linkedCapturedElement: CapturedUiElementSnapshot | undefined
+): string => {
+  if (linkedCapturedElement?.tagName === "form") {
+    return "Form";
+  }
+
+  if (linkedCapturedElement?.tagName === "label") {
+    return "Label";
+  }
+
+  if (linkedCapturedElement?.tagName === "input") {
+    if (linkedCapturedElement.elementType === "input-checkbox") {
+      return "Checkbox";
+    }
+
+    return "Text Input";
+  }
+
+  if (
+    linkedCapturedElement?.tagName === "select" ||
+    linkedCapturedElement?.semanticRole === "combobox"
+  ) {
+    return "Select / Combobox";
+  }
+
+  if (linkedCapturedElement?.tagName === "button") {
+    return "Button";
+  }
+
+  return toTitleCase(classification.category);
+};
 
 const getCapturedElementRole = (element: {
   role?: string | undefined;
@@ -337,6 +418,80 @@ const projectCapturedUiElements = (
       captureStatus: capture.status
     };
   });
+
+const projectClassifiedUiElements = (
+  classification: Pick<UIClassificationResult, "status" | "elementClassifications">,
+  capturedElements: CapturedUiElementSnapshot[]
+): ClassifiedUiElementSnapshot[] => {
+  const capturedElementById = new Map(
+    capturedElements.map((element) => [element.id, element] as const)
+  );
+
+  return classification.elementClassifications.map((item, index) => {
+    const linkedCapturedElementId =
+      item.sourceElementIds.find((elementId) => capturedElementById.has(elementId)) ??
+      item.sourceElementIds[0] ??
+      item.elementId;
+    const linkedCapturedElement = capturedElementById.get(linkedCapturedElementId);
+    const reasoningSummary =
+      sanitizeTextPreview(item.finalCandidate.positiveEvidence[0]?.detail) ??
+      sanitizeTextPreview(item.negativeEvidence[0]?.detail) ??
+      sanitizeTextPreview(item.unresolvedEvidence[0]?.detail);
+    const boundedReasoningSummary = reasoningSummary
+      ? normalizeBoundedText(reasoningSummary, MAX_REASONING_SUMMARY_LENGTH)
+      : undefined;
+    const evidence = [
+      ...item.finalCandidate.positiveEvidence,
+      ...item.negativeEvidence,
+      ...item.unresolvedEvidence
+    ]
+      .map((entry) => sanitizeTextPreview(entry.detail))
+      .filter((entry): entry is string => Boolean(entry));
+    const semanticRole =
+      linkedCapturedElement?.semanticRole ??
+      item.finalCandidate.roleTags[0] ??
+      undefined;
+    const confidence =
+      Number.isFinite(item.confidenceScore) && item.confidenceScore > 0
+        ? item.confidenceScore
+        : undefined;
+    const alternativeTypes = Array.from(
+      new Set(
+        item.alternativeCandidates
+          .map((candidate) =>
+            getPrimaryClassificationType(
+              {
+                ...item,
+                category: candidate.category
+              },
+              linkedCapturedElement
+            )
+          )
+          .filter((value) => value.length > 0)
+      )
+    ).slice(0, MAX_CLASSIFICATION_ALTERNATIVES);
+
+    return {
+      id: item.id,
+      capturedElementId: linkedCapturedElementId,
+      primaryType: getPrimaryClassificationType(item, linkedCapturedElement),
+      ...(semanticRole ? { semanticRole } : {}),
+      ...(typeof confidence === "number" ? { confidence } : {}),
+      confidenceLabel: getConfidenceLabel(item.confidenceLevel),
+      classificationStatus: classification.status,
+      reviewRequired: item.reviewRequired,
+      ...(boundedReasoningSummary
+        ? { reasoningSummary: boundedReasoningSummary }
+        : {}),
+      evidence: Array.from(new Set(evidence)).slice(
+        0,
+        MAX_CLASSIFICATION_EVIDENCE_ITEMS
+      ),
+      alternativeTypes,
+      sourceOrder: linkedCapturedElement?.sourceOrder ?? index + 1
+    };
+  });
+};
 
 const isPrivateHost = (hostname: string): boolean =>
   hostname === "localhost" ||
@@ -546,38 +701,47 @@ export const validateFigmaSourceAccess = async (input: {
   });
 };
 
-const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnapshot => ({
-  runId: result.run.id,
-  status: result.run.status,
-  projectId: result.run.projectId,
-  productId: result.run.productId,
-  productionUrl: result.run.productionUrl,
-  stageStatuses: result.run.stages.map((stage) => ({
-    stage: stage.stageType,
-    status: stage.status,
-    attempts: stage.attemptCount
-  })),
-  exports: result.exports.map((item) => ({
-    format: item.format,
-    path: item.path
-  })),
-  ...(result.capture
-    ? { capturedUiElements: projectCapturedUiElements(result.capture) }
-    : {}),
-  summary: {
-    capturedElements: result.report.summary.captureCoverage.capturedElementCount,
-    classifiedElements:
-      result.report.summary.classificationCoverage.classifiedElementCount,
-    reviewItems: result.report.summary.reviewItemCount,
-    blockingIssues: result.report.summary.blockingIssueCount,
-    exactMatchRate: result.report.summary.matchingCoverage.exactMatchRate,
-    structuralMatchRate:
-      result.report.summary.matchingCoverage.structuralMatchRate,
-    designSystemGapCount:
-      result.report.summary.designSystemMetrics.designSystemGapCount,
-    durationMs: result.report.summary.durationMs
-  }
-});
+const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnapshot => {
+  const capturedUiElements = result.capture
+    ? projectCapturedUiElements(result.capture)
+    : undefined;
+  const classifiedUiElements =
+    result.classification && capturedUiElements
+      ? projectClassifiedUiElements(result.classification, capturedUiElements)
+      : undefined;
+
+  return {
+    runId: result.run.id,
+    status: result.run.status,
+    projectId: result.run.projectId,
+    productId: result.run.productId,
+    productionUrl: result.run.productionUrl,
+    stageStatuses: result.run.stages.map((stage) => ({
+      stage: stage.stageType,
+      status: stage.status,
+      attempts: stage.attemptCount
+    })),
+    exports: result.exports.map((item) => ({
+      format: item.format,
+      path: item.path
+    })),
+    ...(capturedUiElements ? { capturedUiElements } : {}),
+    ...(classifiedUiElements ? { classifiedUiElements } : {}),
+    summary: {
+      capturedElements: result.report.summary.captureCoverage.capturedElementCount,
+      classifiedElements:
+        result.report.summary.classificationCoverage.classifiedElementCount,
+      reviewItems: result.report.summary.reviewItemCount,
+      blockingIssues: result.report.summary.blockingIssueCount,
+      exactMatchRate: result.report.summary.matchingCoverage.exactMatchRate,
+      structuralMatchRate:
+        result.report.summary.matchingCoverage.structuralMatchRate,
+      designSystemGapCount:
+        result.report.summary.designSystemMetrics.designSystemGapCount,
+      durationMs: result.report.summary.durationMs
+    }
+  };
+};
 
 export const getFixtureDashboardSnapshot = async (): Promise<DashboardSnapshot> => {
   const [{ createFixtureAnalysisRunRequest, createFixtureAnalysisWorkspace }, { parseConfig }] =
