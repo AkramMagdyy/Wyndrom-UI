@@ -75,6 +75,15 @@ export const AppConfigSchema = z.object({
     ]),
     excludedComponentScopes: z.array(z.enum(["core", "product", "local", "deprecated"])).default([])
   }),
+  analysis: z.object({
+    pipelineVersion: z.string().default("1.0.0"),
+    defaultMode: z.enum(["fixture", "real"]).default("fixture"),
+    allowRealMode: z.boolean().default(false),
+    outputDirectory: z.string().default(".artifacts/analysis-runs"),
+    retainStageArtifacts: z.boolean().default(true),
+    enableMarkdownExport: z.boolean().default(true),
+    enableJsonExport: z.boolean().default(true)
+  }),
   figma: z.object({
     apiBaseUrl: z.url().default("https://api.figma.com"),
     accessToken: z.string().optional(),
@@ -238,6 +247,23 @@ export const parseConfig = (
       preferredProductTheme: env.MATCHING_PREFERRED_PRODUCT_THEME || undefined,
       allowedComponentScopes: env.MATCHING_ALLOWED_COMPONENT_SCOPES?.split(",").filter(Boolean),
       excludedComponentScopes: env.MATCHING_EXCLUDED_COMPONENT_SCOPES?.split(",").filter(Boolean)
+    },
+    analysis: {
+      pipelineVersion: env.ANALYSIS_PIPELINE_VERSION,
+      defaultMode: env.ANALYSIS_DEFAULT_MODE,
+      allowRealMode: env.ANALYSIS_ALLOW_REAL_MODE
+        ? booleanFromEnv.parse(env.ANALYSIS_ALLOW_REAL_MODE)
+        : undefined,
+      outputDirectory: env.ANALYSIS_OUTPUT_DIRECTORY || undefined,
+      retainStageArtifacts: env.ANALYSIS_RETAIN_STAGE_ARTIFACTS
+        ? booleanFromEnv.parse(env.ANALYSIS_RETAIN_STAGE_ARTIFACTS)
+        : undefined,
+      enableMarkdownExport: env.ANALYSIS_ENABLE_MARKDOWN_EXPORT
+        ? booleanFromEnv.parse(env.ANALYSIS_ENABLE_MARKDOWN_EXPORT)
+        : undefined,
+      enableJsonExport: env.ANALYSIS_ENABLE_JSON_EXPORT
+        ? booleanFromEnv.parse(env.ANALYSIS_ENABLE_JSON_EXPORT)
+        : undefined
     },
     figma: {
       apiBaseUrl: env.FIGMA_API_BASE_URL,

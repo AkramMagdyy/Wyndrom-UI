@@ -18,6 +18,7 @@
     "resolveJsonModule": true,
     "baseUrl": ".",
     "paths": {
+      "@wyndrom/analysis-workspace": ["packages/analysis-workspace/src/index.ts"],
       "@wyndrom/analyzer": ["apps/analyzer/src/index.ts"],
       "@wyndrom/browser-capture": ["packages/browser-capture/src/index.ts"],
       "@wyndrom/component-matcher": ["packages/component-matcher/src/index.ts"],

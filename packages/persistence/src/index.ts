@@ -1,4 +1,9 @@
 import {
+  type AnalysisExport,
+  type AnalysisReviewDecision,
+  type AnalysisRun,
+  type AnalysisRunReport,
+  type AnalysisRunRequest,
   type ComponentMatch,
   type ComponentMatchRequest,
   type MatchOverride,
@@ -103,6 +108,31 @@ export interface ComponentMatchRepository {
   getById(id: string): Promise<ComponentMatch | undefined>;
   getByClassificationId(classificationId: string): Promise<ComponentMatch | undefined>;
   list(): Promise<ComponentMatch[]>;
+}
+
+export interface AnalysisRunRepository {
+  saveRequest(request: AnalysisRunRequest): Promise<void>;
+  save(run: AnalysisRun): Promise<void>;
+  getById(id: string): Promise<AnalysisRun | undefined>;
+  list(): Promise<AnalysisRun[]>;
+}
+
+export interface AnalysisRunReportRepository {
+  save(report: AnalysisRunReport): Promise<void>;
+  getById(id: string): Promise<AnalysisRunReport | undefined>;
+  getByAnalysisRunId(analysisRunId: string): Promise<AnalysisRunReport | undefined>;
+}
+
+export interface AnalysisReviewDecisionRepository {
+  save(decision: AnalysisReviewDecision): Promise<void>;
+  getById(id: string): Promise<AnalysisReviewDecision | undefined>;
+  listByAnalysisRunId(analysisRunId: string): Promise<AnalysisReviewDecision[]>;
+}
+
+export interface AnalysisExportRepository {
+  save(exportRecord: AnalysisExport): Promise<void>;
+  getById(id: string): Promise<AnalysisExport | undefined>;
+  listByAnalysisRunId(analysisRunId: string): Promise<AnalysisExport[]>;
 }
 
 export interface MatchOverrideRepository {
@@ -536,6 +566,86 @@ export class InMemoryComponentMatchRepository
 
   public async list(): Promise<ComponentMatch[]> {
     return this.store.list();
+  }
+}
+
+export class InMemoryAnalysisRunRepository implements AnalysisRunRepository {
+  private readonly requestStore = new InMemoryStore<AnalysisRunRequest>();
+  private readonly store = new InMemoryStore<AnalysisRun>();
+
+  public async saveRequest(request: AnalysisRunRequest): Promise<void> {
+    await this.requestStore.save(request);
+  }
+
+  public async save(run: AnalysisRun): Promise<void> {
+    await this.store.save(run);
+  }
+
+  public async getById(id: string): Promise<AnalysisRun | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async list(): Promise<AnalysisRun[]> {
+    return this.store.list();
+  }
+}
+
+export class InMemoryAnalysisRunReportRepository
+  implements AnalysisRunReportRepository
+{
+  private readonly store = new InMemoryStore<AnalysisRunReport>();
+
+  public async save(report: AnalysisRunReport): Promise<void> {
+    await this.store.save(report);
+  }
+
+  public async getById(id: string): Promise<AnalysisRunReport | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByAnalysisRunId(
+    analysisRunId: string
+  ): Promise<AnalysisRunReport | undefined> {
+    const all = await this.store.list();
+    return all.find((record) => record.analysisRunId === analysisRunId);
+  }
+}
+
+export class InMemoryAnalysisReviewDecisionRepository
+  implements AnalysisReviewDecisionRepository
+{
+  private readonly store = new InMemoryStore<AnalysisReviewDecision>();
+
+  public async save(decision: AnalysisReviewDecision): Promise<void> {
+    await this.store.save(decision);
+  }
+
+  public async getById(id: string): Promise<AnalysisReviewDecision | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async listByAnalysisRunId(
+    analysisRunId: string
+  ): Promise<AnalysisReviewDecision[]> {
+    const all = await this.store.list();
+    return all.filter((record) => record.analysisRunId === analysisRunId);
+  }
+}
+
+export class InMemoryAnalysisExportRepository implements AnalysisExportRepository {
+  private readonly store = new InMemoryStore<AnalysisExport>();
+
+  public async save(exportRecord: AnalysisExport): Promise<void> {
+    await this.store.save(exportRecord);
+  }
+
+  public async getById(id: string): Promise<AnalysisExport | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async listByAnalysisRunId(analysisRunId: string): Promise<AnalysisExport[]> {
+    const all = await this.store.list();
+    return all.filter((record) => record.analysisRunId === analysisRunId);
   }
 }
 

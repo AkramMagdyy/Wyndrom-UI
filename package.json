@@ -17,7 +17,10 @@
     "demo:capture": "node --import tsx apps/analyzer/src/index.ts --capture",
     "demo:normalize": "node --import tsx apps/analyzer/src/index.ts --normalize",
     "demo:classify": "node --import tsx apps/analyzer/src/index.ts --classify",
-    "demo:match": "node --import tsx apps/analyzer/src/index.ts --match"
+    "demo:match": "node --import tsx apps/analyzer/src/index.ts --match",
+    "demo:analysis-mvp": "node --import tsx apps/analyzer/src/index.ts --analysis-fixture",
+    "demo:analysis-real": "node --import tsx apps/analyzer/src/index.ts --analysis-real",
+    "smoke:analysis": "node --import tsx apps/analyzer/src/index.ts --analysis-smoke"
   },
   "devDependencies": {
     "@eslint/js": "^9.31.0",

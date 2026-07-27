@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -2421,6 +2421,282 @@ export const ComponentMatchReportSchema = z.object({
   stageDurations: z.array(StageDurationSchema).default([])
 });
 
+export const AnalysisRunStatusSchema = z.enum([
+  "DRAFT",
+  "VALIDATING",
+  "READY",
+  "QUEUED",
+  "RUNNING",
+  "PARTIALLY_COMPLETED",
+  "REVIEW_REQUIRED",
+  "COMPLETED",
+  "FAILED",
+  "CANCELLED"
+]);
+
+export const AnalysisRunStageTypeSchema = z.enum([
+  "INPUT_VALIDATION",
+  "PRODUCTION_CAPTURE",
+  "UI_NORMALIZATION",
+  "UI_CLASSIFICATION",
+  "FIGMA_CATALOG_LOADING",
+  "COMPONENT_MATCHING",
+  "REPORT_GENERATION"
+]);
+
+export const AnalysisRunStageStatusSchema = z.enum([
+  "PENDING",
+  "QUEUED",
+  "RUNNING",
+  "COMPLETED",
+  "PARTIALLY_COMPLETED",
+  "FAILED",
+  "SKIPPED",
+  "CANCELLED"
+]);
+
+export const AnalysisRunModeSchema = z.enum(["FIXTURE", "REAL"]);
+
+export const AnalysisRunFailureSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  retryable: z.boolean().default(false),
+  stageType: AnalysisRunStageTypeSchema,
+  occurredAt: z.string().datetime(),
+  details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).default({})
+});
+
+export const AnalysisRunArtifactReferenceSchema = z.object({
+  id: StableIdSchema,
+  artifactType: z.enum([
+    "CAPTURE_SUMMARY",
+    "VIEWPORT_SCREENSHOT",
+    "FULL_PAGE_SCREENSHOT",
+    "RAW_CAPTURE_JSON",
+    "HTML_SNAPSHOT",
+    "NORMALIZED_UI_TREE",
+    "CLASSIFICATION_RESULT",
+    "MATCHING_RESULT",
+    "ANALYSIS_JSON_EXPORT",
+    "ANALYSIS_MARKDOWN_REPORT",
+    "ANALYSIS_SUMMARY"
+  ]),
+  referenceId: z.string().min(1),
+  label: z.string().min(1),
+  contentType: z.string().min(1),
+  path: z.string().optional(),
+  createdAt: z.string().datetime()
+});
+
+export const FigmaSourceConfigurationSchema = z.object({
+  sourceType: z.enum(["fixture", "file-key", "cached-catalog"]),
+  fileKey: z.string().optional(),
+  catalogId: StableIdSchema.optional(),
+  allowCachedCatalog: z.boolean().default(true),
+  forceRefresh: z.boolean().default(false)
+});
+
+export const AnalysisRunConfigurationSchema = z.object({
+  mode: AnalysisRunModeSchema.default("FIXTURE"),
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  productionUrl: z.url(),
+  viewport: ViewportConfigurationSchema,
+  authenticationReference: CaptureAuthenticationReferenceSchema.optional(),
+  figmaSource: FigmaSourceConfigurationSchema,
+  captureConfiguration: z.object({
+    captureMode: CaptureModeSchema.default("VIEWPORT"),
+    targetSelectors: z.array(z.string()).default([]),
+    excludedSelectors: z.array(z.string()).default([]),
+    maskedSelectors: z.array(z.string()).default([]),
+    textPrivacyPolicy: SensitiveDataPolicySchema.default({
+      textPolicy: "REDACTED_TEXT",
+      patterns: [],
+      maskSelectors: [],
+      redactQueryParams: true
+    }),
+    diagnosticMode: z.boolean().default(false)
+  }),
+  normalizationConfiguration: z.object({
+    simplifyWrappers: z.boolean().default(true),
+    detectRepeatedPatterns: z.boolean().default(true),
+    detectPageRegions: z.boolean().default(true),
+    preserveRawEvidence: z.boolean().default(true)
+  }),
+  classificationConfiguration: z.object({
+    minimumConfidence: z.number().min(0).max(1).default(0.45),
+    reviewThreshold: z.number().min(0).max(1).default(0.65),
+    includeAlternativeCandidates: z.boolean().default(true)
+  }),
+  matchingConfiguration: z.object({
+    minimumCandidateScore: z.number().min(0).max(1).default(0.45),
+    maximumCandidatesPerElement: z.number().int().positive().default(5),
+    forceCatalogRefresh: z.boolean().default(false),
+    productTheme: z.string().optional(),
+    diagnosticMode: z.boolean().default(false)
+  })
+});
+
+export const AnalysisRunRequestSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  analysisRunId: StableIdSchema,
+  configuration: AnalysisRunConfigurationSchema,
+  createdByReference: z.string().min(1).default("system"),
+  requestCorrelationId: z.string().min(1).optional(),
+  pipelineVersion: z.string().min(1).default("1.0.0")
+});
+
+export const AnalysisRunStageSchema = z.object({
+  stageId: StableIdSchema,
+  stageType: AnalysisRunStageTypeSchema,
+  status: AnalysisRunStageStatusSchema,
+  progress: z.number().min(0).max(1).nullable().default(null),
+  startedAt: z.string().datetime().optional(),
+  completedAt: z.string().datetime().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  inputReferences: z.array(z.string()).default([]),
+  outputReferences: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+  failures: z.array(AnalysisRunFailureSchema).default([]),
+  retryable: z.boolean().default(false),
+  attemptCount: z.number().int().positive().default(1)
+});
+
+export const AnalysisRunProgressSchema = z.object({
+  analysisRunId: StableIdSchema,
+  status: AnalysisRunStatusSchema,
+  currentStage: AnalysisRunStageTypeSchema.optional(),
+  completedStageCount: z.number().int().nonnegative().default(0),
+  totalStageCount: z.number().int().positive().default(7),
+  warningCount: z.number().int().nonnegative().default(0),
+  blockingIssueCount: z.number().int().nonnegative().default(0),
+  reviewItemCount: z.number().int().nonnegative().default(0),
+  progressRatio: z.number().min(0).max(1).default(0)
+});
+
+export const AnalysisRunSummarySchema = z.object({
+  analysisRunId: StableIdSchema,
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  productionUrl: z.url(),
+  viewport: ViewportConfigurationSchema,
+  figmaSource: FigmaSourceConfigurationSchema,
+  captureCoverage: z.object({
+    capturedElementCount: z.number().int().nonnegative().default(0),
+    visibleElementCount: z.number().int().nonnegative().default(0),
+    truncatedElementCount: z.number().int().nonnegative().default(0),
+    warningCount: z.number().int().nonnegative().default(0)
+  }),
+  classificationCoverage: z.object({
+    classifiedElementCount: z.number().int().nonnegative().default(0),
+    classificationCoverageRate: z.number().min(0).max(1).default(0),
+    unknownRate: z.number().min(0).max(1).default(0),
+    lowConfidenceRate: z.number().min(0).max(1).default(0),
+    compoundComponentCount: z.number().int().nonnegative().default(0)
+  }),
+  matchingCoverage: z.object({
+    exactMatchRate: z.number().min(0).max(1).default(0),
+    structuralMatchRate: z.number().min(0).max(1).default(0),
+    partialMatchRate: z.number().min(0).max(1).default(0),
+    nearMatchRate: z.number().min(0).max(1).default(0),
+    noMatchRate: z.number().min(0).max(1).default(0),
+    reviewRequiredRate: z.number().min(0).max(1).default(0)
+  }),
+  designSystemMetrics: z.object({
+    existingComponentReuseRate: z.number().min(0).max(1).default(0),
+    existingComponentAdaptationRate: z.number().min(0).max(1).default(0),
+    composedComponentRate: z.number().min(0).max(1).default(0),
+    candidateComponentRate: z.number().min(0).max(1).default(0),
+    legacyFindingCount: z.number().int().nonnegative().default(0),
+    designSystemGapCount: z.number().int().nonnegative().default(0)
+  }),
+  warningCount: z.number().int().nonnegative().default(0),
+  blockingIssueCount: z.number().int().nonnegative().default(0),
+  reviewItemCount: z.number().int().nonnegative().default(0),
+  durationMs: z.number().int().nonnegative().default(0)
+});
+
+export const AnalysisExportSchema = z.object({
+  id: StableIdSchema,
+  analysisRunId: StableIdSchema,
+  format: z.enum(["json", "markdown"]),
+  path: z.string().min(1),
+  contentType: z.string().min(1),
+  createdAt: z.string().datetime(),
+  redacted: z.boolean().default(true)
+});
+
+export const ReviewDecisionActionSchema = z.enum([
+  "APPROVE_RECOMMENDATION",
+  "SELECT_ALTERNATIVE",
+  "MARK_AS_NO_MATCH",
+  "DEFER",
+  "REJECT_RECOMMENDATION"
+]);
+
+export const AnalysisReviewDecisionSchema = z.object({
+  id: StableIdSchema,
+  analysisRunId: StableIdSchema,
+  reviewItemId: StableIdSchema,
+  action: ReviewDecisionActionSchema,
+  rationale: z.string().min(1),
+  selectedCandidateId: z.string().optional(),
+  createdByReference: z.string().min(1).default("reviewer"),
+  createdAt: z.string().datetime()
+});
+
+export const AnalysisRunReportSchema = z.object({
+  id: StableIdSchema,
+  analysisRunId: StableIdSchema,
+  summary: AnalysisRunSummarySchema,
+  executiveSummary: z.object({
+    verifiedData: z.array(z.string()).default([]),
+    deterministicInference: z.array(z.string()).default([]),
+    heuristicRecommendation: z.array(z.string()).default([]),
+    humanDecision: z.array(z.string()).default([]),
+    unknowns: z.array(z.string()).default([])
+  }),
+  generatedAt: z.string().datetime(),
+  stageDurations: z.array(StageDurationSchema).default([])
+});
+
+export const AnalysisRunSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  analysisRunId: StableIdSchema,
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  productionUrl: z.url(),
+  viewport: ViewportConfigurationSchema,
+  authenticationReference: CaptureAuthenticationReferenceSchema.optional(),
+  figmaSource: FigmaSourceConfigurationSchema,
+  captureConfiguration: AnalysisRunConfigurationSchema.shape.captureConfiguration,
+  normalizationConfiguration: AnalysisRunConfigurationSchema.shape.normalizationConfiguration,
+  classificationConfiguration: AnalysisRunConfigurationSchema.shape.classificationConfiguration,
+  matchingConfiguration: AnalysisRunConfigurationSchema.shape.matchingConfiguration,
+  mode: AnalysisRunModeSchema.default("FIXTURE"),
+  status: AnalysisRunStatusSchema,
+  currentStage: AnalysisRunStageTypeSchema.optional(),
+  stages: z.array(AnalysisRunStageSchema).default([]),
+  artifactReferences: z.array(AnalysisRunArtifactReferenceSchema).default([]),
+  createdAt: z.string().datetime(),
+  startedAt: z.string().datetime().optional(),
+  completedAt: z.string().datetime().optional(),
+  createdByReference: z.string().min(1),
+  schemaVersionTag: SchemaVersionSchema.optional(),
+  pipelineVersion: z.string().min(1),
+  requestCorrelationId: z.string().min(1).optional(),
+  captureId: StableIdSchema.optional(),
+  normalizationId: StableIdSchema.optional(),
+  classificationId: StableIdSchema.optional(),
+  catalogId: StableIdSchema.optional(),
+  matchId: StableIdSchema.optional(),
+  reportId: StableIdSchema.optional(),
+  exports: z.array(AnalysisExportSchema).default([]),
+  reviewDecisionIds: z.array(StableIdSchema).default([])
+});
+
 export const GovernanceDecisionStatusSchema = z.enum([
   "PENDING_REVIEW",
   "APPROVED",
@@ -2594,6 +2870,16 @@ export type FigmaDesignSystemCatalog = z.infer<typeof FigmaDesignSystemCatalogSc
 export type FigmaCatalogWarning = z.infer<typeof FigmaCatalogWarningSchema>;
 export type ComponentMatchRequest = z.infer<typeof ComponentMatchRequestSchema>;
 export type ComponentMatch = z.infer<typeof ComponentMatchSchema>;
+export type AnalysisRunConfiguration = z.infer<typeof AnalysisRunConfigurationSchema>;
+export type AnalysisRunRequest = z.infer<typeof AnalysisRunRequestSchema>;
+export type AnalysisRunStage = z.infer<typeof AnalysisRunStageSchema>;
+export type AnalysisRunProgress = z.infer<typeof AnalysisRunProgressSchema>;
+export type AnalysisRunFailure = z.infer<typeof AnalysisRunFailureSchema>;
+export type AnalysisRunSummary = z.infer<typeof AnalysisRunSummarySchema>;
+export type AnalysisExport = z.infer<typeof AnalysisExportSchema>;
+export type AnalysisReviewDecision = z.infer<typeof AnalysisReviewDecisionSchema>;
+export type AnalysisRunReport = z.infer<typeof AnalysisRunReportSchema>;
+export type AnalysisRun = z.infer<typeof AnalysisRunSchema>;
 export type DesignSystemGap = z.infer<typeof DesignSystemGapSchema>;
 export type MatchingCandidate = z.infer<typeof MatchingCandidateSchema>;
 export type MatchCandidateEvaluation = z.infer<typeof MatchCandidateEvaluationSchema>;

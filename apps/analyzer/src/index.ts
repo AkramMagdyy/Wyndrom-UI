@@ -1,4 +1,12 @@
 import {
+  createFixtureAnalysisRunRequest,
+  createFixtureAnalysisWorkspace,
+  createRealAnalysisRunRequest,
+  createRealAnalysisWorkspace,
+  loadExportContent,
+  type AnalysisWorkspaceData
+} from "../../../packages/analysis-workspace/src/index.js";
+import {
   FixtureBrowserCaptureService,
   LocalArtifactStorage
 } from "@wyndrom/browser-capture";
@@ -317,6 +325,148 @@ const runMatchingDemo = async (): Promise<void> => {
               gaps: report.designSystemGaps
             }
           : null
+      },
+      null,
+      2
+    )
+  );
+};
+
+const summarizeWorkspaceData = (workspace: AnalysisWorkspaceData) => ({
+  run: {
+    id: workspace.run.id,
+    status: workspace.run.status,
+    currentStage: workspace.run.currentStage ?? null
+  },
+  overview: workspace.sections.overview,
+  productionCapture: workspace.sections.productionCapture,
+  uiStructure: workspace.sections.uiStructure,
+  classification: workspace.sections.classification,
+  componentMatching: workspace.sections.componentMatching,
+  designSystemGaps: workspace.sections.designSystemGaps,
+  reviewQueue: workspace.sections.reviewQueue,
+  technicalDetails: workspace.sections.technicalDetails
+});
+
+const runAnalysisFixtureWorkspace = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const workspace = createFixtureAnalysisWorkspace(config);
+  const request = createFixtureAnalysisRunRequest(config);
+  const created = await workspace.createRun(request);
+
+  if (!created.ok) {
+    throw created.error;
+  }
+
+  const result = await workspace.run(created.value.id);
+  if (!result.ok) {
+    throw result.error;
+  }
+
+  const workspaceData = await workspace.getWorkspaceData(result.value.run.id);
+  if (!workspaceData.ok) {
+    throw workspaceData.error;
+  }
+
+  const markdownExport = result.value.exports.find((item) => item.format === "markdown");
+
+  console.log(
+    JSON.stringify(
+      {
+        runId: result.value.run.id,
+        status: result.value.run.status,
+        exports: result.value.exports.map((item: { format: string; path: string }) => ({
+          format: item.format,
+          path: item.path
+        })),
+        reportSummary: result.value.report.summary,
+        workspace: summarizeWorkspaceData(workspaceData.value),
+        markdownPreview: markdownExport
+          ? (await loadExportContent(markdownExport)).split("\n").slice(0, 12)
+          : []
+      },
+      null,
+      2
+    )
+  );
+};
+
+const runAnalysisSmokeTest = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const workspace = createFixtureAnalysisWorkspace(config);
+  const result = await workspace.smokeTest();
+
+  if (!result.ok) {
+    throw result.error;
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        analysisRunId: result.value.run.id,
+        status: result.value.run.status,
+        stageStatuses: result.value.run.stages.map((stage: { stageType: string; status: string; attemptCount: number }) => ({
+          stage: stage.stageType,
+          status: stage.status,
+          attempts: stage.attemptCount
+        })),
+        exports: result.value.exports.map((item: { format: string }) => item.format),
+        summary: result.value.report.summary
+      },
+      null,
+      2
+    )
+  );
+};
+
+const runAnalysisRealWorkspace = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const productId = process.env.ANALYSIS_PRODUCT_ID;
+  const projectId = process.env.ANALYSIS_PROJECT_ID;
+  const productionUrl = process.env.ANALYSIS_PRODUCTION_URL;
+  const figmaFileKey = process.env.ANALYSIS_FIGMA_FILE_KEY;
+  const viewportWidth = Number(process.env.ANALYSIS_VIEWPORT_WIDTH ?? "1440");
+  const viewportHeight = Number(process.env.ANALYSIS_VIEWPORT_HEIGHT ?? "1024");
+
+  if (!productId || !projectId || !productionUrl || !figmaFileKey) {
+    throw new Error(
+      "Real mode requires ANALYSIS_PROJECT_ID, ANALYSIS_PRODUCT_ID, ANALYSIS_PRODUCTION_URL, and ANALYSIS_FIGMA_FILE_KEY."
+    );
+  }
+
+  const workspace = createRealAnalysisWorkspace(config);
+  const request = createRealAnalysisRunRequest(config, {
+    projectId,
+    productId,
+    productionUrl,
+    figmaFileKey,
+    viewportWidth,
+    viewportHeight,
+    ...(process.env.ANALYSIS_AUTH_REFERENCE_ID
+      ? { authenticationReferenceId: process.env.ANALYSIS_AUTH_REFERENCE_ID }
+      : {})
+  });
+  const created = await workspace.createRun(request);
+
+  if (!created.ok) {
+    throw created.error;
+  }
+
+  const result = await workspace.run(created.value.id);
+  if (!result.ok) {
+    throw result.error;
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        runId: result.value.run.id,
+        status: result.value.run.status,
+        exports: result.value.exports.map((item: { format: string; path: string }) => ({
+          format: item.format,
+          path: item.path
+        })),
+        summary: result.value.report.summary
       },
       null,
       2
@@ -676,6 +826,27 @@ if (process.argv.includes("--classify")) {
 
 if (process.argv.includes("--match")) {
   runMatchingDemo().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--analysis-fixture")) {
+  runAnalysisFixtureWorkspace().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--analysis-smoke")) {
+  runAnalysisSmokeTest().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--analysis-real")) {
+  runAnalysisRealWorkspace().catch((error: unknown) => {
     console.error(error);
     process.exitCode = 1;
   });

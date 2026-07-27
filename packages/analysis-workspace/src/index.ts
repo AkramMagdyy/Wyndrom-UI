@@ -1,0 +1,1588 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import type { BrowserCaptureService } from "@wyndrom/browser-capture";
+import type { ComponentMatchingService } from "@wyndrom/component-matcher";
+import type {
+  AnalysisExportRepository,
+  AnalysisReviewDecisionRepository,
+  AnalysisRunReportRepository,
+  AnalysisRunRepository,
+  CaptureRepository,
+  ClassificationResultRepository,
+  ComponentMatchRepository,
+  FigmaCatalogAuditRepository,
+  FigmaCatalogRepository,
+  FigmaCatalogScanRepository,
+  NormalizedPageRepository,
+  ProductContextRepository
+} from "@wyndrom/persistence";
+import type { UINormalizationService } from "@wyndrom/production-model";
+import {
+  CURRENT_SCHEMA_VERSION,
+  AnalysisExportSchema,
+  AnalysisReviewDecisionSchema,
+  AnalysisRunReportSchema,
+  AnalysisRunRequestSchema,
+  AnalysisRunSchema,
+  AnalysisRunStageSchema,
+  AnalysisRunSummarySchema,
+  ComponentMatchRequestSchema,
+  ConsoleLogger,
+  DomainError,
+  createFoundationFixtureBundle,
+  createStableId,
+  err,
+  ok,
+  parseConfig,
+  type AnalysisExport,
+  type AnalysisReviewDecision,
+  type AnalysisRun,
+  type AnalysisRunFailure,
+  type AnalysisRunReport,
+  type AnalysisRunRequest,
+  type AnalysisRunStage,
+  type AppConfig,
+  type CaptureArtifact,
+  type ComponentMatch,
+  type DomainError as DomainErrorType,
+  type FigmaCatalogAuditSummary,
+  type FigmaCatalogScanRequest,
+  type FigmaCatalogScanResult,
+  type FigmaDesignSystemCatalog,
+  type NormalizedUIPage,
+  type ProductionPageCapture,
+  type Result,
+  type UIClassificationResult
+} from "@wyndrom/shared-types";
+import type { UIClassificationService } from "@wyndrom/ui-classifier";
+
+import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, createFixtureScanRequest } from "@wyndrom/figma-catalog";
+import { PlaywrightBrowserCaptureService, LocalArtifactStorage, FixtureBrowserCaptureService, DEFAULT_NETWORK_POLICY } from "@wyndrom/browser-capture";
+import { FixtureUINormalizationService, ProductionUINormalizationService } from "@wyndrom/production-model";
+import { FixtureComponentMatchingService, ProductionComponentMatchingService } from "@wyndrom/component-matcher";
+import { ProductionUIClassificationService, RuleBasedFixtureClassificationService } from "@wyndrom/ui-classifier";
+import {
+  InMemoryAnalysisExportRepository,
+  InMemoryAnalysisReviewDecisionRepository,
+  InMemoryAnalysisRunReportRepository,
+  InMemoryAnalysisRunRepository,
+  InMemoryCaptureRepository,
+  InMemoryClassificationRequestRepository,
+  InMemoryClassificationResultRepository,
+  InMemoryClassificationStatusRepository,
+  InMemoryComponentMatchRepository,
+  InMemoryFigmaCatalogAuditRepository,
+  InMemoryFigmaCatalogRepository,
+  InMemoryFigmaCatalogScanRepository,
+  InMemoryNormalizationRequestRepository,
+  InMemoryNormalizationStatusRepository,
+  InMemoryNormalizedPageRepository,
+  InMemoryProductContextRepository
+} from "@wyndrom/persistence";
+
+const PIPELINE_STAGE_ORDER: AnalysisRunStageType[] = [
+  "INPUT_VALIDATION",
+  "PRODUCTION_CAPTURE",
+  "UI_NORMALIZATION",
+  "UI_CLASSIFICATION",
+  "FIGMA_CATALOG_LOADING",
+  "COMPONENT_MATCHING",
+  "REPORT_GENERATION"
+];
+
+type AnalysisRunStageType = AnalysisRunStage["stageType"];
+
+interface AnalysisWorkspacePersistence {
+  runs: AnalysisRunRepository;
+  reports: AnalysisRunReportRepository;
+  reviewDecisions: AnalysisReviewDecisionRepository;
+  exports: AnalysisExportRepository;
+  products: ProductContextRepository;
+  captures: CaptureRepository;
+  normalizedPages: NormalizedPageRepository;
+  classifications: ClassificationResultRepository;
+  catalogs: FigmaCatalogRepository;
+  catalogScans: FigmaCatalogScanRepository;
+  catalogAudits: FigmaCatalogAuditRepository;
+  matches: ComponentMatchRepository;
+}
+
+interface AnalysisWorkspaceDependencies {
+  captureService: BrowserCaptureService;
+  normalizationService: UINormalizationService;
+  classificationService: UIClassificationService;
+  figmaScanner: FigmaCatalogScannerService;
+  matchingService: ComponentMatchingService;
+}
+
+interface StageArtifacts {
+  capture?: ProductionPageCapture;
+  normalizedPage?: NormalizedUIPage;
+  classification?: UIClassificationResult;
+  catalog?: FigmaDesignSystemCatalog;
+  catalogAudit?: FigmaCatalogAuditSummary;
+  catalogScan?: FigmaCatalogScanResult;
+  match?: ComponentMatch;
+  report?: AnalysisRunReport;
+}
+
+export interface AnalysisWorkspaceRunResult {
+  run: AnalysisRun;
+  report: AnalysisRunReport;
+  exports: AnalysisExport[];
+}
+
+export interface AnalysisWorkspaceData {
+  run: AnalysisRun;
+  report: AnalysisRunReport | undefined;
+  reviewDecisions: AnalysisReviewDecision[];
+  sections: {
+    overview: Record<string, unknown>;
+    productionCapture: Record<string, unknown> | null;
+    uiStructure: Record<string, unknown> | null;
+    classification: Record<string, unknown> | null;
+    componentMatching: Record<string, unknown> | null;
+    designSystemGaps: Record<string, unknown> | null;
+    reviewQueue: Record<string, unknown>;
+    technicalDetails: Record<string, unknown>;
+  };
+}
+
+const round = (value: number, precision = 4): number => Number(value.toFixed(precision));
+
+const serializeError = (error: DomainErrorType, stageType: AnalysisRunStageType): AnalysisRunFailure => ({
+  code: error.code,
+  message: error.message,
+  retryable: error.retryable,
+  stageType,
+  occurredAt: new Date().toISOString(),
+  details: error.details ?? {}
+});
+
+const stageIndex = (stageType: AnalysisRunStageType): number =>
+  PIPELINE_STAGE_ORDER.indexOf(stageType);
+
+const emptyStages = (): AnalysisRunStage[] =>
+  PIPELINE_STAGE_ORDER.map((stageType) =>
+    AnalysisRunStageSchema.parse({
+      stageId: createStableId("job", stageType.toLowerCase().replace(/_/g, "")),
+      stageType,
+      status: "PENDING",
+      progress: null,
+      inputReferences: [],
+      outputReferences: [],
+      warnings: [],
+      failures: [],
+      retryable: false,
+      attemptCount: 1
+    })
+  );
+
+const createAnalysisRunFromRequest = (request: AnalysisRunRequest): AnalysisRun =>
+  AnalysisRunSchema.parse({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: request.analysisRunId,
+    analysisRunId: request.analysisRunId,
+    projectId: request.configuration.projectId,
+    productId: request.configuration.productId,
+    productionUrl: request.configuration.productionUrl,
+    viewport: request.configuration.viewport,
+    authenticationReference: request.configuration.authenticationReference,
+    figmaSource: request.configuration.figmaSource,
+    captureConfiguration: request.configuration.captureConfiguration,
+    normalizationConfiguration: request.configuration.normalizationConfiguration,
+    classificationConfiguration: request.configuration.classificationConfiguration,
+    matchingConfiguration: request.configuration.matchingConfiguration,
+    mode: request.configuration.mode,
+    status: "DRAFT",
+    stages: emptyStages(),
+    artifactReferences: [],
+    createdAt: new Date().toISOString(),
+    createdByReference: request.createdByReference,
+    pipelineVersion: request.pipelineVersion,
+    requestCorrelationId: request.requestCorrelationId,
+    exports: [],
+    reviewDecisionIds: []
+  });
+
+const buildMarkdownReport = (report: AnalysisRunReport, run: AnalysisRun): string => {
+  const summary = report.summary;
+  return `# Wyndrom UI Analysis MVP Report
+
+## Executive Summary
+
+- Analysis Run: \`${run.id}\`
+- Production URL: \`${run.productionUrl}\`
+- Status: \`${run.status}\`
+- Pipeline Version: \`${run.pipelineVersion}\`
+
+### Verified Data
+${report.executiveSummary.verifiedData.map((item) => `- ${item}`).join("\n")}
+
+### Deterministic Inference
+${report.executiveSummary.deterministicInference.map((item) => `- ${item}`).join("\n")}
+
+### Heuristic Recommendation
+${report.executiveSummary.heuristicRecommendation.map((item) => `- ${item}`).join("\n")}
+
+### Human Decision
+${report.executiveSummary.humanDecision.map((item) => `- ${item}`).join("\n")}
+
+### Unknown
+${report.executiveSummary.unknowns.map((item) => `- ${item}`).join("\n")}
+
+## Production Coverage
+
+- Captured elements: ${summary.captureCoverage.capturedElementCount}
+- Visible elements: ${summary.captureCoverage.visibleElementCount}
+- Capture warnings: ${summary.captureCoverage.warningCount}
+
+## Design System Reuse
+
+- Exact match rate: ${summary.matchingCoverage.exactMatchRate}
+- Structural match rate: ${summary.matchingCoverage.structuralMatchRate}
+- Partial match rate: ${summary.matchingCoverage.partialMatchRate}
+- No match rate: ${summary.matchingCoverage.noMatchRate}
+
+## Key Gaps
+
+- Gap count: ${summary.designSystemMetrics.designSystemGapCount}
+- Legacy findings: ${summary.designSystemMetrics.legacyFindingCount}
+- Review items: ${summary.reviewItemCount}
+
+## Technical Limitations
+
+- This MVP does not write to Figma.
+- Matching remains deterministic and may still require human review.
+- Cross-origin or inaccessible content may lead to partial capture or review-required outputs.
+`;
+};
+
+export class AnalysisWorkspaceService {
+  public constructor(
+    private readonly dependencies: AnalysisWorkspaceDependencies,
+    private readonly persistence: AnalysisWorkspacePersistence,
+    private readonly config: AppConfig,
+    private readonly logger: ConsoleLogger
+  ) {}
+
+  public async createRun(requestInput: AnalysisRunRequest): Promise<Result<AnalysisRun, DomainErrorType>> {
+    const parsed = AnalysisRunRequestSchema.safeParse(requestInput);
+
+    if (!parsed.success) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: "Invalid analysis run request.",
+          details: {
+            issues: parsed.error.issues.length
+          }
+        })
+      );
+    }
+
+    const request = parsed.data;
+    const run = createAnalysisRunFromRequest(request);
+
+    await this.persistence.runs.saveRequest(request);
+    await this.persistence.runs.save(run);
+
+    return ok(run);
+  }
+
+  public async run(analysisRunId: string): Promise<Result<AnalysisWorkspaceRunResult, DomainErrorType>> {
+    const existing = await this.persistence.runs.getById(analysisRunId);
+    if (!existing) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: `Analysis run "${analysisRunId}" does not exist.`
+        })
+      );
+    }
+
+    let run = await this.updateRun(existing, {
+      status: "RUNNING",
+      startedAt: existing.startedAt ?? new Date().toISOString(),
+      currentStage: "INPUT_VALIDATION"
+    });
+
+    const artifacts: StageArtifacts = {};
+
+    for (const stageType of PIPELINE_STAGE_ORDER) {
+      const currentStage = this.getStage(run, stageType);
+      if (currentStage.status === "COMPLETED" && stageType !== "REPORT_GENERATION") {
+        continue;
+      }
+
+      run = await this.markStage(run, stageType, {
+        status: "RUNNING",
+        startedAt: new Date().toISOString(),
+        progress: null
+      });
+
+      this.logger.info(
+        "Analysis stage started.",
+        {
+          projectId: run.projectId,
+          productId: run.productId,
+          workflowStage: stageType,
+          operation: "analysis-stage",
+          resultStatus: "running"
+        },
+        {
+          analysisRunId: run.id
+        }
+      );
+
+      const result = await this.executeStage(run, stageType, artifacts);
+      const latestRun = (await this.persistence.runs.getById(run.id)) ?? run;
+
+      if (!result.ok) {
+        run = await this.markStage(latestRun, stageType, {
+          status: "FAILED",
+          completedAt: new Date().toISOString(),
+          retryable: result.error.retryable,
+          failures: [...currentStage.failures, serializeError(result.error, stageType)],
+          warnings: currentStage.warnings
+        });
+
+        run = await this.updateRun(run, {
+          status: stageType === "INPUT_VALIDATION" ? "FAILED" : "PARTIALLY_COMPLETED",
+          currentStage: stageType,
+          completedAt: stageType === "INPUT_VALIDATION" ? new Date().toISOString() : undefined
+        });
+
+        this.logger.error(
+          "Analysis stage failed.",
+          {
+            projectId: run.projectId,
+            productId: run.productId,
+            workflowStage: stageType,
+            operation: "analysis-stage",
+            resultStatus: "failed"
+          },
+          {
+            analysisRunId: run.id,
+            errorCode: result.error.code
+          }
+        );
+
+        if (stageType === "INPUT_VALIDATION") {
+          return err(result.error);
+        }
+
+        break;
+      }
+
+      run = await this.markStage(latestRun, stageType, {
+        status: result.value.status,
+        completedAt: new Date().toISOString(),
+        outputReferences: result.value.outputReferences,
+        warnings: result.value.warnings,
+        failures: currentStage.failures,
+        retryable: result.value.retryable
+      });
+      run = await this.updateRun(run, {
+        currentStage: stageType
+      });
+
+      this.logger.info(
+        "Analysis stage completed.",
+        {
+          projectId: run.projectId,
+          productId: run.productId,
+          workflowStage: stageType,
+          operation: "analysis-stage",
+          resultStatus: result.value.status.toLowerCase()
+        },
+        {
+          analysisRunId: run.id
+        }
+      );
+    }
+
+    const report = artifacts.report ?? (await this.persistence.reports.getByAnalysisRunId(run.id));
+    const exportRecords = await this.persistence.exports.listByAnalysisRunId(run.id);
+
+    run = await this.finalizeRun(run, report, artifacts.match);
+
+    return ok({
+      run,
+      report:
+        report ??
+        AnalysisRunReportSchema.parse({
+          id: createStableId("report", run.id.replace("analysis_", "")),
+          analysisRunId: run.id,
+          summary: await this.buildSummary(run, artifacts),
+          executiveSummary: {
+            verifiedData: [],
+            deterministicInference: [],
+            heuristicRecommendation: [],
+            humanDecision: [],
+            unknowns: ["Report generation did not complete."]
+          },
+          generatedAt: new Date().toISOString(),
+          stageDurations: []
+        }),
+      exports: exportRecords
+    });
+  }
+
+  public async retryStage(
+    analysisRunId: string,
+    stageType: AnalysisRunStageType
+  ): Promise<Result<AnalysisRun, DomainErrorType>> {
+    const run = await this.persistence.runs.getById(analysisRunId);
+
+    if (!run) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: `Analysis run "${analysisRunId}" does not exist.`
+        })
+      );
+    }
+
+    const stage = this.getStage(run, stageType);
+    if (stage.status !== "FAILED" && stage.status !== "PARTIALLY_COMPLETED") {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: `Stage "${stageType}" cannot be retried from status "${stage.status}".`
+        })
+      );
+    }
+
+    const nextStages = run.stages.map((item) =>
+      stageIndex(item.stageType) >= stageIndex(stageType)
+        ? {
+            ...item,
+            status: "PENDING" as const,
+            progress: null,
+            startedAt: undefined,
+            completedAt: undefined,
+            durationMs: undefined,
+            attemptCount: item.stageType === stageType ? item.attemptCount + 1 : item.attemptCount,
+            failures: item.stageType === stageType ? item.failures : [],
+            warnings: []
+          }
+        : item
+    );
+
+    const updated = await this.updateRun(run, {
+      stages: nextStages,
+      status: "READY",
+      currentStage: stageType,
+      completedAt: undefined
+    });
+
+    return ok(updated);
+  }
+
+  public async cancelRun(
+    analysisRunId: string,
+    reason: string = "Cancelled by operator."
+  ): Promise<Result<AnalysisRun, DomainErrorType>> {
+    const run = await this.persistence.runs.getById(analysisRunId);
+    if (!run) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: `Analysis run "${analysisRunId}" does not exist.`
+        })
+      );
+    }
+
+    const currentStageType = run.currentStage;
+    const updatedStages = run.stages.map((stage) =>
+      currentStageType && stage.stageType === currentStageType && stage.status === "RUNNING"
+        ? {
+            ...stage,
+            status: "CANCELLED" as const,
+            completedAt: new Date().toISOString(),
+            warnings: [...stage.warnings, reason]
+          }
+        : stage.status === "PENDING" || stage.status === "QUEUED"
+          ? {
+              ...stage,
+              status: "CANCELLED" as const,
+              warnings: [...stage.warnings, "Skipped because the analysis run was cancelled."]
+            }
+          : stage
+    );
+
+    if (run.normalizationId && "cancel" in this.dependencies.normalizationService) {
+      await (this.dependencies.normalizationService as ProductionUINormalizationService).cancel(
+        run.normalizationId
+      );
+    }
+
+    const updated = await this.updateRun(run, {
+      status: "CANCELLED",
+      completedAt: new Date().toISOString(),
+      stages: updatedStages
+    });
+
+    return ok(updated);
+  }
+
+  public async saveReviewDecision(
+    decisionInput: AnalysisReviewDecision
+  ): Promise<Result<AnalysisReviewDecision, DomainErrorType>> {
+    const parsed = AnalysisReviewDecisionSchema.safeParse(decisionInput);
+
+    if (!parsed.success) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: "Invalid analysis review decision.",
+          details: {
+            issues: parsed.error.issues.length
+          }
+        })
+      );
+    }
+
+    await this.persistence.reviewDecisions.save(parsed.data);
+
+    const run = await this.persistence.runs.getById(parsed.data.analysisRunId);
+    if (run) {
+      await this.updateRun(run, {
+        reviewDecisionIds: [...run.reviewDecisionIds, parsed.data.id]
+      });
+    }
+
+    return ok(parsed.data);
+  }
+
+  public async listRuns(): Promise<AnalysisRun[]> {
+    return this.persistence.runs.list();
+  }
+
+  public async getRun(analysisRunId: string): Promise<AnalysisRun | undefined> {
+    return this.persistence.runs.getById(analysisRunId);
+  }
+
+  public async getWorkspaceData(
+    analysisRunId: string
+  ): Promise<Result<AnalysisWorkspaceData, DomainErrorType>> {
+    const run = await this.persistence.runs.getById(analysisRunId);
+    if (!run) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: `Analysis run "${analysisRunId}" does not exist.`
+        })
+      );
+    }
+
+    const [report, reviewDecisions, capture, normalizedPage, classification, match] =
+      await Promise.all([
+        this.persistence.reports.getByAnalysisRunId(analysisRunId),
+        this.persistence.reviewDecisions.listByAnalysisRunId(analysisRunId),
+        run.captureId ? this.persistence.captures.getById(run.captureId) : Promise.resolve(undefined),
+        run.normalizationId
+          ? this.persistence.normalizedPages.getById(run.normalizationId)
+          : Promise.resolve(undefined),
+        run.classificationId
+          ? this.persistence.classifications.getById(run.classificationId)
+          : Promise.resolve(undefined),
+        run.matchId ? this.persistence.matches.getById(run.matchId) : Promise.resolve(undefined)
+      ]);
+
+    return ok({
+      run,
+      report,
+      reviewDecisions,
+      sections: {
+        overview: {
+          productionUrl: run.productionUrl,
+          viewport: run.viewport,
+          figmaSource: run.figmaSource,
+          status: run.status,
+          durationMs: report?.summary.durationMs ?? 0,
+          reviewItemCount: report?.summary.reviewItemCount ?? 0,
+          warningCount: report?.summary.warningCount ?? 0
+        },
+        productionCapture: capture
+          ? {
+              pageTitle: capture.pageMetadata?.title ?? null,
+              requestedUrl: run.productionUrl,
+              finalUrl: capture.pageUrl,
+              documentDimensions: capture.pageMetadata?.documentHeight ?? null,
+              elementCount: capture.elements.length,
+              assetCount: capture.assets.length,
+              warnings: capture.warnings ?? [],
+              artifacts: capture.artifacts.map((artifact) => ({
+                type: artifact.type,
+                path: artifact.path ?? null
+              }))
+            }
+          : null,
+        uiStructure: normalizedPage
+          ? {
+              rootElementIds: normalizedPage.rootElementIds,
+              regionTypes: normalizedPage.regions.map((region) => region.type),
+              repeatedPatterns: normalizedPage.repeatedPatterns.map((pattern) => pattern.patternId),
+              elementCount: normalizedPage.elements.length,
+              warnings: normalizedPage.warnings
+            }
+          : null,
+        classification: classification
+          ? {
+              categories: classification.elementClassifications.map((item) => ({
+                elementId: item.elementId,
+                category: item.category,
+                confidence: item.confidenceLevel,
+                reviewRequired: item.reviewRequired
+              })),
+              compounds: classification.compoundClassifications.map((item) => ({
+                compoundId: item.compoundId,
+                category: item.category,
+                confidence: item.confidenceLevel
+              })),
+              reviewItems: classification.reviewItems.length
+            }
+          : null,
+        componentMatching: match
+          ? {
+              elementMatches: match.elementMatches.map((item) => ({
+                productionElementId: item.productionElementId,
+                status: item.status,
+                figmaComponentId: item.bestCandidate?.candidate.figmaComponentId ?? null,
+                confidence: item.bestCandidate?.score.confidenceLevel ?? "UNKNOWN"
+              })),
+              gapCount: match.designSystemGaps.length,
+              reviewItemCount: match.reviewItems.length
+            }
+          : null,
+        designSystemGaps: match
+          ? {
+              gaps: match.designSystemGaps.map((gap) => ({
+                type: gap.type,
+                severity: gap.severity,
+                productionElementIds: gap.productionElementIds,
+                relatedFigmaComponentIds: gap.relatedFigmaComponentIds
+              })),
+              legacyFindings: match.legacyFindings.length
+            }
+          : null,
+        reviewQueue: {
+          automatedReviewItems: match?.reviewItems.map((item) => ({
+            reviewId: item.reviewId,
+            reason: item.reason,
+            priority: item.priority
+          })) ?? [],
+          reviewDecisions
+        },
+        technicalDetails: {
+          currentStage: run.currentStage ?? null,
+          stages: run.stages,
+          exports: run.exports
+        }
+      }
+    });
+  }
+
+  public async smokeTest(): Promise<Result<AnalysisWorkspaceRunResult, DomainErrorType>> {
+    const request = createFixtureAnalysisRunRequest(this.config);
+    const created = await this.createRun(request);
+    if (!created.ok) {
+      return created;
+    }
+
+    const executed = await this.run(created.value.id);
+    if (!executed.ok) {
+      return executed;
+    }
+
+    const retrieved = await this.persistence.runs.getById(created.value.id);
+    if (!retrieved) {
+      return err(
+        new DomainError({
+          code: "PERSISTENCE_ERROR",
+          message: "Smoke test could not retrieve the persisted analysis run."
+        })
+      );
+    }
+
+    return executed;
+  }
+
+  private async executeStage(
+    run: AnalysisRun,
+    stageType: AnalysisRunStageType,
+    artifacts: StageArtifacts
+  ): Promise<
+    Result<
+      {
+        status: AnalysisRunStage["status"];
+        outputReferences: string[];
+        warnings: string[];
+        retryable: boolean;
+      },
+      DomainErrorType
+    >
+  > {
+    switch (stageType) {
+      case "INPUT_VALIDATION":
+        return this.validateRun(run);
+      case "PRODUCTION_CAPTURE":
+        return this.executeCapture(run, artifacts);
+      case "UI_NORMALIZATION":
+        return this.executeNormalization(run, artifacts);
+      case "UI_CLASSIFICATION":
+        return this.executeClassification(run, artifacts);
+      case "FIGMA_CATALOG_LOADING":
+        return this.executeCatalogLoading(run, artifacts);
+      case "COMPONENT_MATCHING":
+        return this.executeMatching(run, artifacts);
+      case "REPORT_GENERATION":
+        return this.executeReportGeneration(run, artifacts);
+    }
+
+    throw new DomainError({
+      code: "VALIDATION_ERROR",
+      message: `Unsupported analysis stage "${stageType}".`
+    });
+  }
+
+  private async validateRun(
+    run: AnalysisRun
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const warnings: string[] = [];
+
+    if (run.mode === "REAL" && !this.config.analysis.allowRealMode) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: "Real analysis mode is disabled. Enable ANALYSIS_ALLOW_REAL_MODE to proceed."
+        })
+      );
+    }
+
+    if (run.mode === "REAL" && run.figmaSource.sourceType === "file-key" && !run.figmaSource.fileKey) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: "A real analysis run requires a Figma file key."
+        })
+      );
+    }
+
+    if (run.authenticationReference?.type && run.authenticationReference.type !== "NONE" && !run.authenticationReference.referenceId) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: "Authentication references must use a stored secure reference id."
+        })
+      );
+    }
+
+    if (run.captureConfiguration.textPrivacyPolicy.textPolicy === "FULL_TEXT") {
+      warnings.push("Full production text capture is enabled for this analysis run.");
+    }
+
+    return ok({
+      status: warnings.length > 0 ? "PARTIALLY_COMPLETED" : "COMPLETED",
+      outputReferences: [run.productionUrl, run.figmaSource.fileKey ?? run.figmaSource.sourceType],
+      warnings,
+      retryable: false
+    });
+  }
+
+  private async executeCapture(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const fixture = createFoundationFixtureBundle();
+    const captureRequest = {
+      ...fixture.captureRequest,
+      productContextId: run.productId,
+      targetUrl: run.productionUrl,
+      viewport: run.viewport,
+      authenticationReference: run.authenticationReference,
+      captureMode: run.captureConfiguration.captureMode
+    };
+    const result = await this.dependencies.captureService.capture(captureRequest);
+    if (!result.ok) {
+      return result;
+    }
+
+    artifacts.capture = result.value;
+    await this.persistence.captures.save(result.value);
+    await this.updateRun(run, {
+      captureId: result.value.id,
+      artifactReferences: [
+        ...run.artifactReferences,
+        ...this.captureArtifactsToReferences(result.value.artifacts)
+      ]
+    });
+
+    return ok({
+      status: result.value.status === "PARTIALLY_COMPLETED" ? "PARTIALLY_COMPLETED" : "COMPLETED",
+      outputReferences: [result.value.id],
+      warnings: result.value.warnings ?? [],
+      retryable: false
+    });
+  }
+
+  private async executeNormalization(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const capture = artifacts.capture ?? (run.captureId ? await this.persistence.captures.getById(run.captureId) : undefined);
+    const productContext = await this.persistence.products.getById(run.productId);
+
+    if (!capture || !productContext) {
+      return err(
+        new DomainError({
+          code: "NORMALIZATION_ERROR",
+          message: "Normalization requires a captured page and product context."
+        })
+      );
+    }
+
+    const result = await this.dependencies.normalizationService.normalize(capture, productContext, run.normalizationConfiguration);
+    if (!result.ok) {
+      return result;
+    }
+
+    artifacts.normalizedPage = result.value;
+    await this.persistence.normalizedPages.save(result.value);
+    await this.updateRun(run, {
+      normalizationId: result.value.id
+    });
+
+    return ok({
+      status: result.value.status === "PARTIALLY_COMPLETED" ? "PARTIALLY_COMPLETED" : "COMPLETED",
+      outputReferences: [result.value.id],
+      warnings: result.value.warnings.map((warning) => warning.code),
+      retryable: false
+    });
+  }
+
+  private async executeClassification(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const normalizedPage =
+      artifacts.normalizedPage ??
+      (run.normalizationId ? await this.persistence.normalizedPages.getById(run.normalizationId) : undefined);
+
+    if (!normalizedPage) {
+      return err(
+        new DomainError({
+          code: "CLASSIFICATION_ERROR",
+          message: "Classification requires a normalized UI page."
+        })
+      );
+    }
+
+    const result = await this.dependencies.classificationService.classify(
+      normalizedPage,
+      run.classificationConfiguration
+    );
+    if (!result.ok) {
+      return result;
+    }
+
+    artifacts.classification = result.value;
+    await this.persistence.classifications.save(result.value);
+    await this.updateRun(run, {
+      classificationId: result.value.id
+    });
+
+    return ok({
+      status: result.value.status === "PARTIALLY_COMPLETED" ? "PARTIALLY_COMPLETED" : "COMPLETED",
+      outputReferences: [result.value.id],
+      warnings: result.value.warnings.map((warning) => warning.message),
+      retryable: false
+    });
+  }
+
+  private async executeCatalogLoading(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const scanRequest = this.createScanRequest(run);
+    const result = await this.dependencies.figmaScanner.scan(scanRequest);
+
+    if (!result.ok) {
+      return result;
+    }
+
+    artifacts.catalog = result.value.catalog;
+    artifacts.catalogAudit = result.value.audit;
+    artifacts.catalogScan = result.value.scanResult;
+
+    await this.updateRun(run, {
+      catalogId: result.value.catalog.id
+    });
+
+    return ok({
+      status:
+        result.value.scanResult.status === "PARTIALLY_COMPLETED"
+          ? "PARTIALLY_COMPLETED"
+          : "COMPLETED",
+      outputReferences: [result.value.catalog.id, result.value.audit.id, result.value.scanResult.id],
+      warnings: result.value.audit.limitations,
+      retryable: result.value.scanResult.failedStages.some((stage) => stage.retryable)
+    });
+  }
+
+  private async executeMatching(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const classification =
+      artifacts.classification ??
+      (run.classificationId ? await this.persistence.classifications.getById(run.classificationId) : undefined);
+    const catalog =
+      artifacts.catalog ?? (run.catalogId ? await this.persistence.catalogs.getById(run.catalogId) : undefined);
+
+    if (!classification || !catalog || !run.normalizationId || !run.captureId) {
+      return err(
+        new DomainError({
+          code: "MATCHING_ERROR",
+          message: "Component matching requires classification, catalog, capture, and normalization results."
+        })
+      );
+    }
+
+    const matchRequest = ComponentMatchRequestSchema.parse({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      id: createStableId("match", run.id.replace("analysis_", "request")),
+      matchingId: createStableId("match", run.id.replace("analysis_", "")),
+      classificationId: classification.id,
+      normalizationId: run.normalizationId,
+      captureId: run.captureId,
+      figmaCatalogId: catalog.id,
+      figmaCatalogVersion: catalog.catalogVersion.fileVersion ?? "unknown",
+      projectId: run.projectId,
+      productId: run.productId,
+      matchingOptions: {
+        minimumCandidateScore: run.matchingConfiguration.minimumCandidateScore,
+        maximumCandidatesPerElement: run.matchingConfiguration.maximumCandidatesPerElement,
+        includeAlternativeCandidates: true,
+        enableVisualComparison: true,
+        enableCompoundMatching: true,
+        enableProductSpecificMatching: true,
+        enableLegacyDetection: true,
+        enableHeuristicMatching: true,
+        enableAIReview: false,
+        humanReviewThreshold: this.config.matching.humanReviewThreshold,
+        preferredProductTheme: run.matchingConfiguration.productTheme,
+        allowedComponentScopes: this.config.matching.allowedComponentScopes,
+        excludedComponentScopes: this.config.matching.excludedComponentScopes
+      },
+      matchingRuleSetVersion: "1.0.0",
+      requestCorrelationId: run.requestCorrelationId,
+      forceRefresh: run.matchingConfiguration.forceCatalogRefresh
+    });
+
+    const result = await this.dependencies.matchingService.match(matchRequest, classification, catalog);
+    if (!result.ok) {
+      return result;
+    }
+
+    artifacts.match = result.value;
+    await this.persistence.matches.saveRequest(matchRequest);
+    await this.persistence.matches.save(result.value);
+    await this.updateRun(run, {
+      matchId: result.value.id
+    });
+
+    return ok({
+      status: result.value.status === "PARTIALLY_COMPLETED" ? "PARTIALLY_COMPLETED" : "COMPLETED",
+      outputReferences: [result.value.id],
+      warnings: result.value.warnings,
+      retryable: false
+    });
+  }
+
+  private async executeReportGeneration(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const summary = await this.buildSummary(run, artifacts);
+    const match =
+      artifacts.match ?? (run.matchId ? await this.persistence.matches.getById(run.matchId) : undefined);
+    const classification =
+      artifacts.classification ??
+      (run.classificationId ? await this.persistence.classifications.getById(run.classificationId) : undefined);
+
+    const report = AnalysisRunReportSchema.parse({
+      id: createStableId("report", run.id.replace("analysis_", "")),
+      analysisRunId: run.id,
+      summary,
+      executiveSummary: {
+        verifiedData: [
+          `${summary.captureCoverage.capturedElementCount} production elements were captured.`,
+          `${summary.classificationCoverage.classifiedElementCount} elements received classifications.`
+        ],
+        deterministicInference: [
+          `${summary.matchingCoverage.structuralMatchRate} of matchable elements resolved as structural matches or better.`
+        ],
+        heuristicRecommendation: match
+          ? [
+              `${match.designSystemGaps.length} design-system gaps were identified for review.`,
+              `${match.reviewItems.length} automated review items were created.`
+            ]
+          : [],
+        humanDecision: [],
+        unknowns: [
+          ...(classification?.reviewItems.length ? ["Some classifications still require human review."] : []),
+          ...(match?.reviewItems.length ? ["Some component matches still require human review."] : [])
+        ]
+      },
+      generatedAt: new Date().toISOString(),
+      stageDurations: run.stages
+        .filter((stage) => typeof stage.durationMs === "number")
+        .map((stage) => ({
+          stage: stage.stageType,
+          durationMs: stage.durationMs ?? 0
+        }))
+    });
+
+    artifacts.report = report;
+    await this.persistence.reports.save(report);
+
+    const outputReferences = [report.id];
+    const exports: AnalysisExport[] = [];
+
+    if (this.config.analysis.enableJsonExport) {
+      const exportRecord = await this.writeExport(run, report, "json");
+      exports.push(exportRecord);
+      outputReferences.push(exportRecord.id);
+    }
+
+    if (this.config.analysis.enableMarkdownExport) {
+      const exportRecord = await this.writeExport(run, report, "markdown");
+      exports.push(exportRecord);
+      outputReferences.push(exportRecord.id);
+    }
+
+    await this.updateRun(run, {
+      reportId: report.id,
+      exports: [...run.exports, ...exports]
+    });
+
+    return ok({
+      status: "COMPLETED",
+      outputReferences,
+      warnings: [],
+      retryable: true
+    });
+  }
+
+  private async buildSummary(run: AnalysisRun, artifacts: StageArtifacts) {
+    const capture =
+      artifacts.capture ?? (run.captureId ? await this.persistence.captures.getById(run.captureId) : undefined);
+    const classification =
+      artifacts.classification ??
+      (run.classificationId ? await this.persistence.classifications.getById(run.classificationId) : undefined);
+    const match = artifacts.match ?? (run.matchId ? await this.persistence.matches.getById(run.matchId) : undefined);
+
+    const totalClassified = classification?.elementClassifications.length ?? 0;
+    const lowConfidence = classification?.elementClassifications.filter(
+      (item) => item.confidenceLevel === "LOW" || item.confidenceLevel === "UNKNOWN"
+    ).length ?? 0;
+
+    return AnalysisRunSummarySchema.parse({
+      analysisRunId: run.id,
+      projectId: run.projectId,
+      productId: run.productId,
+      productionUrl: run.productionUrl,
+      viewport: run.viewport,
+      figmaSource: run.figmaSource,
+      captureCoverage: {
+        capturedElementCount: capture?.elements.length ?? 0,
+        visibleElementCount: capture?.elements.filter((element) => element.visible).length ?? 0,
+        truncatedElementCount: 0,
+        warningCount: capture?.warnings.length ?? 0
+      },
+      classificationCoverage: {
+        classifiedElementCount: totalClassified,
+        classificationCoverageRate: totalClassified === 0 ? 0 : 1,
+        unknownRate:
+          totalClassified === 0
+            ? 0
+            : round(
+                (classification?.elementClassifications.filter((item) => item.category === "UNKNOWN").length ?? 0) /
+                  totalClassified
+              ),
+        lowConfidenceRate: totalClassified === 0 ? 0 : round(lowConfidence / totalClassified),
+        compoundComponentCount: classification?.compoundClassifications.length ?? 0
+      },
+      matchingCoverage: {
+        exactMatchRate: match?.statistics.exactMatches && match.statistics.matchableElements > 0
+          ? round(match.statistics.exactMatches / match.statistics.matchableElements)
+          : 0,
+        structuralMatchRate: match?.statistics.structuralMatches && match.statistics.matchableElements > 0
+          ? round(match.statistics.structuralMatches / match.statistics.matchableElements)
+          : 0,
+        partialMatchRate: match?.statistics.partialMatches && match.statistics.matchableElements > 0
+          ? round(match.statistics.partialMatches / match.statistics.matchableElements)
+          : 0,
+        nearMatchRate: match?.statistics.nearMatches && match.statistics.matchableElements > 0
+          ? round(match.statistics.nearMatches / match.statistics.matchableElements)
+          : 0,
+        noMatchRate: match?.statistics.noMatches && match.statistics.matchableElements > 0
+          ? round(match.statistics.noMatches / match.statistics.matchableElements)
+          : 0,
+        reviewRequiredRate:
+          match?.statistics.reviewRequiredElements && match.statistics.matchableElements > 0
+            ? round(match.statistics.reviewRequiredElements / match.statistics.matchableElements)
+            : 0
+      },
+      designSystemMetrics: {
+        existingComponentReuseRate: match?.statistics.existingComponentReuseRate ?? 0,
+        existingComponentAdaptationRate: match?.statistics.existingComponentAdaptationRate ?? 0,
+        composedComponentRate: match?.statistics.composedComponentRate ?? 0,
+        candidateComponentRate: match?.statistics.candidateComponentRate ?? 0,
+        legacyFindingCount: match?.legacyFindings.length ?? 0,
+        designSystemGapCount: match?.designSystemGaps.length ?? 0
+      },
+      warningCount: run.stages.reduce((sum, stage) => sum + stage.warnings.length, 0),
+      blockingIssueCount: run.stages.reduce((sum, stage) => sum + stage.failures.length, 0),
+      reviewItemCount: match?.reviewItems.length ?? 0,
+      durationMs: run.stages.reduce((sum, stage) => sum + (stage.durationMs ?? 0), 0)
+    });
+  }
+
+  private createScanRequest(run: AnalysisRun): FigmaCatalogScanRequest {
+    if (run.mode === "FIXTURE") {
+      const fixture = createFixtureScanRequest();
+      return {
+        ...fixture,
+        fileKey: run.figmaSource.fileKey ?? fixture.fileKey,
+        productContextId: run.productId,
+        forceRefresh: run.figmaSource.forceRefresh
+      };
+    }
+
+    return {
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      id: createStableId("scan", run.id.replace("analysis_", "")),
+      fileKey: run.figmaSource.fileKey ?? "",
+      targetPageIds: [],
+      targetNodeIds: [],
+      libraryKeys: [],
+      scanMode: "FULL_FILE",
+      productContextId: run.productId,
+      includeFilters: [],
+      excludeFilters: [],
+      correlationId: run.requestCorrelationId,
+      allowCached: run.figmaSource.allowCachedCatalog,
+      forceRefresh: run.figmaSource.forceRefresh
+    };
+  }
+
+  private captureArtifactsToReferences(artifacts: CaptureArtifact[]): AnalysisRun["artifactReferences"] {
+    return artifacts.map((artifact) => ({
+      id: createStableId("asset", artifact.id.replace("asset_", "")),
+      artifactType: artifact.type,
+      referenceId: artifact.id,
+      label: artifact.type,
+      contentType: artifact.contentType ?? "application/octet-stream",
+      path: artifact.path,
+      createdAt: new Date().toISOString()
+    }));
+  }
+
+  private async writeExport(
+    run: AnalysisRun,
+    report: AnalysisRunReport,
+    format: AnalysisExport["format"]
+  ): Promise<AnalysisExport> {
+    const outputDirectory = path.join(this.config.analysis.outputDirectory, run.id);
+    await mkdir(outputDirectory, { recursive: true });
+
+    const filePath = path.join(
+      outputDirectory,
+      format === "json" ? "analysis-report.json" : "analysis-report.md"
+    );
+    const content =
+      format === "json"
+        ? JSON.stringify(
+            {
+              run: {
+                id: run.id,
+                status: run.status,
+                productionUrl: run.productionUrl,
+                figmaSource: run.figmaSource,
+                artifactReferences: run.artifactReferences
+              },
+              report
+            },
+            null,
+            2
+          )
+        : buildMarkdownReport(report, run);
+
+    await writeFile(filePath, content, "utf8");
+
+    const exportRecord = AnalysisExportSchema.parse({
+      id: createStableId("export", `${run.id.replace("analysis_", "")}${format}`),
+      analysisRunId: run.id,
+      format,
+      path: filePath,
+      contentType: format === "json" ? "application/json" : "text/markdown",
+      createdAt: new Date().toISOString(),
+      redacted: true
+    });
+
+    await this.persistence.exports.save(exportRecord);
+    return exportRecord;
+  }
+
+  private getStage(run: AnalysisRun, stageType: AnalysisRunStageType): AnalysisRunStage {
+    const stage = run.stages.find((item) => item.stageType === stageType);
+    if (!stage) {
+      throw new DomainError({
+        code: "VALIDATION_ERROR",
+        message: `Analysis run is missing stage "${stageType}".`
+      });
+    }
+
+    return stage;
+  }
+
+  private async markStage(
+    run: AnalysisRun,
+    stageType: AnalysisRunStageType,
+    patch: Partial<AnalysisRunStage>
+  ): Promise<AnalysisRun> {
+    const updatedStages = run.stages.map((stage) => {
+      if (stage.stageType !== stageType) {
+        return stage;
+      }
+
+      const startedAt = patch.startedAt ?? stage.startedAt;
+      const completedAt = patch.completedAt ?? stage.completedAt;
+      const durationMs =
+        patch.durationMs ??
+        (startedAt && completedAt ? new Date(completedAt).getTime() - new Date(startedAt).getTime() : stage.durationMs);
+
+      return AnalysisRunStageSchema.parse({
+        ...stage,
+        ...patch,
+        startedAt,
+        completedAt,
+        durationMs
+      });
+    });
+
+    return this.updateRun(run, {
+      stages: updatedStages,
+      currentStage: stageType
+    });
+  }
+
+  private async updateRun(run: AnalysisRun, patch: Partial<AnalysisRun>): Promise<AnalysisRun> {
+    const next = AnalysisRunSchema.parse({
+      ...run,
+      ...patch
+    });
+    await this.persistence.runs.save(next);
+    return next;
+  }
+
+  private async finalizeRun(
+    run: AnalysisRun,
+    report?: AnalysisRunReport,
+    match?: ComponentMatch
+  ): Promise<AnalysisRun> {
+    const hasFailures = run.stages.some((stage) => stage.status === "FAILED");
+    const reviewCount = report?.summary.reviewItemCount ?? match?.reviewItems.length ?? 0;
+    const partial = run.stages.some((stage) => stage.status === "PARTIALLY_COMPLETED");
+
+    return this.updateRun(run, {
+      status: hasFailures
+        ? "PARTIALLY_COMPLETED"
+        : reviewCount > 0
+          ? "REVIEW_REQUIRED"
+          : partial
+            ? "PARTIALLY_COMPLETED"
+            : "COMPLETED",
+      completedAt: run.completedAt ?? new Date().toISOString()
+    });
+  }
+}
+
+export const createFixtureAnalysisRunRequest = (config: AppConfig): AnalysisRunRequest => {
+  const fixtures = createFoundationFixtureBundle();
+  return AnalysisRunRequestSchema.parse({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: createStableId("analysis", "requestfixture"),
+    analysisRunId: createStableId("analysis", "fixture"),
+    configuration: {
+      mode: "FIXTURE",
+      projectId: fixtures.project.id,
+      productId: fixtures.productContext.id,
+      productionUrl: fixtures.captureRequest.targetUrl,
+      viewport: fixtures.captureRequest.viewport,
+      authenticationReference: fixtures.captureRequest.authenticationReference?.referenceId
+        ? {
+            type: "MANUAL_SESSION_REFERENCE",
+            referenceId: fixtures.captureRequest.authenticationReference.referenceId
+          }
+        : undefined,
+      figmaSource: {
+        sourceType: "fixture",
+        fileKey: createFixtureScanRequest().fileKey,
+        allowCachedCatalog: true,
+        forceRefresh: false
+      },
+      captureConfiguration: {
+        captureMode: fixtures.captureRequest.captureMode,
+        targetSelectors: [],
+        excludedSelectors: [],
+        maskedSelectors: [],
+        textPrivacyPolicy: fixtures.captureRequest.sensitiveDataPolicy,
+        diagnosticMode: false
+      },
+      normalizationConfiguration: {
+        simplifyWrappers: config.normalization.simplifyWrappers,
+        detectRepeatedPatterns: config.normalization.detectRepeatedPatterns,
+        detectPageRegions: config.normalization.detectPageRegions,
+        preserveRawEvidence: config.normalization.preserveRawEvidence
+      },
+      classificationConfiguration: {
+        minimumConfidence: config.classification.minimumConfidence,
+        reviewThreshold: config.classification.reviewThreshold,
+        includeAlternativeCandidates: config.classification.includeAlternativeCandidates
+      },
+      matchingConfiguration: {
+        minimumCandidateScore: config.matching.minimumCandidateScore,
+        maximumCandidatesPerElement: config.matching.maximumCandidatesPerElement,
+        forceCatalogRefresh: false,
+        productTheme: fixtures.productContext.productTheme,
+        diagnosticMode: false
+      }
+    },
+    createdByReference: "fixture-operator",
+    requestCorrelationId: fixtures.captureRequest.correlationId,
+    pipelineVersion: config.analysis.pipelineVersion
+  });
+};
+
+export const createRealAnalysisRunRequest = (
+  config: AppConfig,
+  input: {
+    projectId: string;
+    productId: string;
+    productionUrl: string;
+    figmaFileKey: string;
+    viewportWidth: number;
+    viewportHeight: number;
+    authenticationReferenceId?: string;
+  }
+): AnalysisRunRequest =>
+  AnalysisRunRequestSchema.parse({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: createStableId("analysis", "requestreal"),
+    analysisRunId: createStableId("analysis", "real"),
+    configuration: {
+      mode: "REAL",
+      projectId: input.projectId,
+      productId: input.productId,
+      productionUrl: input.productionUrl,
+      viewport: {
+        width: input.viewportWidth,
+        height: input.viewportHeight,
+        deviceScaleFactor: 1,
+        locale: "en-US",
+        timezone: "UTC",
+        colorScheme: "light",
+        reducedMotion: "reduce",
+        isMobile: false,
+        hasTouch: false
+      },
+      authenticationReference: input.authenticationReferenceId
+        ? {
+            type: "STORAGE_STATE_REFERENCE",
+            referenceId: input.authenticationReferenceId
+          }
+        : undefined,
+      figmaSource: {
+        sourceType: "file-key",
+        fileKey: input.figmaFileKey,
+        allowCachedCatalog: config.figma.allowCachedCatalog,
+        forceRefresh: false
+      },
+      captureConfiguration: {
+        captureMode: "VIEWPORT",
+        targetSelectors: [],
+        excludedSelectors: [],
+        maskedSelectors: [],
+        textPrivacyPolicy: {
+          textPolicy: config.logging.redactProductionText ? "REDACTED_TEXT" : "FULL_TEXT",
+          patterns: [],
+          maskSelectors: [],
+          redactQueryParams: true
+        },
+        diagnosticMode: false
+      },
+      normalizationConfiguration: {
+        simplifyWrappers: config.normalization.simplifyWrappers,
+        detectRepeatedPatterns: config.normalization.detectRepeatedPatterns,
+        detectPageRegions: config.normalization.detectPageRegions,
+        preserveRawEvidence: config.normalization.preserveRawEvidence
+      },
+      classificationConfiguration: {
+        minimumConfidence: config.classification.minimumConfidence,
+        reviewThreshold: config.classification.reviewThreshold,
+        includeAlternativeCandidates: config.classification.includeAlternativeCandidates
+      },
+      matchingConfiguration: {
+        minimumCandidateScore: config.matching.minimumCandidateScore,
+        maximumCandidatesPerElement: config.matching.maximumCandidatesPerElement,
+        forceCatalogRefresh: false,
+        productTheme: config.matching.preferredProductTheme,
+        diagnosticMode: false
+      }
+    },
+    createdByReference: "real-operator",
+    pipelineVersion: config.analysis.pipelineVersion
+  });
+
+export const createFixtureAnalysisWorkspace = (
+  config: AppConfig = parseConfig(process.env),
+  productContextRepository: ProductContextRepository = new InMemoryProductContextRepository()
+): AnalysisWorkspaceService => {
+  const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
+  const fixtures = createFoundationFixtureBundle();
+  void productContextRepository.save(fixtures.productContext);
+
+  const persistence: AnalysisWorkspacePersistence = {
+    runs: new InMemoryAnalysisRunRepository(),
+    reports: new InMemoryAnalysisRunReportRepository(),
+    reviewDecisions: new InMemoryAnalysisReviewDecisionRepository(),
+    exports: new InMemoryAnalysisExportRepository(),
+    products: productContextRepository,
+    captures: new InMemoryCaptureRepository(),
+    normalizedPages: new InMemoryNormalizedPageRepository(),
+    classifications: new InMemoryClassificationResultRepository(),
+    catalogs: new InMemoryFigmaCatalogRepository(),
+    catalogScans: new InMemoryFigmaCatalogScanRepository(),
+    catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
+    matches: new InMemoryComponentMatchRepository()
+  };
+
+  const dependencies: AnalysisWorkspaceDependencies = {
+    captureService: new FixtureBrowserCaptureService({ artifactStorage }),
+    normalizationService: new FixtureUINormalizationService({
+      requests: new InMemoryNormalizationRequestRepository(),
+      statuses: new InMemoryNormalizationStatusRepository(),
+      pages: persistence.normalizedPages
+    }),
+    classificationService: new RuleBasedFixtureClassificationService({
+      requests: new InMemoryClassificationRequestRepository(),
+      statuses: new InMemoryClassificationStatusRepository(),
+      results: persistence.classifications
+    }),
+    figmaScanner: new FigmaCatalogScannerService(new FixtureFigmaApiClient(), {
+      catalogs: persistence.catalogs,
+      scans: persistence.catalogScans,
+      audits: persistence.catalogAudits
+    }),
+    matchingService: new FixtureComponentMatchingService({
+      requests: persistence.matches,
+      results: persistence.matches
+    })
+  };
+
+  return new AnalysisWorkspaceService(
+    dependencies,
+    persistence,
+    config,
+    new ConsoleLogger({
+      redactProductionText: config.logging.redactProductionText,
+      sensitiveQueryParams: config.security.sensitiveQueryParams
+    })
+  );
+};
+
+export const createRealAnalysisWorkspace = (
+  config: AppConfig = parseConfig(process.env),
+  productContextRepository: ProductContextRepository = new InMemoryProductContextRepository()
+): AnalysisWorkspaceService => {
+  const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
+  const persistence: AnalysisWorkspacePersistence = {
+    runs: new InMemoryAnalysisRunRepository(),
+    reports: new InMemoryAnalysisRunReportRepository(),
+    reviewDecisions: new InMemoryAnalysisReviewDecisionRepository(),
+    exports: new InMemoryAnalysisExportRepository(),
+    products: productContextRepository,
+    captures: new InMemoryCaptureRepository(),
+    normalizedPages: new InMemoryNormalizedPageRepository(),
+    classifications: new InMemoryClassificationResultRepository(),
+    catalogs: new InMemoryFigmaCatalogRepository(),
+    catalogScans: new InMemoryFigmaCatalogScanRepository(),
+    catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
+    matches: new InMemoryComponentMatchRepository()
+  };
+
+  const dependencies: AnalysisWorkspaceDependencies = {
+    captureService: new PlaywrightBrowserCaptureService(
+      artifactStorage,
+      {
+        ...(config.browserCapture.executablePath
+          ? { executablePath: config.browserCapture.executablePath }
+          : {}),
+        requestTimeoutMs: config.browserCapture.defaultTimeoutMs,
+        launchTimeoutMs: config.browserCapture.launchTimeoutMs,
+        networkPolicy: {
+          ...DEFAULT_NETWORK_POLICY,
+          allowPrivateNetworks: config.browserCapture.allowPrivateNetworks,
+          allowedDomains: config.browserCapture.allowedDomains,
+          blockedPorts: config.browserCapture.blockedPorts
+        }
+      }
+    ),
+    normalizationService: new ProductionUINormalizationService({
+      requests: new InMemoryNormalizationRequestRepository(),
+      statuses: new InMemoryNormalizationStatusRepository(),
+      pages: persistence.normalizedPages
+    }),
+    classificationService: new ProductionUIClassificationService({
+      requests: new InMemoryClassificationRequestRepository(),
+      statuses: new InMemoryClassificationStatusRepository(),
+      results: persistence.classifications
+    }),
+    figmaScanner: new FigmaCatalogScannerService(
+      new HttpFigmaApiClient({
+        apiBaseUrl: config.figma.apiBaseUrl,
+        requestTimeoutMs: config.figma.requestTimeoutMs,
+        maxRetries: config.figma.maxRetries,
+        ...(config.figma.accessToken ? { accessToken: config.figma.accessToken } : {})
+      }),
+      {
+        catalogs: persistence.catalogs,
+        scans: persistence.catalogScans,
+        audits: persistence.catalogAudits
+      }
+    ),
+    matchingService: new ProductionComponentMatchingService({
+      requests: persistence.matches,
+      results: persistence.matches
+    })
+  };
+
+  return new AnalysisWorkspaceService(
+    dependencies,
+    persistence,
+    config,
+    new ConsoleLogger({
+      redactProductionText: config.logging.redactProductionText,
+      sensitiveQueryParams: config.security.sensitiveQueryParams
+    })
+  );
+};
+
+export const loadExportContent = async (exportRecord: AnalysisExport): Promise<string> =>
+  readFile(exportRecord.path, "utf8");
