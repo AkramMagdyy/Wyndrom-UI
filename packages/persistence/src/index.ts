@@ -8,6 +8,9 @@ import {
   type FigmaDesignSystemCatalog,
   type FigmaReconstructionPlan,
   type GovernanceDecision,
+  type NormalizationRequest,
+  type NormalizationStatusRecord,
+  type NormalizedUIPage,
   type ProductContext,
   type ProductionPageCapture,
   type ValidationReport
@@ -27,6 +30,23 @@ export interface ProductContextRepository {
 export interface CaptureRepository {
   save(capture: ProductionPageCapture): Promise<void>;
   getById(id: string): Promise<ProductionPageCapture | undefined>;
+}
+
+export interface NormalizationRequestRepository {
+  save(request: NormalizationRequest): Promise<void>;
+  getById(id: string): Promise<NormalizationRequest | undefined>;
+}
+
+export interface NormalizationStatusRepository {
+  save(status: NormalizationStatusRecord): Promise<void>;
+  getById(id: string): Promise<NormalizationStatusRecord | undefined>;
+  getByNormalizationId(normalizationId: string): Promise<NormalizationStatusRecord | undefined>;
+}
+
+export interface NormalizedPageRepository {
+  save(page: NormalizedUIPage): Promise<void>;
+  getById(id: string): Promise<NormalizedUIPage | undefined>;
+  getByCaptureId(captureId: string): Promise<NormalizedUIPage | undefined>;
 }
 
 export interface FigmaCatalogRepository {
@@ -124,6 +144,60 @@ export class InMemoryCaptureRepository implements CaptureRepository {
 
   public async getById(id: string): Promise<ProductionPageCapture | undefined> {
     return this.store.getById(id);
+  }
+}
+
+export class InMemoryNormalizationRequestRepository
+  implements NormalizationRequestRepository
+{
+  private readonly store = new InMemoryStore<NormalizationRequest>();
+
+  public async save(request: NormalizationRequest): Promise<void> {
+    await this.store.save(request);
+  }
+
+  public async getById(id: string): Promise<NormalizationRequest | undefined> {
+    return this.store.getById(id);
+  }
+}
+
+export class InMemoryNormalizationStatusRepository
+  implements NormalizationStatusRepository
+{
+  private readonly store = new InMemoryStore<NormalizationStatusRecord>();
+
+  public async save(status: NormalizationStatusRecord): Promise<void> {
+    await this.store.save(status);
+  }
+
+  public async getById(id: string): Promise<NormalizationStatusRecord | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByNormalizationId(
+    normalizationId: string
+  ): Promise<NormalizationStatusRecord | undefined> {
+    const all = await this.store.list();
+
+    return all.find((record) => record.normalizationId === normalizationId);
+  }
+}
+
+export class InMemoryNormalizedPageRepository implements NormalizedPageRepository {
+  private readonly store = new InMemoryStore<NormalizedUIPage>();
+
+  public async save(page: NormalizedUIPage): Promise<void> {
+    await this.store.save(page);
+  }
+
+  public async getById(id: string): Promise<NormalizedUIPage | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByCaptureId(captureId: string): Promise<NormalizedUIPage | undefined> {
+    const all = await this.store.list();
+
+    return all.find((record) => record.captureId === captureId);
   }
 }
 

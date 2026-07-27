@@ -17,6 +17,7 @@ import type {
   WyndromProject
 } from "./contracts.js";
 import {
+  NormalizedUIPageSchema,
   ProductContextSchema,
   ProductionPageCaptureRequestSchema,
   ProductionPageCaptureSchema,
@@ -157,22 +158,74 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
   });
   const buttonElement = capture.elements[0]!;
 
-  const normalizedPage: NormalizedUIPage = {
+  const normalizedPage: NormalizedUIPage = NormalizedUIPageSchema.parse({
     schemaVersion: version,
     id: normalizedPageId,
+    normalizationId: normalizedPageId,
     captureId,
+    projectId: project.id,
+    productId: productContextId,
     productContextId,
+    pageMetadata: {
+      pageUrl: capture.pageUrl,
+      sourceStatus: capture.status,
+      captureWarnings: [],
+      truncated: false
+    },
     viewport: captureRequest.viewport,
+    documentBounds: {
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 1024,
+      top: 0,
+      right: 1440,
+      bottom: 1024,
+      left: 0,
+      viewportRelativeBounds: {
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 1024
+      },
+      documentRelativeBounds: {
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 1024
+      },
+      scrollOffset: {
+        x: 0,
+        y: 0
+      },
+      transformMatrix: [],
+      zIndex: "0",
+      positionType: "static"
+    },
+    rootElementIds: [normalizedElementId],
     elements: [
       {
         schemaVersion: version,
         id: normalizedElementId,
         type: "button",
+        normalizedType: "CONTROL",
         name: "Create user button",
+        sourceElementIds: [elementId],
+        childIds: [],
+        order: 0,
         visible: true,
         bounds: buttonElement.bounds,
         content: {
-          text: "Create user"
+          text: "Create user",
+          textRuns: [
+            {
+              text: "Create user",
+              start: 0,
+              end: 11
+            }
+          ],
+          truncated: false,
+          ellipsisDetected: false
         },
         style: {
           color: "#FFFFFF",
@@ -220,10 +273,223 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
           sourceElementId: elementId,
           selector: buttonElement.selector,
           pageUrl: capture.pageUrl
-        }
+        },
+        semanticEvidence: {
+          verifiedRole: "button",
+          labelText: "Create user",
+          evidence: ["Fixture semantic button evidence."]
+        },
+        geometry: {
+          documentBounds: {
+            ...buttonElement.bounds,
+            top: 96,
+            right: 1280,
+            bottom: 136,
+            left: 1160,
+            viewportRelativeBounds: {
+              x: 1160,
+              y: 96,
+              width: 120,
+              height: 40
+            },
+            documentRelativeBounds: {
+              x: 1160,
+              y: 96,
+              width: 120,
+              height: 40
+            },
+            scrollOffset: {
+              x: 0,
+              y: 0
+            },
+            transformMatrix: [],
+            zIndex: "0",
+            positionType: "static"
+          },
+          width: 120,
+          height: 40,
+          centerX: 1220,
+          centerY: 116,
+          aspectRatio: 3,
+          rotation: 0,
+          scale: 1,
+          transform: [],
+          coordinateSpace: "DOCUMENT_CSS_PIXELS"
+        },
+        layout: {
+          mode: "FLEX_ROW",
+          direction: "row",
+          wrap: false,
+          gap: 8,
+          rowGap: null,
+          columnGap: null,
+          padding: {
+            top: 10,
+            right: 16,
+            bottom: 10,
+            left: 16
+          },
+          overflow: {
+            x: "visible",
+            y: "visible"
+          },
+          scrollBehavior: {
+            scrollDirection: "NONE",
+            isVirtualizedCandidate: false
+          },
+          rawLayoutEvidence: ["display:flex"],
+          inferredLayout: "FLEX_ROW",
+          inferenceReason: "Fixture button layout is horizontally centered.",
+          autoLayout: {
+            suitable: true,
+            suggestedDirection: "row",
+            suggestedPadding: {
+              top: 10,
+              right: 16,
+              bottom: 10,
+              left: 16
+            },
+            suggestedGap: 8,
+            suggestedWrapping: false,
+            requiresAbsolutePositioning: false,
+            overlappingChildren: false,
+            reviewRequired: false
+          }
+        },
+        assets: [],
+        visibility: {
+          visible: true,
+          visibilityState: "VISIBLE",
+          clipped: false,
+          partiallyVisible: false
+        },
+        sourceTraceability: {
+          captureId,
+          pageUrl: capture.pageUrl,
+          primarySourceElementId: elementId,
+          primarySelector: buttonElement.selector,
+          sourceElementIds: [elementId],
+          contributingSources: [
+            {
+              sourceElementId: elementId,
+              selector: buttonElement.selector,
+              role: "button",
+              tagName: "button",
+              contribution: "DIRECT"
+            }
+          ],
+          simplifiedSourceElementIds: [],
+          preservedRawEvidence: true
+        },
+        structuralMetadata: {
+          wrapperDepth: 0,
+          simplifiedWrapper: false,
+          mergedTextNodes: false,
+          inferredContainer: false,
+          tableLike: false,
+          formLike: false,
+          overlaps: [],
+          sticky: false,
+          fixed: false,
+          clippedChildren: false
+        },
+        confidence: {
+          confidenceScore: 0.95,
+          confidenceLevel: "HIGH",
+          evidenceItems: [
+            {
+              kind: "VERIFIED_EVIDENCE",
+              detail: "Fixture button carries verified semantic role evidence.",
+              ruleIdentifier: "fixture-button"
+            }
+          ],
+          ruleIdentifiers: ["fixture-button"],
+          reviewRequired: false
+        },
+        warnings: []
       }
-    ]
-  };
+    ],
+    relationships: [],
+    regions: [],
+    repeatedPatterns: [],
+    assets: [],
+    warnings: [],
+    statistics: {
+      sourceElementCount: 1,
+      normalizedElementCount: 1,
+      filteredElementCount: 0,
+      simplifiedWrapperCount: 0,
+      mergedElementCount: 0,
+      inferredGroupCount: 0,
+      flexRowContainers: 1,
+      flexColumnContainers: 0,
+      gridContainers: 0,
+      flowContainers: 0,
+      absoluteLayoutGroups: 0,
+      overlapGroups: 0,
+      scrollContainers: 0,
+      stickyElements: 0,
+      fixedElements: 0,
+      tableLikeStructures: 0,
+      formLikeStructures: 0,
+      overlayStructures: 0
+    },
+    report: {
+      id: createStableId("report", "userspage"),
+      captureId,
+      normalizationId: normalizedPageId,
+      sourceStatus: capture.status,
+      sourceCoverage: {
+        sourceElementCount: 1,
+        normalizedElementCount: 1,
+        filteredElementCount: 0,
+        simplifiedWrapperCount: 0,
+        mergedElementCount: 0,
+        inferredGroupCount: 0
+      },
+      layoutSummary: {
+        flexRowContainers: 1,
+        flexColumnContainers: 0,
+        gridContainers: 0,
+        flowContainers: 0,
+        absoluteLayoutGroups: 0,
+        overlapGroups: 0,
+        scrollContainers: 0,
+        stickyElements: 0,
+        fixedElements: 0
+      },
+      structuralSummary: {
+        rootRegions: 0,
+        containers: 0,
+        groups: 0,
+        textElements: 0,
+        assetElements: 0,
+        repeatedPatterns: 0,
+        tableLikeStructures: 0,
+        formLikeStructures: 0,
+        overlayStructures: 0
+      },
+      qualitySummary: {
+        ambiguousLayouts: 0,
+        lowConfidenceGroups: 0,
+        incompleteSections: 0,
+        virtualizedContent: 0,
+        excessiveWrapperDepth: 0,
+        unsupportedEvidence: 0,
+        reviewRequiredElements: 0
+      },
+      stageDurations: [],
+      evidenceBreakdown: {
+        verifiedEvidence: 1,
+        deterministicInference: 0,
+        heuristicInference: 0,
+        unknown: 0
+      }
+    },
+    normalizationEngineVersion: "fixture",
+    createdAt: "2026-07-27T10:00:01.000Z",
+    status: "COMPLETED"
+  });
 
   const catalog: FigmaDesignSystemCatalog = {
     schemaVersion: version,

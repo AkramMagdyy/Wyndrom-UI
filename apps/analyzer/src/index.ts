@@ -16,6 +16,9 @@ import {
   InMemoryFigmaCatalogRepository,
   InMemoryFigmaCatalogScanRepository,
   InMemoryGovernanceDecisionRepository,
+  InMemoryNormalizationRequestRepository,
+  InMemoryNormalizationStatusRepository,
+  InMemoryNormalizedPageRepository,
   InMemoryProductContextRepository,
   InMemoryProjectRepository,
   InMemoryReconstructionPlanRepository,
@@ -51,11 +54,18 @@ const runFixtureDemo = async (): Promise<void> => {
   const decisionRepository = new InMemoryGovernanceDecisionRepository();
   const reconstructionRepository = new InMemoryReconstructionPlanRepository();
   const validationRepository = new InMemoryValidationReportRepository();
+  const normalizationRequestRepository = new InMemoryNormalizationRequestRepository();
+  const normalizationStatusRepository = new InMemoryNormalizationStatusRepository();
+  const normalizedPageRepository = new InMemoryNormalizedPageRepository();
 
   const captureService = new FixtureBrowserCaptureService({
     artifactStorage
   });
-  const normalizationService = new FixtureUINormalizationService();
+  const normalizationService = new FixtureUINormalizationService({
+    requests: normalizationRequestRepository,
+    statuses: normalizationStatusRepository,
+    pages: normalizedPageRepository
+  });
   const classificationService = new RuleBasedFixtureClassificationService();
   const scannerService = new FigmaCatalogScannerService(new FixtureFigmaApiClient(), {
     catalogs: catalogRepository,
@@ -297,6 +307,98 @@ const runCaptureDemo = async (): Promise<void> => {
   );
 };
 
+const runNormalizationDemo = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const logger = new ConsoleLogger({
+    redactProductionText: config.logging.redactProductionText,
+    sensitiveQueryParams: config.security.sensitiveQueryParams
+  });
+  const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
+  const captureService = new FixtureBrowserCaptureService({
+    artifactStorage
+  });
+  const normalizationRepositories = {
+    requests: new InMemoryNormalizationRequestRepository(),
+    statuses: new InMemoryNormalizationStatusRepository(),
+    pages: new InMemoryNormalizedPageRepository()
+  };
+  const normalizationService = new FixtureUINormalizationService(normalizationRepositories);
+  const fixtures = createFoundationFixtureBundle();
+  const captureRequest = {
+    ...fixtures.captureRequest,
+    targetUrl: "https://fleet.example.com/fixtures/table",
+    maxElementCount: config.normalization.maximumElementCount,
+    includeHiddenStructuralElements: false
+  };
+  const captureResult = await captureService.capture(captureRequest);
+
+  if (!captureResult.ok) {
+    throw captureResult.error;
+  }
+
+  const normalizedResult = await normalizationService.normalize(
+    captureResult.value,
+    fixtures.productContext,
+    {
+      simplifyWrappers: config.normalization.simplifyWrappers,
+      detectRepeatedPatterns: config.normalization.detectRepeatedPatterns,
+      detectPageRegions: config.normalization.detectPageRegions,
+      preserveRawEvidence: config.normalization.preserveRawEvidence,
+      maximumTreeDepth: config.normalization.maximumTreeDepth,
+      maximumElementCount: config.normalization.maximumElementCount,
+      minimumVisibleArea: config.normalization.minimumVisibleArea
+    }
+  );
+
+  if (!normalizedResult.ok) {
+    throw normalizedResult.error;
+  }
+
+  const status = await normalizationService.getStatus(normalizedResult.value.id);
+  const report = await normalizationService.getAnalysisReport(normalizedResult.value.id);
+
+  logger.info(
+    "Production normalization fixture flow completed.",
+    {
+      ...(captureRequest.correlationId ? { correlationId: captureRequest.correlationId } : {}),
+      captureId: captureResult.value.id,
+      workflowStage: normalizedResult.value.status,
+      operation: "fixture-normalization",
+      resultStatus: "success"
+    },
+    {
+      normalizedElementCount: normalizedResult.value.elements.length,
+      warningCount:
+        normalizedResult.value.warnings.length +
+        normalizedResult.value.elements.reduce((sum, element) => sum + element.warnings.length, 0),
+      repeatedPatternCount: normalizedResult.value.repeatedPatterns.length
+    }
+  );
+
+  console.log(
+    JSON.stringify(
+      {
+        normalizationId: normalizedResult.value.id,
+        status: status?.status ?? normalizedResult.value.status,
+        rootElementIds: normalizedResult.value.rootElementIds,
+        regionTypes: normalizedResult.value.regions.map((region) => region.type),
+        repeatedPatterns: normalizedResult.value.repeatedPatterns.map((pattern) => pattern.patternId),
+        warningCodes: normalizedResult.value.warnings.map((warning) => warning.code),
+        report: report
+          ? {
+              sourceElements: report.sourceCoverage.sourceElementCount,
+              normalizedElements: report.sourceCoverage.normalizedElementCount,
+              flexColumns: report.layoutSummary.flexColumnContainers,
+              reviewRequiredElements: report.qualitySummary.reviewRequiredElements
+            }
+          : null
+      },
+      null,
+      2
+    )
+  );
+};
+
 if (process.argv.includes("--fixture")) {
   runFixtureDemo().catch((error: unknown) => {
     console.error(error);
@@ -313,6 +415,13 @@ if (process.argv.includes("--figma-scan")) {
 
 if (process.argv.includes("--capture")) {
   runCaptureDemo().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--normalize")) {
+  runNormalizationDemo().catch((error: unknown) => {
     console.error(error);
     process.exitCode = 1;
   });

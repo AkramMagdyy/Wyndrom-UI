@@ -36,6 +36,15 @@ export const AppConfigSchema = z.object({
       22, 25, 3306, 5432, 6379
     ])
   }),
+  normalization: z.object({
+    maximumTreeDepth: z.number().int().positive().default(12),
+    maximumElementCount: z.number().int().positive().default(1500),
+    minimumVisibleArea: z.number().nonnegative().default(16),
+    simplifyWrappers: z.boolean().default(true),
+    detectRepeatedPatterns: z.boolean().default(true),
+    detectPageRegions: z.boolean().default(true),
+    preserveRawEvidence: z.boolean().default(true)
+  }),
   figma: z.object({
     apiBaseUrl: z.url().default("https://api.figma.com"),
     accessToken: z.string().optional(),
@@ -114,6 +123,29 @@ export const parseConfig = (
         ?.split(",")
         .filter(Boolean)
         .map((value) => Number(value))
+    },
+    normalization: {
+      maximumTreeDepth: env.NORMALIZATION_MAX_TREE_DEPTH
+        ? Number(env.NORMALIZATION_MAX_TREE_DEPTH)
+        : undefined,
+      maximumElementCount: env.NORMALIZATION_MAX_ELEMENT_COUNT
+        ? Number(env.NORMALIZATION_MAX_ELEMENT_COUNT)
+        : undefined,
+      minimumVisibleArea: env.NORMALIZATION_MIN_VISIBLE_AREA
+        ? Number(env.NORMALIZATION_MIN_VISIBLE_AREA)
+        : undefined,
+      simplifyWrappers: env.NORMALIZATION_SIMPLIFY_WRAPPERS
+        ? booleanFromEnv.parse(env.NORMALIZATION_SIMPLIFY_WRAPPERS)
+        : undefined,
+      detectRepeatedPatterns: env.NORMALIZATION_DETECT_REPEATED_PATTERNS
+        ? booleanFromEnv.parse(env.NORMALIZATION_DETECT_REPEATED_PATTERNS)
+        : undefined,
+      detectPageRegions: env.NORMALIZATION_DETECT_PAGE_REGIONS
+        ? booleanFromEnv.parse(env.NORMALIZATION_DETECT_PAGE_REGIONS)
+        : undefined,
+      preserveRawEvidence: env.NORMALIZATION_PRESERVE_RAW_EVIDENCE
+        ? booleanFromEnv.parse(env.NORMALIZATION_PRESERVE_RAW_EVIDENCE)
+        : undefined
     },
     figma: {
       apiBaseUrl: env.FIGMA_API_BASE_URL,

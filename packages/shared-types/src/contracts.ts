@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalized_page|normalized_element|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -480,7 +480,17 @@ export const NormalizedElementTypeSchema = z.enum([
   "page",
   "section",
   "container",
+  "group",
   "text",
+  "image",
+  "icon",
+  "vector",
+  "control",
+  "form-control",
+  "list",
+  "list-item",
+  "overlay",
+  "decorative",
   "button",
   "input",
   "select",
@@ -490,6 +500,93 @@ export const NormalizedElementTypeSchema = z.enum([
   "badge",
   "unknown"
 ]);
+
+export const StructuralNormalizedTypeSchema = z.enum([
+  "PAGE",
+  "REGION",
+  "CONTAINER",
+  "GROUP",
+  "TEXT",
+  "ICON",
+  "IMAGE",
+  "VECTOR",
+  "CONTROL",
+  "FORM_CONTROL",
+  "LIST",
+  "LIST_ITEM",
+  "TABLE_STRUCTURE",
+  "ROW",
+  "CELL",
+  "OVERLAY",
+  "DECORATIVE",
+  "UNKNOWN"
+]);
+
+export const NormalizationStatusSchema = z.enum([
+  "COMPLETED",
+  "PARTIALLY_COMPLETED",
+  "FAILED",
+  "CANCELLED"
+]);
+
+export const TextGroupingPolicySchema = z.enum([
+  "MERGE_COMPATIBLE_RUNS",
+  "KEEP_SOURCE_GRANULARITY"
+]);
+
+export const DecorativeElementPolicySchema = z.enum([
+  "PRESERVE_WHEN_VISIBLE",
+  "FILTER_DECORATIVE_ONLY"
+]);
+
+export const NormalizationOptionsSchema = z.object({
+  simplifyWrappers: z.boolean().default(true),
+  includeHiddenStructuralElements: z.boolean().default(false),
+  detectRepeatedPatterns: z.boolean().default(true),
+  detectPageRegions: z.boolean().default(true),
+  detectLayoutRelationships: z.boolean().default(true),
+  preserveRawEvidence: z.boolean().default(true),
+  maximumTreeDepth: z.number().int().positive().default(12),
+  maximumElementCount: z.number().int().positive().default(1500),
+  minimumVisibleArea: z.number().nonnegative().default(16),
+  textGroupingPolicy: TextGroupingPolicySchema.default("MERGE_COMPATIBLE_RUNS"),
+  decorativeElementPolicy: DecorativeElementPolicySchema.default("PRESERVE_WHEN_VISIBLE")
+});
+
+export const NormalizationRequestSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  normalizationOptions: NormalizationOptionsSchema.default({
+    simplifyWrappers: true,
+    includeHiddenStructuralElements: false,
+    detectRepeatedPatterns: true,
+    detectPageRegions: true,
+    detectLayoutRelationships: true,
+    preserveRawEvidence: true,
+    maximumTreeDepth: 12,
+    maximumElementCount: 1500,
+    minimumVisibleArea: 16,
+    textGroupingPolicy: "MERGE_COMPATIBLE_RUNS" as const,
+    decorativeElementPolicy: "PRESERVE_WHEN_VISIBLE" as const
+  }),
+  requestCorrelationId: z.string().min(1).optional(),
+  forceRefresh: z.boolean().default(false)
+});
+
+export const NormalizationStatusRecordSchema = z.object({
+  id: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  status: NormalizationStatusSchema,
+  startedAt: z.string().datetime(),
+  completedAt: z.string().datetime().optional(),
+  warningCount: z.number().int().nonnegative().default(0),
+  errorMessage: z.string().optional()
+});
 
 export const ElementStyleSchema = z.object({
   color: z.string().optional(),
@@ -562,14 +659,316 @@ export const SourceTraceabilitySchema = z.object({
 
 export const ElementContentSchema = z.object({
   text: z.string().optional(),
-  iconName: z.string().optional()
+  iconName: z.string().optional(),
+  redactedText: z.string().optional(),
+  placeholderText: z.string().optional(),
+  helperText: z.string().optional(),
+  textRuns: z
+    .array(
+      z.object({
+        text: z.string(),
+        start: z.number().int().nonnegative(),
+        end: z.number().int().nonnegative(),
+        typographyFingerprint: z.string().optional()
+      })
+    )
+    .default([]),
+  lineCount: z.number().int().nonnegative().optional(),
+  truncated: z.boolean().default(false),
+  ellipsisDetected: z.boolean().default(false)
+});
+
+export const SemanticEvidenceSchema = z.object({
+  inferredRole: z.string().optional(),
+  verifiedRole: z.string().optional(),
+  landmarkRole: z.string().optional(),
+  labelText: z.string().optional(),
+  helperText: z.string().optional(),
+  placeholderText: z.string().optional(),
+  evidence: z.array(z.string()).default([])
+});
+
+export const NormalizedGeometrySchema = z.object({
+  documentBounds: PositionBoundsSchema,
+  viewportBounds: PositionBoundsSchema.optional(),
+  parentRelativeBounds: PositionBoundsSchema.optional(),
+  width: z.number().nonnegative(),
+  height: z.number().nonnegative(),
+  centerX: z.number(),
+  centerY: z.number(),
+  aspectRatio: z.number().nullable().default(null),
+  rotation: z.number().default(0),
+  scale: z.number().default(1),
+  transform: z.array(z.number()).default([]),
+  coordinateSpace: z
+    .enum(["DOCUMENT_CSS_PIXELS", "VIEWPORT_CSS_PIXELS", "SCREENSHOT_PIXELS"])
+    .default("DOCUMENT_CSS_PIXELS")
+});
+
+export const OverflowBehaviorSchema = z.object({
+  x: z.enum(["visible", "hidden", "scroll", "auto", "clip", "unknown"]).default("unknown"),
+  y: z.enum(["visible", "hidden", "scroll", "auto", "clip", "unknown"]).default("unknown")
+});
+
+export const NormalizedLayoutModeSchema = z.enum([
+  "NONE",
+  "BLOCK",
+  "INLINE",
+  "FLEX_ROW",
+  "FLEX_COLUMN",
+  "GRID",
+  "ABSOLUTE",
+  "OVERLAY",
+  "FLOW",
+  "UNKNOWN"
+]);
+
+export const NormalizedLayoutSchema = z.object({
+  mode: NormalizedLayoutModeSchema.default("UNKNOWN"),
+  direction: z.enum(["row", "column", "stack", "wrap", "unknown"]).default("unknown"),
+  wrap: z.boolean().default(false),
+  mainAxisAlignment: z.string().optional(),
+  crossAxisAlignment: z.string().optional(),
+  gap: z.number().nullable().default(null),
+  rowGap: z.number().nullable().default(null),
+  columnGap: z.number().nullable().default(null),
+  padding: SpacingValuesSchema.default({}),
+  sizingBehavior: z.string().optional(),
+  positioning: z.string().optional(),
+  overflow: OverflowBehaviorSchema.default({
+    x: "unknown" as const,
+    y: "unknown" as const
+  }),
+  scrollBehavior: z
+    .object({
+      scrollDirection: z.enum(["NONE", "VERTICAL", "HORIZONTAL", "BOTH"]).default("NONE"),
+      viewportSize: z
+        .object({
+          width: z.number().nonnegative(),
+          height: z.number().nonnegative()
+        })
+        .optional(),
+      contentSize: z
+        .object({
+          width: z.number().nonnegative(),
+          height: z.number().nonnegative()
+        })
+        .optional(),
+      scrollPosition: z
+        .object({
+          x: z.number(),
+          y: z.number()
+        })
+        .optional(),
+      isVirtualizedCandidate: z.boolean().default(false)
+    })
+    .default({
+      scrollDirection: "NONE" as const,
+      isVirtualizedCandidate: false
+    }),
+  childAlignment: z.string().optional(),
+  rawLayoutEvidence: z.array(z.string()).default([]),
+  inferredLayout: NormalizedLayoutModeSchema.optional(),
+  inferenceReason: z.string().optional(),
+  autoLayout: z
+    .object({
+      suitable: z.boolean().default(false),
+      suggestedDirection: z.enum(["row", "column", "unknown"]).default("unknown"),
+      suggestedPadding: SpacingValuesSchema.default({}),
+      suggestedGap: z.number().nullable().default(null),
+      suggestedAlignment: z.string().optional(),
+      suggestedChildSizing: z.string().optional(),
+      suggestedWrapping: z.boolean().default(false),
+      requiresAbsolutePositioning: z.boolean().default(false),
+      overlappingChildren: z.boolean().default(false),
+      reviewRequired: z.boolean().default(false)
+    })
+    .default({
+      suitable: false,
+      suggestedDirection: "unknown" as const,
+      suggestedPadding: {},
+      suggestedGap: null,
+      suggestedWrapping: false,
+      requiresAbsolutePositioning: false,
+      overlappingChildren: false,
+      reviewRequired: false
+    })
+});
+
+export const ElementVisibilityMetadataSchema = z.object({
+  visible: z.boolean(),
+  visibilityState: VisibilityStatusSchema.default("UNKNOWN"),
+  clipped: z.boolean().default(false),
+  partiallyVisible: z.boolean().default(false),
+  hiddenReason: z.string().optional()
+});
+
+export const SourceContributionSchema = z.object({
+  sourceElementId: StableIdSchema,
+  selector: z.string().optional(),
+  role: z.string().optional(),
+  tagName: z.string().optional(),
+  contribution: z
+    .enum(["DIRECT", "MERGED", "INFERRED_GROUP_MEMBER", "SIMPLIFIED_WRAPPER"])
+    .default("DIRECT")
+});
+
+export const SourceTraceabilityDetailSchema = z.object({
+  captureId: StableIdSchema,
+  pageUrl: z.url(),
+  primarySourceElementId: StableIdSchema.optional(),
+  primarySelector: z.string().optional(),
+  sourceElementIds: z.array(StableIdSchema).default([]),
+  contributingSources: z.array(SourceContributionSchema).default([]),
+  simplifiedSourceElementIds: z.array(StableIdSchema).default([]),
+  simplificationReason: z.string().optional(),
+  preservedRawEvidence: z.boolean().default(true)
+});
+
+export const ConfidenceLevelSchema = z.enum(["HIGH", "MEDIUM", "LOW", "UNKNOWN"]);
+
+export const StructuralEvidenceSchema = z.object({
+  kind: z.enum(["VERIFIED_EVIDENCE", "DETERMINISTIC_INFERENCE", "HEURISTIC_INFERENCE", "UNKNOWN"]),
+  detail: z.string(),
+  ruleIdentifier: z.string().optional()
+});
+
+export const StructuralConfidenceSchema = z.object({
+  confidenceScore: z.number().min(0).max(1).default(0.5),
+  confidenceLevel: ConfidenceLevelSchema.default("UNKNOWN"),
+  evidenceItems: z.array(StructuralEvidenceSchema).default([]),
+  ruleIdentifiers: z.array(z.string()).default([]),
+  reviewRequired: z.boolean().default(false)
+});
+
+export const StructuralMetadataSchema = z.object({
+  structuralFingerprint: z.string().optional(),
+  wrapperDepth: z.number().int().nonnegative().default(0),
+  simplifiedWrapper: z.boolean().default(false),
+  mergedTextNodes: z.boolean().default(false),
+  inferredContainer: z.boolean().default(false),
+  tableLike: z.boolean().default(false),
+  formLike: z.boolean().default(false),
+  overlaps: z.array(StableIdSchema).default([]),
+  sticky: z.boolean().default(false),
+  fixed: z.boolean().default(false),
+  clippedChildren: z.boolean().default(false)
+});
+
+export const StructuralWarningSeveritySchema = z.enum(["INFO", "WARNING", "ERROR"]);
+
+export const StructuralWarningCodeSchema = z.enum([
+  "INCOMPLETE_CAPTURE",
+  "TRUNCATED_SOURCE",
+  "UNSTABLE_LAYOUT",
+  "AMBIGUOUS_CONTAINER",
+  "AMBIGUOUS_LAYOUT",
+  "OVERLAPPING_CONTENT",
+  "UNRESOLVED_COORDINATE_SYSTEM",
+  "INACCESSIBLE_IFRAME",
+  "CLOSED_SHADOW_ROOT",
+  "VIRTUALIZED_CONTENT",
+  "RAW_WRAPPER_PRESERVED",
+  "EXCESSIVE_TREE_DEPTH",
+  "POSSIBLE_PORTAL_CONTENT",
+  "POSSIBLE_DUPLICATE_STRUCTURE"
+]);
+
+export const StructuralWarningSchema = z.object({
+  code: StructuralWarningCodeSchema,
+  severity: StructuralWarningSeveritySchema,
+  affectedElementIds: z.array(StableIdSchema).default([]),
+  evidence: z.array(z.string()).default([]),
+  impact: z.string(),
+  reviewRequired: z.boolean().default(false)
+});
+
+export const NormalizedUIRelationshipSchema = z.object({
+  id: StableIdSchema,
+  sourceElementId: StableIdSchema,
+  targetElementId: StableIdSchema,
+  relationshipType: z.enum([
+    "PARENT_OF",
+    "CHILD_OF",
+    "VISUALLY_CONTAINS",
+    "ALIGNED_WITH",
+    "REPEATS_STRUCTURE_OF",
+    "LABELS",
+    "DESCRIBES",
+    "CONTROLS",
+    "OVERLAPS",
+    "ANCHOR_TO",
+    "SCROLLS_WITHIN",
+    "STICKY_TO",
+    "GROUPED_WITH",
+    "SOURCE_DERIVED_FROM"
+  ]),
+  evidence: z.array(z.string()).default([]),
+  confidence: StructuralConfidenceSchema.default({
+    confidenceScore: 0.5,
+    confidenceLevel: "UNKNOWN" as const,
+    evidenceItems: [],
+    ruleIdentifiers: [],
+    reviewRequired: false
+  })
+});
+
+export const PageRegionTypeSchema = z.enum([
+  "PAGE_HEADER",
+  "SIDEBAR_REGION",
+  "MAIN_CONTENT",
+  "SECONDARY_CONTENT",
+  "TOOLBAR_REGION",
+  "FILTER_REGION",
+  "CONTENT_REGION",
+  "FOOTER_REGION",
+  "OVERLAY_REGION",
+  "UNKNOWN_REGION"
+]);
+
+export const NormalizedUIRegionSchema = z.object({
+  id: StableIdSchema,
+  type: PageRegionTypeSchema,
+  name: z.string().min(1),
+  elementIds: z.array(StableIdSchema).default([]),
+  sourceElementIds: z.array(StableIdSchema).default([]),
+  evidence: z.array(z.string()).default([]),
+  confidence: StructuralConfidenceSchema.default({
+    confidenceScore: 0.5,
+    confidenceLevel: "UNKNOWN" as const,
+    evidenceItems: [],
+    ruleIdentifiers: [],
+    reviewRequired: false
+  })
+});
+
+export const RepeatedStructureSchema = z.object({
+  id: StableIdSchema,
+  patternId: StableIdSchema,
+  memberElementIds: z.array(StableIdSchema).default([]),
+  commonParentId: StableIdSchema.optional(),
+  structuralFingerprint: z.string(),
+  variationSummary: z.array(z.string()).default([]),
+  confidence: StructuralConfidenceSchema.default({
+    confidenceScore: 0.5,
+    confidenceLevel: "UNKNOWN" as const,
+    evidenceItems: [],
+    ruleIdentifiers: [],
+    reviewRequired: false
+  }),
+  minimumOccurrenceCount: z.number().int().positive().default(2)
 });
 
 export const NormalizedUIElementSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
   type: NormalizedElementTypeSchema,
+  normalizedType: StructuralNormalizedTypeSchema.default("UNKNOWN"),
   name: z.string().min(1),
+  sourceElementIds: z.array(StableIdSchema).default([]),
+  parentId: StableIdSchema.optional(),
+  childIds: z.array(StableIdSchema).default([]),
+  order: z.number().int().nonnegative().default(0),
   visible: z.boolean(),
   bounds: PositionBoundsSchema,
   content: ElementContentSchema,
@@ -583,16 +982,192 @@ export const NormalizedUIElementSchema = z.object({
   interaction: InteractionMetadataSchema,
   accessibility: AccessibilityMetadataSchema,
   assetReferences: z.array(CapturedAssetReferenceSchema),
-  traceability: SourceTraceabilitySchema
+  traceability: SourceTraceabilitySchema,
+  semanticEvidence: SemanticEvidenceSchema.default({ evidence: [] }),
+  geometry: NormalizedGeometrySchema,
+  layout: NormalizedLayoutSchema.default({
+    mode: "UNKNOWN" as const,
+    direction: "unknown" as const,
+    wrap: false,
+    gap: null,
+    rowGap: null,
+    columnGap: null,
+    padding: {},
+    overflow: {
+      x: "unknown" as const,
+      y: "unknown" as const
+    },
+    scrollBehavior: {
+      scrollDirection: "NONE" as const,
+      isVirtualizedCandidate: false
+    },
+    rawLayoutEvidence: [],
+    autoLayout: {
+      suitable: false,
+      suggestedDirection: "unknown" as const,
+      suggestedPadding: {},
+      suggestedGap: null,
+      suggestedWrapping: false,
+      requiresAbsolutePositioning: false,
+      overlappingChildren: false,
+      reviewRequired: false
+    }
+  }),
+  assets: z.array(StableIdSchema).default([]),
+  visibility: ElementVisibilityMetadataSchema,
+  sourceTraceability: SourceTraceabilityDetailSchema,
+  structuralMetadata: StructuralMetadataSchema.default({
+    wrapperDepth: 0,
+    simplifiedWrapper: false,
+    mergedTextNodes: false,
+    inferredContainer: false,
+    tableLike: false,
+    formLike: false,
+    overlaps: [],
+    sticky: false,
+    fixed: false,
+    clippedChildren: false
+  }),
+  confidence: StructuralConfidenceSchema.default({
+    confidenceScore: 0.5,
+    confidenceLevel: "UNKNOWN" as const,
+    evidenceItems: [],
+    ruleIdentifiers: [],
+    reviewRequired: false
+  }),
+  warnings: z.array(StructuralWarningSchema).default([])
+});
+
+export const NormalizationStatisticsSchema = z.object({
+  sourceElementCount: z.number().int().nonnegative().default(0),
+  normalizedElementCount: z.number().int().nonnegative().default(0),
+  filteredElementCount: z.number().int().nonnegative().default(0),
+  simplifiedWrapperCount: z.number().int().nonnegative().default(0),
+  mergedElementCount: z.number().int().nonnegative().default(0),
+  inferredGroupCount: z.number().int().nonnegative().default(0),
+  flexRowContainers: z.number().int().nonnegative().default(0),
+  flexColumnContainers: z.number().int().nonnegative().default(0),
+  gridContainers: z.number().int().nonnegative().default(0),
+  flowContainers: z.number().int().nonnegative().default(0),
+  absoluteLayoutGroups: z.number().int().nonnegative().default(0),
+  overlapGroups: z.number().int().nonnegative().default(0),
+  scrollContainers: z.number().int().nonnegative().default(0),
+  stickyElements: z.number().int().nonnegative().default(0),
+  fixedElements: z.number().int().nonnegative().default(0),
+  tableLikeStructures: z.number().int().nonnegative().default(0),
+  formLikeStructures: z.number().int().nonnegative().default(0),
+  overlayStructures: z.number().int().nonnegative().default(0)
+});
+
+export const StageDurationSchema = z.object({
+  stage: z.string().min(1),
+  durationMs: z.number().nonnegative()
+});
+
+export const StructuralAnalysisReportSchema = z.object({
+  id: StableIdSchema,
+  captureId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  sourceStatus: CaptureStatusSchema,
+  sourceCoverage: z.object({
+    sourceElementCount: z.number().int().nonnegative(),
+    normalizedElementCount: z.number().int().nonnegative(),
+    filteredElementCount: z.number().int().nonnegative(),
+    simplifiedWrapperCount: z.number().int().nonnegative(),
+    mergedElementCount: z.number().int().nonnegative(),
+    inferredGroupCount: z.number().int().nonnegative()
+  }),
+  layoutSummary: z.object({
+    flexRowContainers: z.number().int().nonnegative(),
+    flexColumnContainers: z.number().int().nonnegative(),
+    gridContainers: z.number().int().nonnegative(),
+    flowContainers: z.number().int().nonnegative(),
+    absoluteLayoutGroups: z.number().int().nonnegative(),
+    overlapGroups: z.number().int().nonnegative(),
+    scrollContainers: z.number().int().nonnegative(),
+    stickyElements: z.number().int().nonnegative(),
+    fixedElements: z.number().int().nonnegative()
+  }),
+  structuralSummary: z.object({
+    rootRegions: z.number().int().nonnegative(),
+    containers: z.number().int().nonnegative(),
+    groups: z.number().int().nonnegative(),
+    textElements: z.number().int().nonnegative(),
+    assetElements: z.number().int().nonnegative(),
+    repeatedPatterns: z.number().int().nonnegative(),
+    tableLikeStructures: z.number().int().nonnegative(),
+    formLikeStructures: z.number().int().nonnegative(),
+    overlayStructures: z.number().int().nonnegative()
+  }),
+  qualitySummary: z.object({
+    ambiguousLayouts: z.number().int().nonnegative(),
+    lowConfidenceGroups: z.number().int().nonnegative(),
+    incompleteSections: z.number().int().nonnegative(),
+    virtualizedContent: z.number().int().nonnegative(),
+    excessiveWrapperDepth: z.number().int().nonnegative(),
+    unsupportedEvidence: z.number().int().nonnegative(),
+    reviewRequiredElements: z.number().int().nonnegative()
+  }),
+  stageDurations: z.array(StageDurationSchema).default([]),
+  evidenceBreakdown: z.object({
+    verifiedEvidence: z.number().int().nonnegative(),
+    deterministicInference: z.number().int().nonnegative(),
+    heuristicInference: z.number().int().nonnegative(),
+    unknown: z.number().int().nonnegative()
+  })
+});
+
+export const NormalizedPageMetadataSchema = z.object({
+  pageUrl: z.url(),
+  finalUrl: z.url().optional(),
+  title: z.string().optional(),
+  sourceStatus: CaptureStatusSchema,
+  captureWarnings: z.array(z.string()).default([]),
+  truncated: z.boolean().default(false)
 });
 
 export const NormalizedUIPageSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
+  normalizationId: StableIdSchema,
   captureId: StableIdSchema,
+  projectId: StableIdSchema.optional(),
+  productId: StableIdSchema.optional(),
   productContextId: StableIdSchema,
+  pageMetadata: NormalizedPageMetadataSchema,
   viewport: ViewportConfigurationSchema,
-  elements: z.array(NormalizedUIElementSchema)
+  documentBounds: PositionBoundsSchema,
+  rootElementIds: z.array(StableIdSchema).default([]),
+  elements: z.array(NormalizedUIElementSchema),
+  relationships: z.array(NormalizedUIRelationshipSchema).default([]),
+  regions: z.array(NormalizedUIRegionSchema).default([]),
+  repeatedPatterns: z.array(RepeatedStructureSchema).default([]),
+  assets: z.array(CapturedAssetReferenceSchema).default([]),
+  warnings: z.array(StructuralWarningSchema).default([]),
+  statistics: NormalizationStatisticsSchema.default({
+    sourceElementCount: 0,
+    normalizedElementCount: 0,
+    filteredElementCount: 0,
+    simplifiedWrapperCount: 0,
+    mergedElementCount: 0,
+    inferredGroupCount: 0,
+    flexRowContainers: 0,
+    flexColumnContainers: 0,
+    gridContainers: 0,
+    flowContainers: 0,
+    absoluteLayoutGroups: 0,
+    overlapGroups: 0,
+    scrollContainers: 0,
+    stickyElements: 0,
+    fixedElements: 0,
+    tableLikeStructures: 0,
+    formLikeStructures: 0,
+    overlayStructures: 0
+  }),
+  report: StructuralAnalysisReportSchema.optional(),
+  normalizationEngineVersion: z.string().min(1),
+  createdAt: z.string().datetime(),
+  status: NormalizationStatusSchema
 });
 
 export const FigmaScanModeSchema = z.enum([
@@ -1234,8 +1809,16 @@ export type ProductionPageCaptureRequest = z.infer<typeof ProductionPageCaptureR
 export type ProductionPageCapture = z.infer<typeof ProductionPageCaptureSchema>;
 export type CaptureSummary = z.infer<typeof CaptureSummarySchema>;
 export type RawCapturedElement = z.infer<typeof RawCapturedElementSchema>;
+export type NormalizationRequest = z.infer<typeof NormalizationRequestSchema>;
+export type NormalizationOptions = z.infer<typeof NormalizationOptionsSchema>;
+export type NormalizationStatusRecord = z.infer<typeof NormalizationStatusRecordSchema>;
 export type NormalizedUIPage = z.infer<typeof NormalizedUIPageSchema>;
 export type NormalizedUIElement = z.infer<typeof NormalizedUIElementSchema>;
+export type NormalizedUIRelationship = z.infer<typeof NormalizedUIRelationshipSchema>;
+export type NormalizedUIRegion = z.infer<typeof NormalizedUIRegionSchema>;
+export type RepeatedStructure = z.infer<typeof RepeatedStructureSchema>;
+export type StructuralWarning = z.infer<typeof StructuralWarningSchema>;
+export type StructuralAnalysisReport = z.infer<typeof StructuralAnalysisReportSchema>;
 export type FigmaCatalogScanRequest = z.infer<typeof FigmaCatalogScanRequestSchema>;
 export type FigmaCatalogScanResult = z.infer<typeof FigmaCatalogScanResultSchema>;
 export type FigmaCatalogAuditSummary = z.infer<typeof FigmaCatalogAuditSummarySchema>;
