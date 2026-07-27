@@ -30,6 +30,7 @@ import {
   ComponentMatchRequestSchema,
   ConsoleLogger,
   DomainError,
+  ProductContextSchema,
   createFoundationFixtureBundle,
   createStableId,
   err,
@@ -51,6 +52,7 @@ import {
   type FigmaCatalogScanResult,
   type FigmaDesignSystemCatalog,
   type NormalizedUIPage,
+  type ProductContext,
   type ProductionPageCapture,
   type Result,
   type UIClassificationResult
@@ -206,6 +208,48 @@ const createAnalysisRunFromRequest = (request: AnalysisRunRequest): AnalysisRun 
     reviewDecisionIds: []
   });
 
+const createProductContextFromRunRequest = (
+  request: AnalysisRunRequest
+): ProductContext => {
+  const fixture = createFoundationFixtureBundle();
+  const baseUrl = new URL(request.configuration.productionUrl).origin;
+  const fileKey =
+    request.configuration.figmaSource.sourceType === "file-key"
+      ? request.configuration.figmaSource.fileKey
+      : undefined;
+  const authenticationReference = request.configuration.authenticationReference
+    ? {
+        type:
+          request.configuration.authenticationReference.type ===
+          "STORAGE_STATE_REFERENCE"
+            ? "local-profile"
+            : "secret-ref",
+        referenceId: request.configuration.authenticationReference.referenceId,
+        description: "Derived from analysis run configuration."
+      }
+    : { type: "none" as const };
+
+  return ProductContextSchema.parse({
+    ...fixture.productContext,
+    id: request.configuration.productId,
+    projectId: request.configuration.projectId,
+    productName: request.configuration.productId.replace(/^product_/, ""),
+    productionEnvironment: {
+      name: "development",
+      baseUrl
+    },
+    designSystemSource: fileKey
+      ? {
+          type: "figma-file",
+          sourceId: fileKey
+        }
+      : fixture.productContext.designSystemSource,
+    defaultViewport: request.configuration.viewport,
+    captureConfiguration: fixture.productContext.captureConfiguration,
+    authenticationReference
+  });
+};
+
 const buildMarkdownReport = (report: AnalysisRunReport, run: AnalysisRun): string => {
   const summary = report.summary;
   return `# Wyndrom UI Analysis MVP Report
@@ -284,6 +328,15 @@ export class AnalysisWorkspaceService {
 
     const request = parsed.data;
     const run = createAnalysisRunFromRequest(request);
+    const existingProductContext = await this.persistence.products.getById(
+      request.configuration.productId
+    );
+
+    if (!existingProductContext) {
+      await this.persistence.products.save(
+        createProductContextFromRunRequest(request)
+      );
+    }
 
     await this.persistence.runs.saveRequest(request);
     await this.persistence.runs.save(run);

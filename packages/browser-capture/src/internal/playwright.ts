@@ -1,4 +1,4 @@
-/* global document, window, Element, Attr */
+/* global document, window */
 
 import type * as PlaywrightModule from "playwright-core";
 
@@ -41,6 +41,74 @@ interface BrowserSnapshotNode {
   computedStyles: Record<string, string>;
   sourcePath: string[];
 }
+
+const BROWSER_SNAPSHOT_EVALUATOR = [
+  "(config) => {",
+  '  const nodes = Array.from(document.querySelectorAll("*")).slice(0, config.maxElementCount);',
+  "  const collectPath = (element) => {",
+  "    const path = [];",
+  "    let current = element;",
+  "    while (current) {",
+  "      const tag = current.tagName.toLowerCase();",
+  "      const parent = current.parentElement;",
+  "      if (!parent) {",
+  "        path.unshift(tag);",
+  "        break;",
+  "      }",
+  "      const siblings = Array.from(parent.children).filter((candidate) => candidate.tagName === current.tagName);",
+  "      const index = siblings.indexOf(current) + 1;",
+  '      path.unshift(tag + ":nth-of-type(" + index + ")");',
+  "      current = parent;",
+  "    }",
+  "    return path;",
+  "  };",
+  "  return nodes.map((element) => {",
+  "    const rect = element.getBoundingClientRect();",
+  "    const style = window.getComputedStyle(element);",
+  '    const visible = style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || "1") > 0 && rect.width > 0 && rect.height > 0;',
+  "    const attributes = Object.fromEntries(Array.from(element.attributes).map((attribute) => [attribute.name, attribute.value]));",
+  "    return {",
+  "      tagName: element.tagName.toLowerCase(),",
+  '      role: element.getAttribute("role") ?? undefined,',
+  "      textContent: element.childElementCount === 0 ? element.textContent?.trim() ?? undefined : undefined,",
+  "      visible,",
+  "      namespace: element.namespaceURI ?? undefined,",
+  "      bounds: {",
+  "        x: rect.x,",
+  "        y: rect.y,",
+  "        width: rect.width,",
+  "        height: rect.height,",
+  "        top: rect.top,",
+  "        right: rect.right,",
+  "        bottom: rect.bottom,",
+  "        left: rect.left,",
+  "        viewportRelativeBounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },",
+  "        documentRelativeBounds: { x: rect.x + window.scrollX, y: rect.y + window.scrollY, width: rect.width, height: rect.height },",
+  "        scrollOffset: { x: window.scrollX, y: window.scrollY },",
+  "        transformMatrix: [],",
+  "        zIndex: style.zIndex,",
+  "        positionType: style.position",
+  "      },",
+  "      attributes,",
+  "      classList: Array.from(element.classList),",
+  "      computedStyles: {",
+  "        display: style.display,",
+  "        position: style.position,",
+  "        color: style.color,",
+  "        backgroundColor: style.backgroundColor,",
+  "        fontSize: style.fontSize,",
+  "        fontFamily: style.fontFamily,",
+  "        fontWeight: style.fontWeight,",
+  "        lineHeight: style.lineHeight,",
+  "        overflow: style.overflow,",
+  "        opacity: style.opacity,",
+  "        borderRadius: style.borderRadius",
+  "      },",
+  "      sourcePath: collectPath(element)",
+  "    };",
+  "  });",
+  "}"
+].join("\n");
 
 export class PlaywrightBrowserCaptureService {
   public constructor(
@@ -126,106 +194,11 @@ export class PlaywrightBrowserCaptureService {
           "*,:before,:after{animation:none !important;transition:none !important;scroll-behavior:auto !important;}"
       });
 
-      const snapshot = await page.evaluate((config: { maxElementCount: number }) => {
-        const nodes = Array.from(document.querySelectorAll("*")).slice(
-          0,
-          config.maxElementCount
-        );
-
-        const collectPath = (element: Element): string[] => {
-          const path: string[] = [];
-          let current: Element | null = element;
-
-          while (current) {
-            const tag = current.tagName.toLowerCase();
-            const parent: Element | null = current.parentElement;
-            if (!parent) {
-              path.unshift(tag);
-              break;
-            }
-            const siblings = (Array.from(parent.children) as Element[]).filter(
-              (candidate) => candidate.tagName === current?.tagName
-            );
-            const index = siblings.indexOf(current) + 1;
-            path.unshift(`${tag}:nth-of-type(${index})`);
-            current = parent;
-          }
-
-          return path;
-        };
-
-        return nodes.map((element) => {
-          const rect = element.getBoundingClientRect();
-          const style = window.getComputedStyle(element);
-          const visible =
-            style.display !== "none" &&
-            style.visibility !== "hidden" &&
-            Number(style.opacity || "1") > 0 &&
-            rect.width > 0 &&
-            rect.height > 0;
-          const attributes = Object.fromEntries(
-            Array.from(element.attributes).map((attribute: Attr) => [
-              attribute.name,
-              attribute.value
-            ])
-          );
-
-          return {
-            tagName: element.tagName.toLowerCase(),
-            role: element.getAttribute("role") ?? undefined,
-            textContent:
-              element.childElementCount === 0
-                ? element.textContent?.trim() ?? undefined
-                : undefined,
-            visible,
-            namespace: element.namespaceURI ?? undefined,
-            bounds: {
-              x: rect.x,
-              y: rect.y,
-              width: rect.width,
-              height: rect.height,
-              top: rect.top,
-              right: rect.right,
-              bottom: rect.bottom,
-              left: rect.left,
-              viewportRelativeBounds: {
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height
-              },
-              documentRelativeBounds: {
-                x: rect.x + window.scrollX,
-                y: rect.y + window.scrollY,
-                width: rect.width,
-                height: rect.height
-              },
-              scrollOffset: { x: window.scrollX, y: window.scrollY },
-              transformMatrix: [],
-              zIndex: style.zIndex,
-              positionType: style.position
-            },
-            attributes,
-            classList: Array.from(element.classList),
-            computedStyles: {
-              display: style.display,
-              position: style.position,
-              color: style.color,
-              backgroundColor: style.backgroundColor,
-              fontSize: style.fontSize,
-              fontFamily: style.fontFamily,
-              fontWeight: style.fontWeight,
-              lineHeight: style.lineHeight,
-              overflow: style.overflow,
-              opacity: style.opacity,
-              borderRadius: style.borderRadius
-            },
-            sourcePath: collectPath(element)
-          };
-        });
-      }, {
-        maxElementCount: request.maxElementCount
-      }) as BrowserSnapshotNode[];
+      const snapshot = await page.evaluate(
+        `(${BROWSER_SNAPSHOT_EVALUATOR})(${JSON.stringify({
+          maxElementCount: request.maxElementCount
+        })})`
+      ) as BrowserSnapshotNode[];
 
       const elements: RawCapturedElement[] = snapshot.map((node) => {
         const selectorBundle = buildSelectorBundle({
