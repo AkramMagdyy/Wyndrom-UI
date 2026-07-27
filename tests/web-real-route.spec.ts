@@ -51,7 +51,10 @@ describe("real analysis route", () => {
       productionUrl: "https://example.com/dashboard",
       figmaFileKey: "FileKey123",
       viewportWidth: 1440,
-      viewportHeight: 900
+      viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000
     };
     const preparation: RealModeExecutionPreparation = {
       input,
@@ -100,7 +103,10 @@ describe("real analysis route", () => {
       productionUrl: "https://example.com/dashboard",
       figmaFileKey: "FileKey123",
       viewportWidth: 1600,
-      viewportHeight: 900
+      viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000
     };
     const preparation: RealModeExecutionPreparation = {
       input,
@@ -134,7 +140,10 @@ describe("real analysis route", () => {
       productionUrl: "https://example.com/dashboard",
       figmaFileKey: "FileKey123",
       viewportWidth: 1600,
-      viewportHeight: 900
+      viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000
     });
     expect(body.projectId).toBe("project_prod_dashboard");
     expect(body.productId).toBe("product_prod_dashboard");
@@ -156,6 +165,9 @@ describe("real analysis route", () => {
       figmaFileKey: "FileKey123",
       viewportWidth: 1440,
       viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000,
       authenticationReferenceId: "vault://auth/reference"
     };
     const preparation: RealModeExecutionPreparation = {

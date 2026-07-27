@@ -88,6 +88,10 @@ describe("web preflight Figma access", () => {
     process.env.WYNDROM_TEST_PRODUCTION_URL = "https://example.com/dashboard";
     process.env.WYNDROM_TEST_VIEWPORT_WIDTH = "1600";
     process.env.WYNDROM_TEST_VIEWPORT_HEIGHT = "900";
+    process.env.WYNDROM_TEST_CAPTURE_WAIT_STRATEGY = "domcontentloaded";
+    process.env.WYNDROM_TEST_CAPTURE_TIMEOUT_MS = "45000";
+    process.env.WYNDROM_TEST_CAPTURE_FIXED_DELAY_MS = "2000";
+    process.env.WYNDROM_TEST_CAPTURE_READY_SELECTOR = "[data-ready='true']";
     process.env.WYNDROM_TEST_FIGMA_FILE_KEY = "FileKey123";
     process.env.WYNDROM_TEST_AUTH_REFERENCE_ID = "vault://auth/reference";
     process.env.FIGMA_ACCESS_TOKEN = "top-secret-token";
@@ -122,6 +126,10 @@ describe("web preflight Figma access", () => {
       figmaFileKey: "FileKey123",
       viewportWidth: 1600,
       viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000,
+      captureReadySelector: "[data-ready='true']",
       authenticationReferenceId: "vault://auth/reference"
     });
     expect(preparation.preflight.ready).toBe(true);
@@ -132,6 +140,10 @@ describe("web preflight Figma access", () => {
       figmaFileKey: "FileKey123",
       viewportWidth: 1600,
       viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000,
+      captureReadySelector: "[data-ready='true']",
       authenticationReferenceConfigured: true
     });
     expect(preflight.resolvedInput).toEqual(preparation.preflight.resolvedInput);

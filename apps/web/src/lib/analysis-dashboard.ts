@@ -48,6 +48,10 @@ export interface RealAnalysisInput {
   viewportWidth: number;
   viewportHeight: number;
   authenticationReferenceId?: string;
+  captureWaitStrategy: "load" | "domcontentloaded" | "networkidle";
+  captureTimeoutMs: number;
+  captureFixedDelayMs: number;
+  captureReadySelector?: string;
 }
 
 export interface PreflightCheck {
@@ -74,6 +78,12 @@ const DEFAULT_REAL_VIEWPORT = {
   height: 900
 } as const;
 
+const DEFAULT_REAL_CAPTURE_CONFIGURATION = {
+  waitStrategy: "domcontentloaded",
+  timeoutMs: 45_000,
+  fixedDelayMs: 2_000
+} as const;
+
 const isPrivateHost = (hostname: string): boolean =>
   hostname === "localhost" ||
   hostname === "127.0.0.1" ||
@@ -88,6 +98,20 @@ const parsePositiveInteger = (
 ): number => {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const parseWaitStrategy = (
+  value: string | null | undefined
+): "load" | "domcontentloaded" | "networkidle" | undefined => {
+  if (
+    value === "load" ||
+    value === "domcontentloaded" ||
+    value === "networkidle"
+  ) {
+    return value;
+  }
+
+  return undefined;
 };
 
 const tryParseUrl = (value: string): URL | null => {
@@ -115,6 +139,26 @@ const resolveRealAnalysisInput = (
     overrides.authenticationReferenceId ??
     process.env.WYNDROM_TEST_AUTH_REFERENCE_ID ??
     process.env.ANALYSIS_AUTH_REFERENCE_ID;
+  const captureWaitStrategy =
+    overrides.captureWaitStrategy ??
+    parseWaitStrategy(process.env.WYNDROM_TEST_CAPTURE_WAIT_STRATEGY) ??
+    DEFAULT_REAL_CAPTURE_CONFIGURATION.waitStrategy;
+  const captureTimeoutMs =
+    overrides.captureTimeoutMs ??
+    parsePositiveInteger(
+      process.env.WYNDROM_TEST_CAPTURE_TIMEOUT_MS,
+      DEFAULT_REAL_CAPTURE_CONFIGURATION.timeoutMs
+    );
+  const captureFixedDelayMs =
+    overrides.captureFixedDelayMs ??
+    parsePositiveInteger(
+      process.env.WYNDROM_TEST_CAPTURE_FIXED_DELAY_MS,
+      DEFAULT_REAL_CAPTURE_CONFIGURATION.fixedDelayMs
+    );
+  const captureReadySelector =
+    overrides.captureReadySelector ??
+    process.env.WYNDROM_TEST_CAPTURE_READY_SELECTOR?.trim() ??
+    undefined;
 
   return {
     projectId:
@@ -141,6 +185,10 @@ const resolveRealAnalysisInput = (
         process.env.WYNDROM_TEST_VIEWPORT_HEIGHT,
         DEFAULT_REAL_VIEWPORT.height
       ),
+    captureWaitStrategy,
+    captureTimeoutMs,
+    captureFixedDelayMs,
+    ...(captureReadySelector ? { captureReadySelector } : {}),
     ...(authenticationReferenceId ? { authenticationReferenceId } : {})
   };
 };
@@ -528,6 +576,12 @@ const buildRealModePreflightReport = async (
       figmaFileKey: input.figmaFileKey,
       viewportWidth: input.viewportWidth,
       viewportHeight: input.viewportHeight,
+      captureWaitStrategy: input.captureWaitStrategy,
+      captureTimeoutMs: input.captureTimeoutMs,
+      captureFixedDelayMs: input.captureFixedDelayMs,
+      ...(input.captureReadySelector
+        ? { captureReadySelector: input.captureReadySelector }
+        : {}),
       authenticationReferenceConfigured: Boolean(input.authenticationReferenceId)
     }
   };

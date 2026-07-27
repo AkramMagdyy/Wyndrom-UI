@@ -129,6 +129,8 @@ interface StageArtifacts {
   report?: AnalysisRunReport;
 }
 
+type RealCaptureWaitStrategy = "load" | "domcontentloaded" | "networkidle";
+
 export interface AnalysisWorkspaceRunResult {
   run: AnalysisRun;
   report: AnalysisRunReport;
@@ -857,6 +859,22 @@ export class AnalysisWorkspaceService {
       targetUrl: run.productionUrl,
       viewport: run.viewport,
       authenticationReference: run.authenticationReference,
+      timeoutMs: run.captureConfiguration.timeoutMs,
+      waitStrategy: run.captureConfiguration.waitStrategy as RealCaptureWaitStrategy,
+      waitConditions: run.captureConfiguration.readySelector
+        ? [
+            {
+              type: "SELECTOR_VISIBLE" as const,
+              selector: run.captureConfiguration.readySelector,
+              timeoutMs: run.captureConfiguration.timeoutMs
+            }
+          ]
+        : [
+            {
+              type: "FIXED_DELAY" as const,
+              delayMs: run.captureConfiguration.fixedDelayMs
+            }
+          ],
       captureMode: run.captureConfiguration.captureMode
     };
     const result = await this.dependencies.captureService.capture(captureRequest);
@@ -1392,6 +1410,9 @@ export const createFixtureAnalysisRunRequest = (config: AppConfig): AnalysisRunR
       },
       captureConfiguration: {
         captureMode: fixtures.captureRequest.captureMode,
+        waitStrategy: fixtures.captureRequest.waitStrategy,
+        timeoutMs: fixtures.captureRequest.timeoutMs,
+        fixedDelayMs: 0,
         targetSelectors: [],
         excludedSelectors: [],
         maskedSelectors: [],
@@ -1433,6 +1454,10 @@ export const createRealAnalysisRunRequest = (
     viewportWidth: number;
     viewportHeight: number;
     authenticationReferenceId?: string;
+    captureWaitStrategy: RealCaptureWaitStrategy;
+    captureTimeoutMs: number;
+    captureFixedDelayMs: number;
+    captureReadySelector?: string;
   }
 ): AnalysisRunRequest =>
   AnalysisRunRequestSchema.parse({
@@ -1469,6 +1494,12 @@ export const createRealAnalysisRunRequest = (
       },
       captureConfiguration: {
         captureMode: "VIEWPORT",
+        waitStrategy: input.captureWaitStrategy,
+        timeoutMs: input.captureTimeoutMs,
+        fixedDelayMs: input.captureFixedDelayMs,
+        ...(input.captureReadySelector
+          ? { readySelector: input.captureReadySelector }
+          : {}),
         targetSelectors: [],
         excludedSelectors: [],
         maskedSelectors: [],

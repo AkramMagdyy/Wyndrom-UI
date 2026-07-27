@@ -427,6 +427,17 @@ const runAnalysisRealWorkspace = async (): Promise<void> => {
   const figmaFileKey = process.env.ANALYSIS_FIGMA_FILE_KEY;
   const viewportWidth = Number(process.env.ANALYSIS_VIEWPORT_WIDTH ?? "1440");
   const viewportHeight = Number(process.env.ANALYSIS_VIEWPORT_HEIGHT ?? "1024");
+  const captureWaitStrategy =
+    process.env.ANALYSIS_CAPTURE_WAIT_STRATEGY === "load" ||
+    process.env.ANALYSIS_CAPTURE_WAIT_STRATEGY === "networkidle"
+      ? process.env.ANALYSIS_CAPTURE_WAIT_STRATEGY
+      : "domcontentloaded";
+  const captureTimeoutMs = Number(
+    process.env.ANALYSIS_CAPTURE_TIMEOUT_MS ?? "45000"
+  );
+  const captureFixedDelayMs = Number(
+    process.env.ANALYSIS_CAPTURE_FIXED_DELAY_MS ?? "2000"
+  );
 
   if (!productId || !projectId || !productionUrl || !figmaFileKey) {
     throw new Error(
@@ -442,6 +453,18 @@ const runAnalysisRealWorkspace = async (): Promise<void> => {
     figmaFileKey,
     viewportWidth,
     viewportHeight,
+    captureWaitStrategy,
+    captureTimeoutMs:
+      Number.isFinite(captureTimeoutMs) && captureTimeoutMs > 0
+        ? captureTimeoutMs
+        : 45000,
+    captureFixedDelayMs:
+      Number.isFinite(captureFixedDelayMs) && captureFixedDelayMs >= 0
+        ? captureFixedDelayMs
+        : 2000,
+    ...(process.env.ANALYSIS_CAPTURE_READY_SELECTOR
+      ? { captureReadySelector: process.env.ANALYSIS_CAPTURE_READY_SELECTOR }
+      : {}),
     ...(process.env.ANALYSIS_AUTH_REFERENCE_ID
       ? { authenticationReferenceId: process.env.ANALYSIS_AUTH_REFERENCE_ID }
       : {})

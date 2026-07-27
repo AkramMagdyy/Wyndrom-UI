@@ -2506,6 +2506,12 @@ export const AnalysisRunConfigurationSchema = z.object({
   figmaSource: FigmaSourceConfigurationSchema,
   captureConfiguration: z.object({
     captureMode: CaptureModeSchema.default("VIEWPORT"),
+    waitStrategy: z.enum(["load", "domcontentloaded", "networkidle"]).default(
+      "domcontentloaded"
+    ),
+    timeoutMs: z.number().int().positive().default(45000),
+    fixedDelayMs: z.number().int().nonnegative().default(2000),
+    readySelector: z.string().min(1).optional(),
     targetSelectors: z.array(z.string()).default([]),
     excludedSelectors: z.array(z.string()).default([]),
     maskedSelectors: z.array(z.string()).default([]),

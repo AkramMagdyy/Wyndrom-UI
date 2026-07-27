@@ -27,6 +27,45 @@ interface PlaywrightCaptureOptions {
   networkPolicy?: NetworkPolicy;
 }
 
+const waitForConfiguredConditions = async (
+  page: PlaywrightModule.Page,
+  request: ProductionPageCaptureRequest
+): Promise<void> => {
+  for (const condition of request.waitConditions) {
+    switch (condition.type) {
+      case "SELECTOR_VISIBLE":
+        if (!condition.selector) {
+          throw new Error("Selector wait condition requires a selector.");
+        }
+
+        await page.waitForSelector(condition.selector, {
+          state: "visible",
+          timeout: condition.timeoutMs ?? request.timeoutMs
+        });
+        break;
+      case "SELECTOR_HIDDEN":
+        if (!condition.selector) {
+          throw new Error("Selector wait condition requires a selector.");
+        }
+
+        await page.waitForSelector(condition.selector, {
+          state: "hidden",
+          timeout: condition.timeoutMs ?? request.timeoutMs
+        });
+        break;
+      case "FIXED_DELAY":
+        await page.waitForTimeout(condition.delayMs ?? 0);
+        break;
+      case "DOM_CONTENT_LOADED":
+      case "LOAD":
+      case "NETWORK_IDLE":
+        break;
+      default:
+        throw new Error(`Unsupported wait condition "${condition.type}".`);
+    }
+  }
+};
+
 interface BrowserSnapshotNode {
   tagName: string;
   role?: string;
@@ -186,6 +225,7 @@ export class PlaywrightBrowserCaptureService {
               ? "load"
               : "networkidle"
       });
+      await waitForConfiguredConditions(page, request);
 
       await page.addStyleTag({
         content:
