@@ -90,6 +90,8 @@ export const AppConfigSchema = z.object({
     fileKey: z.string().optional(),
     requestTimeoutMs: z.number().int().positive().default(10000),
     maxRetries: z.number().int().min(0).default(2),
+    maxResponseBytes: z.number().int().positive().default(8_000_000),
+    nodeBatchSize: z.number().int().positive().default(25),
     allowCachedCatalog: z.boolean().default(true)
   }),
   ai: z.object({
@@ -274,6 +276,12 @@ export const parseConfig = (
         : undefined,
       maxRetries: env.FIGMA_MAX_RETRIES
         ? Number(env.FIGMA_MAX_RETRIES)
+        : undefined,
+      maxResponseBytes: env.FIGMA_MAX_RESPONSE_BYTES
+        ? Number(env.FIGMA_MAX_RESPONSE_BYTES)
+        : undefined,
+      nodeBatchSize: env.FIGMA_NODE_BATCH_SIZE
+        ? Number(env.FIGMA_NODE_BATCH_SIZE)
         : undefined,
       allowCachedCatalog: env.FIGMA_ALLOW_CACHED_CATALOG
         ? booleanFromEnv.parse(env.FIGMA_ALLOW_CACHED_CATALOG)

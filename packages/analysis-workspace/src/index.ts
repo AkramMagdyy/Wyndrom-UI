@@ -1643,6 +1643,8 @@ export const createRealAnalysisWorkspace = (
         apiBaseUrl: config.figma.apiBaseUrl,
         requestTimeoutMs: config.figma.requestTimeoutMs,
         maxRetries: config.figma.maxRetries,
+        maxResponseBytes: config.figma.maxResponseBytes,
+        nodeBatchSize: config.figma.nodeBatchSize,
         ...(config.figma.accessToken ? { accessToken: config.figma.accessToken } : {})
       }),
       {

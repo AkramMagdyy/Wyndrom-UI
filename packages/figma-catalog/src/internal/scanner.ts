@@ -818,39 +818,70 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
       });
     }
 
-    const { catalog, limitations } = normalizeCatalog(
-      sourceBundleResult.value,
-      parsedRequest.data
-    );
-    const parsedCatalog = FigmaDesignSystemCatalogSchema.parse(catalog);
-    const audit = FigmaCatalogAuditSummarySchema.parse(
-      generateAuditSummary(parsedCatalog, limitations)
-    );
-    await this.repositories.catalogs.save(parsedCatalog);
-    await this.repositories.audits.save(audit);
+    try {
+      const { catalog, limitations } = normalizeCatalog(
+        sourceBundleResult.value,
+        parsedRequest.data
+      );
+      const parsedCatalog = FigmaDesignSystemCatalogSchema.parse(catalog);
+      const audit = FigmaCatalogAuditSummarySchema.parse(
+        generateAuditSummary(parsedCatalog, limitations)
+      );
+      await this.repositories.catalogs.save(parsedCatalog);
+      await this.repositories.audits.save(audit);
 
-    const scanResult = FigmaCatalogScanResultSchema.parse({
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      id: createStableId("scan"),
-      requestId: parsedRequest.data.id,
-      catalogId: parsedCatalog.id,
-      auditId: audit.id,
-      status:
-        (sourceBundleResult.value.partialFailures?.length ?? 0) > 0
-          ? "PARTIALLY_COMPLETED"
-          : "COMPLETED",
-      fromCache: false,
-      failedStages: sourceBundleResult.value.partialFailures ?? [],
-      startedAt,
-      completedAt: new Date().toISOString()
-    });
-    await this.repositories.scans.saveResult(scanResult);
+      const scanResult = FigmaCatalogScanResultSchema.parse({
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        id: createStableId("scan"),
+        requestId: parsedRequest.data.id,
+        catalogId: parsedCatalog.id,
+        auditId: audit.id,
+        status:
+          (sourceBundleResult.value.partialFailures?.length ?? 0) > 0
+            ? "PARTIALLY_COMPLETED"
+            : "COMPLETED",
+        fromCache: false,
+        failedStages: sourceBundleResult.value.partialFailures ?? [],
+        startedAt,
+        completedAt: new Date().toISOString()
+      });
+      await this.repositories.scans.saveResult(scanResult);
 
-    return ok({
-      catalog: parsedCatalog,
-      audit,
-      scanResult
-    });
+      return ok({
+        catalog: parsedCatalog,
+        audit,
+        scanResult
+      });
+    } catch {
+      const failed = FigmaCatalogScanResultSchema.parse({
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        id: createStableId("scan"),
+        requestId: parsedRequest.data.id,
+        status: "FAILED",
+        fromCache: false,
+        failedStages: [
+          {
+            stage: "normalize-catalog",
+            retryable: false,
+            message: "Figma catalog normalization failed."
+          }
+        ],
+        startedAt,
+        completedAt: new Date().toISOString()
+      });
+      await this.repositories.scans.saveResult(failed);
+
+      return err(
+        new FigmaDomainError({
+          code: "FIGMA_CATALOG_ERROR",
+          message: "Figma catalog normalization failed.",
+          retryable: false,
+          details: {
+            category: "figma_catalog_normalization"
+          }
+        })
+      );
+    }
   }
 
   public async getScanStatus(id: string): Promise<FigmaCatalogScanResult | undefined> {

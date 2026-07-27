@@ -12,7 +12,12 @@ import {
   InMemoryFigmaCatalogRepository,
   InMemoryFigmaCatalogScanRepository
 } from "@wyndrom/persistence";
-import { CURRENT_SCHEMA_VERSION, type DomainError, type Result } from "@wyndrom/shared-types";
+import {
+  CURRENT_SCHEMA_VERSION,
+  DomainError as SharedDomainError,
+  type DomainError,
+  type Result
+} from "@wyndrom/shared-types";
 
 const createScanner = () => {
   const repositories = {
@@ -168,6 +173,68 @@ describe("FigmaCatalogScannerService", () => {
 
     expect(result.value.catalog.components).toHaveLength(0);
     expect(result.value.audit.componentCount).toBe(0);
+  });
+
+  it("returns a safe failed scan result when source loading fails", async () => {
+    const failingClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        return {
+          ok: false,
+          error: new SharedDomainError({
+            code: "FIGMA_CATALOG_ERROR",
+            message: "Figma request timed out.",
+            retryable: true,
+            details: {
+              category: "figma_timeout"
+            }
+          })
+        };
+      }
+    };
+    let savedResult:
+      | Awaited<ReturnType<InMemoryFigmaCatalogScanRepository["getResultById"]>>
+      | undefined;
+    const scanRepository = new InMemoryFigmaCatalogScanRepository();
+    const repositories = {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: {
+        saveRequest: scanRepository.saveRequest.bind(scanRepository),
+        async saveResult(result: Parameters<InMemoryFigmaCatalogScanRepository["saveResult"]>[0]) {
+          savedResult = result;
+          await scanRepository.saveResult(result);
+        }
+      },
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    };
+    const scanner = new FigmaCatalogScannerService(failingClient, repositories);
+
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      id: "scan_clientfailure"
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.code).toBe("FIGMA_CATALOG_ERROR");
+    expect(result.error.message).toBe("Figma request timed out.");
+    expect(result.error.details).toMatchObject({
+      category: "figma_timeout"
+    });
+
+    expect(savedResult?.status).toBe("FAILED");
+    expect(savedResult?.failedStages).toEqual([
+      {
+        stage: "load-source",
+        retryable: true,
+        message: "Figma request timed out."
+      }
+    ]);
+    expect(savedResult?.completedAt).toBeDefined();
   });
 });
 
