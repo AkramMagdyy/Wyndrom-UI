@@ -6,17 +6,22 @@ import type { DashboardSnapshot, RealModePreflightReport } from "../../lib/analy
 import {
   AnalysisRequestManager,
   canRunAnalysis,
+  filterCapturedUiElements,
   formatDuration,
   formatPercentage,
   getBlockingChecks,
+  getCapturedUiElementTypeOptions,
+  getCapturedUiElements,
   getEnvironmentLabel,
   getPreflightStatusLabel,
   getResultHeadline,
+  getSelectedCapturedUiElement,
   getStageViewModels,
   getStatusLabel,
   getSummaryMetricValue,
   stringifyRawResponse,
   type AnalysisUiError,
+  type CapturedUiVisibilityFilter,
   type WorkspaceMode
 } from "../../lib/analysis-interface";
 import styles from "./analysis-workspace.module.css";
@@ -43,8 +48,25 @@ const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
 const REAL_RUN_TIMEOUT_MS = 210_000;
 const FIXTURE_RUN_TIMEOUT_MS = 60_000;
 
+const formatCapturedUiElementTypeLabel = (value: string): string =>
+  value
+    .split(/[-_]/g)
+    .filter((part) => part.length > 0)
+    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`)
+    .join(" ");
+
+const formatCapturedUiFlagLabel = (value: boolean): string =>
+  value ? "Yes" : "No";
+
 export default function AnalysisWorkspace(props: {
   nodeEnv?: string;
+  initialSnapshot?: DashboardSnapshot | null;
+  initialSelectedTab?: ResultTab;
+  initialCapturedUiSearchQuery?: string;
+  initialCapturedUiElementType?: string;
+  initialCapturedUiVisibility?: CapturedUiVisibilityFilter;
+  initialCapturedUiInteractiveOnly?: boolean;
+  initialSelectedCapturedUiElementId?: string | null;
 }) {
   const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
 
@@ -53,16 +75,38 @@ export default function AnalysisWorkspace(props: {
   }
 
   const [mode, setMode] = useState<WorkspaceMode>("fixture");
-  const [selectedTab, setSelectedTab] = useState<ResultTab>("overview");
+  const [selectedTab, setSelectedTab] = useState<ResultTab>(
+    props.initialSelectedTab ?? "overview"
+  );
   const [preflight, setPreflight] = useState<RealModePreflightReport | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
-  const [rawResponse, setRawResponse] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(
+    props.initialSnapshot ?? null
+  );
+  const [rawResponse, setRawResponse] = useState<string | null>(
+    props.initialSnapshot ? stringifyRawResponse(props.initialSnapshot) : null
+  );
   const [uiError, setUiError] = useState<AnalysisUiError | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
   const [runModeLabel, setRunModeLabel] = useState<WorkspaceMode>("fixture");
+  const [capturedUiSearchQuery, setCapturedUiSearchQuery] = useState(
+    props.initialCapturedUiSearchQuery ?? ""
+  );
+  const [capturedUiElementType, setCapturedUiElementType] = useState(
+    props.initialCapturedUiElementType ?? ""
+  );
+  const [capturedUiVisibility, setCapturedUiVisibility] =
+    useState<CapturedUiVisibilityFilter>(
+      props.initialCapturedUiVisibility ?? "all"
+    );
+  const [capturedUiInteractiveOnly, setCapturedUiInteractiveOnly] = useState(
+    props.initialCapturedUiInteractiveOnly ?? false
+  );
+  const [selectedCapturedUiElementId, setSelectedCapturedUiElementId] = useState<
+    string | null
+  >(props.initialSelectedCapturedUiElementId ?? null);
 
   useEffect(() => {
     if (!isRunning) {
@@ -181,6 +225,9 @@ export default function AnalysisWorkspace(props: {
       if (result.ok) {
         setSnapshot(result.snapshot);
         setRawResponse(result.rawResponse);
+        setSelectedCapturedUiElementId(
+          result.snapshot.capturedUiElements?.[0]?.id ?? null
+        );
         return;
       }
 
@@ -212,6 +259,28 @@ export default function AnalysisWorkspace(props: {
   const environmentLabel = getEnvironmentLabel(props.nodeEnv);
   const blockingChecks = getBlockingChecks(preflight);
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
+  const capturedUiElements = getCapturedUiElements(snapshot);
+  const capturedUiElementTypeOptions =
+    getCapturedUiElementTypeOptions(capturedUiElements);
+  const filteredCapturedUiElements = filterCapturedUiElements(
+    capturedUiElements,
+    {
+      searchQuery: capturedUiSearchQuery,
+      elementType: capturedUiElementType,
+      visibility: capturedUiVisibility,
+      interactiveOnly: capturedUiInteractiveOnly
+    }
+  );
+  const selectedCapturedUiElement = getSelectedCapturedUiElement(
+    filteredCapturedUiElements,
+    selectedCapturedUiElementId
+  );
+
+  useEffect(() => {
+    if (selectedCapturedUiElement?.id !== selectedCapturedUiElementId) {
+      setSelectedCapturedUiElementId(selectedCapturedUiElement?.id ?? null);
+    }
+  }, [selectedCapturedUiElement?.id, selectedCapturedUiElementId]);
 
   return (
     <main className={styles.page}>
@@ -629,15 +698,346 @@ export default function AnalysisWorkspace(props: {
                   <>
                     <h3 className={styles.tabTitle}>Captured UI</h3>
                     <p className={styles.tabText}>
-                      The current API response reports summary counts only and does not yet expose the
-                      full captured element dataset to the web interface.
+                      Explore the safely structured captured UI evidence returned by the
+                      current snapshot.
                     </p>
-                    <div className={styles.emptyState}>
-                      <h4 className={styles.emptyTitle}>Detailed captured elements are not available yet.</h4>
-                      <p className={styles.emptyCopy}>
-                        The workspace can still show capture coverage and stage health from the current snapshot.
-                      </p>
-                    </div>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the captured UI explorer.
+                        </p>
+                      </div>
+                    ) : !snapshot.capturedUiElements ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Detailed captured elements are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response only includes the summary count, so the explorer
+                          stays in its backward-compatible empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={capturedUiSearchQuery}
+                              onChange={(event) =>
+                                setCapturedUiSearchQuery(event.target.value)
+                              }
+                              placeholder="Search text, selector, tag, or role"
+                              className={styles.capturedUiInput}
+                              aria-label="Search captured UI elements"
+                            />
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Element type</span>
+                            <select
+                              value={capturedUiElementType}
+                              onChange={(event) =>
+                                setCapturedUiElementType(event.target.value)
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter captured UI by element type"
+                            >
+                              <option value="">All element types</option>
+                              {capturedUiElementTypeOptions.map((option) => (
+                                <option key={option} value={option}>
+                                  {formatCapturedUiElementTypeLabel(option)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Visibility</span>
+                            <select
+                              value={capturedUiVisibility}
+                              onChange={(event) =>
+                                setCapturedUiVisibility(
+                                  event.target.value as CapturedUiVisibilityFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter captured UI by visibility"
+                            >
+                              <option value="all">All visibility states</option>
+                              <option value="visible">Visible only</option>
+                              <option value="hidden">Hidden only</option>
+                            </select>
+                          </label>
+
+                          <label
+                            className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}
+                          >
+                            <span className={styles.definitionLabel}>
+                              Interactive only
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={capturedUiInteractiveOnly}
+                              onChange={(event) =>
+                                setCapturedUiInteractiveOnly(event.target.checked)
+                              }
+                              aria-label="Show interactive captured UI elements only"
+                            />
+                          </label>
+                        </div>
+
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Total results: {capturedUiElements.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Filtered results: {filteredCapturedUiElements.length}
+                          </span>
+                        </div>
+
+                        {filteredCapturedUiElements.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredCapturedUiElements.map((element) => (
+                                <button
+                                  key={element.id}
+                                  type="button"
+                                  className={`${styles.capturedUiCard} ${
+                                    selectedCapturedUiElement?.id === element.id
+                                      ? styles.capturedUiCardSelected
+                                      : ""
+                                  }`}
+                                  onClick={() =>
+                                    setSelectedCapturedUiElementId(element.id)
+                                  }
+                                  aria-pressed={
+                                    selectedCapturedUiElement?.id === element.id
+                                  }
+                                  aria-label={`Select captured element ${element.sourceOrder}`}
+                                >
+                                  <div className={styles.capturedUiCardHeader}>
+                                    <div>
+                                      <h4 className={styles.detailTitle}>
+                                        {formatCapturedUiElementTypeLabel(
+                                          element.elementType
+                                        )}
+                                      </h4>
+                                      <p className={styles.detailCopy}>
+                                        Tag: <strong>{element.tagName}</strong>
+                                        {element.semanticRole
+                                          ? ` · Role: ${element.semanticRole}`
+                                          : ""}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`${styles.statusChip} ${
+                                        element.captureStatus === "COMPLETED"
+                                          ? styles.statusCompleted
+                                          : styles.statusPartiallyCompleted
+                                      }`}
+                                    >
+                                      {getStatusLabel(
+                                        element.captureStatus === "COMPLETED"
+                                          ? "COMPLETED"
+                                          : "PARTIALLY_COMPLETED"
+                                      )}
+                                    </span>
+                                  </div>
+
+                                  <p className={styles.capturedUiPreview}>
+                                    {element.textPreview ??
+                                      "No safe text preview available."}
+                                  </p>
+
+                                  <div className={styles.capturedUiMeta}>
+                                    <span>
+                                      Dimensions: {element.boundingBox.width} ×{" "}
+                                      {element.boundingBox.height}
+                                    </span>
+                                    <span>
+                                      Visibility:{" "}
+                                      {formatCapturedUiFlagLabel(element.visible)}
+                                    </span>
+                                    <span>
+                                      Interactive:{" "}
+                                      {formatCapturedUiFlagLabel(
+                                        element.interactive
+                                      )}
+                                    </span>
+                                    <span>Source order: {element.sourceOrder}</span>
+                                  </div>
+
+                                  <p className={styles.capturedUiSelector}>
+                                    Selector: {element.selector ?? "Not available"}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected captured element details"
+                            >
+                              {selectedCapturedUiElement ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Element details
+                                    </h4>
+                                    <span className={styles.tag}>
+                                      #{selectedCapturedUiElement.sourceOrder}
+                                    </span>
+                                  </div>
+
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Element ID
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Element type
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiElementTypeLabel(
+                                          selectedCapturedUiElement.elementType
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Tag name
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.tagName}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Semantic role
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.semanticRole ??
+                                          "Not provided"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe text preview
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.textPreview ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Bounding box
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        x: {selectedCapturedUiElement.boundingBox.x}, y:{" "}
+                                        {selectedCapturedUiElement.boundingBox.y},
+                                        width:{" "}
+                                        {selectedCapturedUiElement.boundingBox.width},
+                                        height:{" "}
+                                        {selectedCapturedUiElement.boundingBox.height}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Visibility
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiFlagLabel(
+                                          selectedCapturedUiElement.visible
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Interactive
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiFlagLabel(
+                                          selectedCapturedUiElement.interactive
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Disabled
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiFlagLabel(
+                                          selectedCapturedUiElement.disabled
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe attribute summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.attributesSummary
+                                          .length > 0
+                                          ? selectedCapturedUiElement.attributesSummary.join(
+                                              ", "
+                                            )
+                                          : "No safe attributes returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Selector
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.selector ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Capture status
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.captureStatus}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No captured element selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a captured element to inspect its safe
+                                    details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No captured elements match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more captured UI
+                              elements.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
                 ) : null}
 

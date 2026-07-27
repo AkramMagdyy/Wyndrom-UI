@@ -30,6 +30,17 @@ export interface AnalysisUiError {
   details?: string[];
 }
 
+export type CapturedUiVisibilityFilter = "all" | "visible" | "hidden";
+
+export interface CapturedUiExplorerFilters {
+  searchQuery: string;
+  elementType: string;
+  visibility: CapturedUiVisibilityFilter;
+  interactiveOnly: boolean;
+}
+
+type CapturedUiElement = NonNullable<DashboardSnapshot["capturedUiElements"]>[number];
+
 export interface AnalysisRunSuccess {
   ok: true;
   snapshot: DashboardSnapshot;
@@ -78,6 +89,9 @@ const ESTIMATED_STAGE_STEP_MS: Record<WorkspaceMode, number> = {
   fixture: 1200,
   real: 5000
 };
+
+const normalizeSearchText = (value: string): string =>
+  value.trim().toLowerCase();
 
 export const getEnvironmentLabel = (nodeEnv: string | undefined): string => {
   if (nodeEnv === "production") {
@@ -260,6 +274,80 @@ export const getResultHeadline = (
     title: "Analysis completed successfully.",
     tone: "success"
   };
+};
+
+export const getCapturedUiElements = (
+  snapshot: DashboardSnapshot | null
+): CapturedUiElement[] =>
+  snapshot?.capturedUiElements ?? [];
+
+export const getCapturedUiElementTypeOptions = (
+  elements: CapturedUiElement[]
+): string[] =>
+  Array.from(new Set(elements.map((element) => element.elementType))).sort((left, right) =>
+    left.localeCompare(right)
+  );
+
+export const filterCapturedUiElements = (
+  elements: CapturedUiElement[],
+  filters: CapturedUiExplorerFilters
+): CapturedUiElement[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+
+  return elements.filter((element) => {
+    if (filters.elementType && element.elementType !== filters.elementType) {
+      return false;
+    }
+
+    if (filters.visibility === "visible" && !element.visible) {
+      return false;
+    }
+
+    if (filters.visibility === "hidden" && element.visible) {
+      return false;
+    }
+
+    if (filters.interactiveOnly && !element.interactive) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    const searchableText = [
+      element.id,
+      element.tagName,
+      element.semanticRole,
+      element.elementType,
+      element.textPreview,
+      element.selector,
+      ...element.attributesSummary
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase();
+
+    return searchableText.includes(normalizedQuery);
+  });
+};
+
+export const getSelectedCapturedUiElement = (
+  elements: CapturedUiElement[],
+  selectedElementId: string | null
+): CapturedUiElement | null => {
+  if (elements.length === 0) {
+    return null;
+  }
+
+  if (selectedElementId) {
+    const matched = elements.find((element) => element.id === selectedElementId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return elements[0] ?? null;
 };
 
 export const isDashboardSnapshot = (value: unknown): value is DashboardSnapshot => {

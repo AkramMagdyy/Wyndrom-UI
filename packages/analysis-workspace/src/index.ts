@@ -135,6 +135,7 @@ export interface AnalysisWorkspaceRunResult {
   run: AnalysisRun;
   report: AnalysisRunReport;
   exports: AnalysisExport[];
+  capture?: ProductionPageCapture;
 }
 
 export interface AnalysisWorkspaceData {
@@ -459,6 +460,9 @@ export class AnalysisWorkspaceService {
     }
 
     const report = artifacts.report ?? (await this.persistence.reports.getByAnalysisRunId(run.id));
+    const capture =
+      artifacts.capture ??
+      (run.captureId ? await this.persistence.captures.getById(run.captureId) : undefined);
     const exportRecords = await this.persistence.exports.listByAnalysisRunId(run.id);
 
     run = await this.finalizeRun(run, report, artifacts.match);
@@ -481,7 +485,8 @@ export class AnalysisWorkspaceService {
           generatedAt: new Date().toISOString(),
           stageDurations: []
         }),
-      exports: exportRecords
+      exports: exportRecords,
+      ...(capture ? { capture } : {})
     });
   }
 

@@ -2,6 +2,8 @@ import "server-only";
 
 import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
+import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analysis-workspace/src/index.js";
+import type { ProductionPageCapture } from "../../../../dist/packages/shared-types/src/index.js";
 
 const isServerlessRuntime = (
   env: Record<string, string | undefined>
@@ -66,6 +68,7 @@ export interface DashboardSnapshot {
     format: string;
     path: string;
   }>;
+  capturedUiElements?: CapturedUiElementSnapshot[];
   summary: {
     capturedElements: number;
     classifiedElements: number;
@@ -76,6 +79,27 @@ export interface DashboardSnapshot {
     designSystemGapCount: number;
     durationMs: number;
   };
+}
+
+export interface CapturedUiElementSnapshot {
+  id: string;
+  tagName: string;
+  semanticRole?: string;
+  elementType: string;
+  textPreview?: string;
+  selector?: string;
+  boundingBox: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  visible: boolean;
+  interactive: boolean;
+  disabled: boolean;
+  attributesSummary: string[];
+  sourceOrder: number;
+  captureStatus: string;
 }
 
 export interface RealAnalysisInput {
@@ -121,6 +145,198 @@ const DEFAULT_REAL_CAPTURE_CONFIGURATION = {
   timeoutMs: 45_000,
   fixedDelayMs: 2_000
 } as const;
+
+const MAX_TEXT_PREVIEW_LENGTH = 80;
+const MAX_SELECTOR_LENGTH = 120;
+const MAX_ATTRIBUTE_SUMMARY_ITEMS = 6;
+const SENSITIVE_ATTRIBUTE_NAME_PATTERN =
+  /(auth|authorization|cookie|csrf|password|secret|session|token|value)/i;
+
+const EMAIL_PATTERN =
+  /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+const PHONE_PATTERN =
+  /\+?\d(?:[\d\s().-]{7,}\d)/g;
+const IDENTIFIER_PATTERN =
+  /\b(?:account|session|token|user)[-_:]?[A-Z0-9]{4,}\b/gi;
+
+const normalizeBoundedText = (
+  value: string | undefined,
+  maximumLength: number
+): string | undefined => {
+  if (!value) {
+    return undefined;
+  }
+
+  const normalized = value.replace(/\s+/g, " ").trim();
+
+  if (!normalized) {
+    return undefined;
+  }
+
+  if (normalized.length <= maximumLength) {
+    return normalized;
+  }
+
+  return `${normalized.slice(0, maximumLength - 3).trimEnd()}...`;
+};
+
+const sanitizeTextPreview = (value: string | undefined): string | undefined =>
+  normalizeBoundedText(
+    value
+      ?.replace(EMAIL_PATTERN, "[redacted email]")
+      .replace(PHONE_PATTERN, "[redacted phone]")
+      .replace(IDENTIFIER_PATTERN, "[redacted identifier]"),
+    MAX_TEXT_PREVIEW_LENGTH
+  );
+
+const sanitizeSelector = (value: string | undefined): string | undefined =>
+  normalizeBoundedText(
+    value
+      ?.replace(EMAIL_PATTERN, "[redacted email]")
+      .replace(PHONE_PATTERN, "[redacted phone]")
+      .replace(IDENTIFIER_PATTERN, "[redacted identifier]"),
+    MAX_SELECTOR_LENGTH
+  );
+
+const getCapturedElementRole = (element: {
+  role?: string | undefined;
+  accessibility?: {
+    explicitRole?: string | undefined;
+    nativeRole?: string | undefined;
+  } | undefined;
+}): string | undefined =>
+  element.accessibility?.explicitRole ??
+  element.accessibility?.nativeRole ??
+  element.role;
+
+const getCapturedElementType = (element: {
+  tagName: string;
+  inputType?: string | undefined;
+  role?: string | undefined;
+  accessibility?: {
+    explicitRole?: string | undefined;
+    nativeRole?: string | undefined;
+  } | undefined;
+}): string => {
+  const semanticRole = getCapturedElementRole(element);
+
+  if (element.tagName === "input" && element.inputType) {
+    return `input-${element.inputType}`;
+  }
+
+  if (semanticRole) {
+    return semanticRole;
+  }
+
+  return element.tagName;
+};
+
+const buildAttributesSummary = (element: {
+  attributes: Record<string, string>;
+  dataAttributes: Record<string, string>;
+  inputType?: string | undefined;
+  interaction?: {
+    disabled?: boolean | undefined;
+  } | undefined;
+  accessibility?: {
+    disabled?: boolean | undefined;
+  } | undefined;
+}): string[] => {
+  const summaryItems = new Set<string>();
+
+  for (const key of Object.keys(element.attributes).sort()) {
+    if (SENSITIVE_ATTRIBUTE_NAME_PATTERN.test(key)) {
+      continue;
+    }
+
+    if (key === "data-testid") {
+      const safeValue = normalizeBoundedText(
+        element.attributes[key],
+        MAX_TEXT_PREVIEW_LENGTH
+      );
+
+      if (safeValue) {
+        summaryItems.add(`data-testid=${safeValue}`);
+        continue;
+      }
+    }
+
+    summaryItems.add(key);
+
+    if (summaryItems.size >= MAX_ATTRIBUTE_SUMMARY_ITEMS) {
+      break;
+    }
+  }
+
+  if (element.inputType && summaryItems.size < MAX_ATTRIBUTE_SUMMARY_ITEMS) {
+    summaryItems.add(`type=${element.inputType}`);
+  }
+
+  if (
+    (element.interaction?.disabled || element.accessibility?.disabled) &&
+    summaryItems.size < MAX_ATTRIBUTE_SUMMARY_ITEMS
+  ) {
+    summaryItems.add("disabled");
+  }
+
+  const dataKeys = Object.keys(element.dataAttributes)
+    .filter((key) => key !== "data-testid")
+    .sort();
+
+  for (const key of dataKeys) {
+    if (summaryItems.size >= MAX_ATTRIBUTE_SUMMARY_ITEMS) {
+      break;
+    }
+
+    summaryItems.add(key);
+  }
+
+  return Array.from(summaryItems).slice(0, MAX_ATTRIBUTE_SUMMARY_ITEMS);
+};
+
+const projectCapturedUiElements = (
+  capture: Pick<ProductionPageCapture, "status" | "elements">
+): CapturedUiElementSnapshot[] =>
+  capture.elements.map((element, index) => {
+    const semanticRole = getCapturedElementRole(element);
+    const textPreview = sanitizeTextPreview(
+      element.textContent ??
+        element.accessibility?.accessibleName ??
+        element.accessibility?.label
+    );
+    const selector = sanitizeSelector(element.selector);
+
+    return {
+      id: element.id,
+      tagName: element.tagName,
+      ...(semanticRole ? { semanticRole } : {}),
+      elementType: getCapturedElementType(element),
+      ...(textPreview ? { textPreview } : {}),
+      ...(selector ? { selector } : {}),
+      boundingBox: {
+        x: element.bounds.x,
+        y: element.bounds.y,
+        width: element.bounds.width,
+        height: element.bounds.height
+      },
+      visible: element.visible,
+      interactive: Boolean(
+        element.interaction?.clickable ||
+          element.interaction?.focusable ||
+          element.interaction?.keyboardReachable ||
+          element.interaction?.formControl ||
+          element.interaction?.link ||
+          element.interaction?.expandable ||
+          element.interaction?.selectable
+      ),
+      disabled: Boolean(
+        element.interaction?.disabled || element.accessibility?.disabled
+      ),
+      attributesSummary: buildAttributesSummary(element),
+      sourceOrder: index + 1,
+      captureStatus: capture.status
+    };
+  });
 
 const isPrivateHost = (hostname: string): boolean =>
   hostname === "localhost" ||
@@ -330,44 +546,7 @@ export const validateFigmaSourceAccess = async (input: {
   });
 };
 
-const toDashboardSnapshot = (result: {
-  run: {
-    id: string;
-    status: string;
-    projectId: string;
-    productId: string;
-    productionUrl: string;
-    stages: Array<{
-      stageType: string;
-      status: string;
-      attemptCount: number;
-    }>;
-  };
-  report: {
-    summary: {
-      captureCoverage: {
-        capturedElementCount: number;
-      };
-      classificationCoverage: {
-        classifiedElementCount: number;
-      };
-      reviewItemCount: number;
-      blockingIssueCount: number;
-      matchingCoverage: {
-        exactMatchRate: number;
-        structuralMatchRate: number;
-      };
-      designSystemMetrics: {
-        designSystemGapCount: number;
-      };
-      durationMs: number;
-    };
-  };
-  exports: Array<{
-    format: string;
-    path: string;
-  }>;
-}): DashboardSnapshot => ({
+const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnapshot => ({
   runId: result.run.id,
   status: result.run.status,
   projectId: result.run.projectId,
@@ -382,6 +561,9 @@ const toDashboardSnapshot = (result: {
     format: item.format,
     path: item.path
   })),
+  ...(result.capture
+    ? { capturedUiElements: projectCapturedUiElements(result.capture) }
+    : {}),
   summary: {
     capturedElements: result.report.summary.captureCoverage.capturedElementCount,
     classifiedElements:

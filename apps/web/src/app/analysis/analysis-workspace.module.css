@@ -509,6 +509,110 @@
   margin: 10px 0 0;
 }
 
+.capturedUiToolbar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.capturedUiField {
+  display: grid;
+  gap: 8px;
+}
+
+.capturedUiToggle {
+  align-content: end;
+}
+
+.capturedUiInput,
+.capturedUiSelect {
+  min-height: 2.8rem;
+  width: 100%;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(161, 185, 255, 0.16);
+  background: rgba(14, 21, 37, 0.92);
+  color: #edf3ff;
+  font: inherit;
+}
+
+.capturedUiToggle input {
+  margin: 0;
+  width: 1rem;
+  height: 1rem;
+}
+
+.capturedUiExplorerGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.capturedUiList {
+  display: grid;
+  gap: 12px;
+}
+
+.capturedUiCard,
+.capturedUiDetailsPanel {
+  border-radius: 20px;
+  border: 1px solid rgba(161, 185, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.capturedUiCard {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  text-align: left;
+  color: inherit;
+}
+
+.capturedUiCardSelected {
+  border-color: rgba(109, 163, 255, 0.36);
+  background: linear-gradient(
+    180deg,
+    rgba(36, 77, 151, 0.38),
+    rgba(12, 20, 35, 0.94)
+  );
+}
+
+.capturedUiCardHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.capturedUiPreview,
+.capturedUiSelector {
+  margin: 0;
+  color: #c9d7f6;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.capturedUiMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: #83a8ea;
+  font-size: 0.84rem;
+}
+
+.capturedUiDetailsPanel {
+  padding: 18px;
+}
+
+.capturedUiDefinitionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
 .rawButton {
   margin-top: 18px;
   background: rgba(255, 255, 255, 0.04);
@@ -537,7 +641,10 @@
 .secondaryButton:focus-visible,
 .ghostButton:focus-visible,
 .tabButton:focus-visible,
-.rawButton:focus-visible {
+.rawButton:focus-visible,
+.capturedUiCard:focus-visible,
+.capturedUiInput:focus-visible,
+.capturedUiSelect:focus-visible {
   outline: 2px solid #82b6ff;
   outline-offset: 3px;
 }
@@ -554,6 +661,10 @@
   .actionButton:hover {
     transform: translateY(-1px) scale(1.01);
   }
+
+  .capturedUiCard:hover {
+    transform: translateY(-1px);
+  }
 }
 
 @media (max-width: 1120px) {
@@ -563,6 +674,12 @@
 
   .metricGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .capturedUiToolbar,
+  .capturedUiExplorerGrid,
+  .capturedUiDefinitionGrid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
