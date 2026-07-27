@@ -16,7 +16,12 @@ import type {
   ValidationReport,
   WyndromProject
 } from "./contracts.js";
-import { createWyndromProject } from "./contracts.js";
+import {
+  ProductContextSchema,
+  ProductionPageCaptureRequestSchema,
+  ProductionPageCaptureSchema,
+  createWyndromProject
+} from "./contracts.js";
 
 const version: SchemaVersion = CURRENT_SCHEMA_VERSION;
 
@@ -50,7 +55,7 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
   const reconstructionId = createStableId("reconstruction", "userspage");
   const validationId = createStableId("validation", "userspage");
 
-  const productContext: ProductContext = {
+  const productContext: ProductContext = ProductContextSchema.parse({
     schemaVersion: version,
     id: productContextId,
     projectId: project.id,
@@ -78,9 +83,9 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
       referenceId: "vault://captures/fleetops-prod",
       description: "Fixture reference only"
     }
-  };
+  });
 
-  const captureRequest: ProductionPageCaptureRequest = {
+  const captureRequest: ProductionPageCaptureRequest = ProductionPageCaptureRequestSchema.parse({
     schemaVersion: version,
     id: captureRequestId,
     productContextId,
@@ -95,9 +100,9 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
     authenticationReference: productContext.authenticationReference,
     captureTags: ["users", "desktop"],
     correlationId: "corr-foundation-demo"
-  };
+  });
 
-  const capture: ProductionPageCapture = {
+  const capture: ProductionPageCapture = ProductionPageCaptureSchema.parse({
     schemaVersion: version,
     id: captureId,
     requestId: captureRequestId,
@@ -108,6 +113,7 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
       {
         id: createStableId("asset", "artifactshot"),
         kind: "screenshot",
+        type: "VIEWPORT_SCREENSHOT",
         path: ".artifacts/users-page.png"
       }
     ],
@@ -120,6 +126,8 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
         role: "button",
         textContent: "Create user",
         visible: true,
+        visibilityState: "VISIBLE",
+        nodeType: "element",
         bounds: { x: 1160, y: 96, width: 120, height: 40 },
         attributes: {
           "data-testid": "create-user"
@@ -130,11 +138,23 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
           borderRadius: "8",
           fontSize: "14"
         },
-        childElementIds: []
+        childElementIds: [],
+        orderedChildIds: [],
+        classList: [],
+        ariaAttributes: {},
+        dataAttributes: {
+          "data-testid": "create-user"
+        },
+        cssVariables: [],
+        pseudoElements: [],
+        assetReferenceIds: [],
+        framePath: [],
+        sourcePath: ["html", "body", "main", "button[data-testid='create-user']"],
+        warnings: []
       }
     ],
     failures: []
-  };
+  });
   const buttonElement = capture.elements[0]!;
 
   const normalizedPage: NormalizedUIPage = {

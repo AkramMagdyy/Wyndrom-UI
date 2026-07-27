@@ -1,4 +1,7 @@
-import { FixtureBrowserCaptureService } from "@wyndrom/browser-capture";
+import {
+  FixtureBrowserCaptureService,
+  LocalArtifactStorage
+} from "@wyndrom/browser-capture";
 import { FixtureComponentMatchingService } from "@wyndrom/component-matcher";
 import { FixtureGovernanceReviewService } from "@wyndrom/design-system-governance";
 import {
@@ -36,6 +39,7 @@ const runFixtureDemo = async (): Promise<void> => {
     sensitiveQueryParams: config.security.sensitiveQueryParams
   });
   const fixtures = createFoundationFixtureBundle();
+  const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
 
   const projectRepository = new InMemoryProjectRepository<typeof fixtures.project>();
   const productContextRepository = new InMemoryProductContextRepository();
@@ -48,7 +52,9 @@ const runFixtureDemo = async (): Promise<void> => {
   const reconstructionRepository = new InMemoryReconstructionPlanRepository();
   const validationRepository = new InMemoryValidationReportRepository();
 
-  const captureService = new FixtureBrowserCaptureService();
+  const captureService = new FixtureBrowserCaptureService({
+    artifactStorage
+  });
   const normalizationService = new FixtureUINormalizationService();
   const classificationService = new RuleBasedFixtureClassificationService();
   const scannerService = new FigmaCatalogScannerService(new FixtureFigmaApiClient(), {
@@ -238,6 +244,59 @@ const runFigmaScanDemo = async (): Promise<void> => {
   );
 };
 
+const runCaptureDemo = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const logger = new ConsoleLogger({
+    redactProductionText: config.logging.redactProductionText,
+    sensitiveQueryParams: config.security.sensitiveQueryParams
+  });
+  const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
+  const captureService = new FixtureBrowserCaptureService({
+    artifactStorage
+  });
+  const fixtures = createFoundationFixtureBundle();
+  const captureRequest = {
+    ...fixtures.captureRequest,
+    targetUrl: "https://fleet.example.com/fixtures/complex",
+    captureMode: "FULL_PAGE" as const,
+    maxElementCount: config.browserCapture.maxElementCount
+  };
+  const result = await captureService.capture(captureRequest);
+
+  if (!result.ok) {
+    throw result.error;
+  }
+
+  logger.info(
+    "Production capture fixture flow completed.",
+    {
+      ...(captureRequest.correlationId ? { correlationId: captureRequest.correlationId } : {}),
+      captureId: result.value.id,
+      workflowStage: result.value.status,
+      operation: "fixture-capture",
+      resultStatus: "success"
+    },
+    {
+      elementCount: result.value.elements.length,
+      artifactCount: result.value.artifacts.length,
+      warningCount: result.value.warnings.length
+    }
+  );
+
+  console.log(
+    JSON.stringify(
+      {
+        captureId: result.value.id,
+        status: result.value.status,
+        artifacts: result.value.artifacts.map((artifact) => artifact.type),
+        warnings: result.value.warnings
+      },
+      null,
+      2
+    )
+  );
+};
+
 if (process.argv.includes("--fixture")) {
   runFixtureDemo().catch((error: unknown) => {
     console.error(error);
@@ -247,6 +306,13 @@ if (process.argv.includes("--fixture")) {
 
 if (process.argv.includes("--figma-scan")) {
   runFigmaScanDemo().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--capture")) {
+  runCaptureDemo().catch((error: unknown) => {
     console.error(error);
     process.exitCode = 1;
   });

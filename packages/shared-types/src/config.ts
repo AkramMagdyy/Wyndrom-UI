@@ -18,10 +18,23 @@ export const AppConfigSchema = z.object({
     driver: z.enum(["memory"]).default("memory")
   }),
   browserCapture: z.object({
+    browserEngine: z.enum(["chromium"]).default("chromium"),
+    executablePath: z.string().optional(),
+    launchTimeoutMs: z.number().int().positive().default(10000),
+    navigationTimeoutMs: z.number().int().positive().default(15000),
+    stabilityObservationMs: z.number().int().positive().default(300),
     defaultTimeoutMs: z.number().int().positive().default(15000),
     defaultWaitStrategy: z
       .enum(["load", "domcontentloaded", "networkidle"])
-      .default("networkidle")
+      .default("networkidle"),
+    maxElementCount: z.number().int().positive().default(1500),
+    maxPageHeight: z.number().int().positive().default(12000),
+    maxArtifactSizeBytes: z.number().int().positive().default(10_000_000),
+    allowPrivateNetworks: z.boolean().default(false),
+    allowedDomains: z.array(z.string()).default([]),
+    blockedPorts: z.array(z.number().int().positive()).default([
+      22, 25, 3306, 5432, 6379
+    ])
   }),
   figma: z.object({
     apiBaseUrl: z.url().default("https://api.figma.com"),
@@ -69,10 +82,38 @@ export const parseConfig = (
       driver: env.PERSISTENCE_DRIVER
     },
     browserCapture: {
+      browserEngine: env.CAPTURE_BROWSER_ENGINE,
+      executablePath: env.CAPTURE_BROWSER_EXECUTABLE_PATH || undefined,
+      launchTimeoutMs: env.CAPTURE_LAUNCH_TIMEOUT_MS
+        ? Number(env.CAPTURE_LAUNCH_TIMEOUT_MS)
+        : undefined,
+      navigationTimeoutMs: env.CAPTURE_NAVIGATION_TIMEOUT_MS
+        ? Number(env.CAPTURE_NAVIGATION_TIMEOUT_MS)
+        : undefined,
+      stabilityObservationMs: env.CAPTURE_STABILITY_OBSERVATION_MS
+        ? Number(env.CAPTURE_STABILITY_OBSERVATION_MS)
+        : undefined,
       defaultTimeoutMs: env.CAPTURE_DEFAULT_TIMEOUT_MS
         ? Number(env.CAPTURE_DEFAULT_TIMEOUT_MS)
         : undefined,
-      defaultWaitStrategy: env.CAPTURE_DEFAULT_WAIT_STRATEGY
+      defaultWaitStrategy: env.CAPTURE_DEFAULT_WAIT_STRATEGY,
+      maxElementCount: env.CAPTURE_MAX_ELEMENT_COUNT
+        ? Number(env.CAPTURE_MAX_ELEMENT_COUNT)
+        : undefined,
+      maxPageHeight: env.CAPTURE_MAX_PAGE_HEIGHT
+        ? Number(env.CAPTURE_MAX_PAGE_HEIGHT)
+        : undefined,
+      maxArtifactSizeBytes: env.CAPTURE_MAX_ARTIFACT_SIZE_BYTES
+        ? Number(env.CAPTURE_MAX_ARTIFACT_SIZE_BYTES)
+        : undefined,
+      allowPrivateNetworks: env.CAPTURE_ALLOW_PRIVATE_NETWORKS
+        ? booleanFromEnv.parse(env.CAPTURE_ALLOW_PRIVATE_NETWORKS)
+        : undefined,
+      allowedDomains: env.CAPTURE_ALLOWED_DOMAINS?.split(",").filter(Boolean),
+      blockedPorts: env.CAPTURE_BLOCKED_PORTS
+        ?.split(",")
+        .filter(Boolean)
+        .map((value) => Number(value))
     },
     figma: {
       apiBaseUrl: env.FIGMA_API_BASE_URL,

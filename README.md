@@ -14,13 +14,13 @@ This repository currently provides the project foundation:
 - in-memory persistence adapters for development and tests
 - a fixture-based end-to-end demonstration flow
 
-Real browser capture and real matching logic are still deferred. This repository now includes a real Figma scanner architecture with fixture-backed scanning, persistence, search, caching, and audit generation, plus an HTTP client boundary for live read-only Figma access.
+Real matching logic is still deferred. This repository now includes a fixture-backed production capture engine, a real Playwright-based capture boundary, and a Figma scanner architecture with persistence, search, caching, and audit generation.
 
 ## Module overview
 
 - `apps/analyzer`: development entry point for fixture-based orchestration
 - `packages/shared-types`: versioned contracts, schemas, errors, config, logging, workflow rules
-- `packages/browser-capture`: capture service boundary and fixture adapter
+- `packages/browser-capture`: production page capture engine, URL policy, artifact storage, selector generation, fixture adapter, and Playwright boundary
 - `packages/production-model`: normalization service boundary and fixture adapter
 - `packages/ui-classifier`: classification service boundary and fixture adapter
 - `packages/figma-catalog`: Figma scanner, API client boundary, normalization, search, and audit generation
@@ -32,6 +32,7 @@ Real browser capture and real matching logic are still deferred. This repository
 
 More detail lives in [docs/architecture.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/architecture.md:1).
 Scanner-specific detail lives in [docs/features/figma-design-system-scanner.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/figma-design-system-scanner.md:1).
+Capture-specific detail lives in [docs/features/production-page-capture.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-page-capture.md:1).
 
 ## Local development
 
@@ -55,6 +56,12 @@ npm run demo:foundation
 
 ```bash
 npm run demo:figma-scan
+```
+
+### Run the capture demo
+
+```bash
+npm run demo:capture
 ```
 
 ### Run quality checks

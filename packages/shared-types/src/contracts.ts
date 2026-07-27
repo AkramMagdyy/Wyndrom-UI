@@ -14,7 +14,72 @@ export const StableIdSchema = z.string().regex(
 export const ViewportConfigurationSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
-  deviceScaleFactor: z.number().positive().default(1)
+  deviceScaleFactor: z.number().positive().default(1),
+  isMobile: z.boolean().default(false),
+  hasTouch: z.boolean().default(false),
+  userAgent: z.string().optional(),
+  locale: z.string().default("en-US"),
+  timezone: z.string().default("UTC"),
+  colorScheme: z.enum(["light", "dark", "no-preference"]).default("light"),
+  reducedMotion: z.enum(["reduce", "no-preference"]).default("reduce")
+});
+
+export const CaptureModeSchema = z.enum(["VIEWPORT", "FULL_PAGE", "SELECTED_REGION"]);
+
+export const WaitStrategyTypeSchema = z.enum([
+  "DOM_CONTENT_LOADED",
+  "LOAD",
+  "NETWORK_IDLE",
+  "SELECTOR_VISIBLE",
+  "SELECTOR_HIDDEN",
+  "FIXED_DELAY",
+  "CUSTOM_READY_SIGNAL"
+]);
+
+export const WaitConditionSchema = z.object({
+  type: WaitStrategyTypeSchema,
+  selector: z.string().optional(),
+  timeoutMs: z.number().int().positive().optional(),
+  delayMs: z.number().int().nonnegative().optional(),
+  signalName: z.string().optional()
+});
+
+export const SensitiveDataPolicySchema = z.object({
+  textPolicy: z.enum([
+    "FULL_TEXT",
+    "REDACTED_TEXT",
+    "STRUCTURE_ONLY",
+    "MASK_MATCHING_PATTERNS"
+  ]),
+  patterns: z.array(z.string()).default([]),
+  maskSelectors: z.array(z.string()).default([]),
+  redactQueryParams: z.boolean().default(true)
+});
+
+export const ArtifactRetentionPolicySchema = z.object({
+  retentionDays: z.number().int().positive().default(7),
+  deleteAfterCapture: z.boolean().default(false)
+});
+
+export const ScreenshotOptionsSchema = z.object({
+  format: z.enum(["png", "jpeg"]).default("png"),
+  quality: z.number().int().min(1).max(100).optional(),
+  transparentBackground: z.boolean().default(false),
+  fullPage: z.boolean().default(false)
+});
+
+export const CaptureAuthenticationReferenceSchema = z.object({
+  type: z.enum([
+    "NONE",
+    "STORAGE_STATE_REFERENCE",
+    "COOKIE_REFERENCE",
+    "HEADER_REFERENCE",
+    "SCRIPTED_LOGIN_REFERENCE",
+    "MANUAL_SESSION_REFERENCE"
+  ]),
+  referenceId: z.string().min(1).optional(),
+  description: z.string().optional(),
+  expiresAt: z.string().datetime().optional()
 });
 
 export const DesignSystemSourceSchema = z.object({
@@ -58,45 +123,212 @@ export const ProductContextSchema = z.object({
 export const CaptureArtifactSchema = z.object({
   id: StableIdSchema,
   kind: z.enum(["screenshot", "dom-snapshot", "computed-style-snapshot", "log"]),
-  path: z.string().min(1)
+  path: z.string().min(1).optional(),
+  type: z
+    .enum(["VIEWPORT_SCREENSHOT", "FULL_PAGE_SCREENSHOT", "RAW_CAPTURE_JSON", "HTML_SNAPSHOT", "CAPTURE_SUMMARY"])
+    .default("RAW_CAPTURE_JSON"),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  deviceScaleFactor: z.number().positive().optional(),
+  format: z.enum(["png", "jpeg", "json", "html", "txt"]).optional(),
+  byteSize: z.number().int().nonnegative().optional(),
+  storageReference: z.string().optional(),
+  checksum: z.string().optional(),
+  contentType: z.string().optional(),
+  createdAt: z.string().datetime().optional()
 });
 
 export const CapturedAssetReferenceSchema = z.object({
   id: StableIdSchema,
-  kind: z.enum(["image", "icon", "svg", "font", "other"]),
+  kind: z.enum(["image", "icon", "svg", "font", "canvas", "video", "background-image", "other"]),
   sourceUrl: z.string().optional(),
-  contentHash: z.string().optional()
+  contentHash: z.string().optional(),
+  mimeType: z.string().optional(),
+  displayedBounds: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number()
+    })
+    .optional(),
+  dimensions: z
+    .object({
+      width: z.number().nonnegative(),
+      height: z.number().nonnegative()
+    })
+    .optional(),
+  storageReference: z.string().optional(),
+  sourceElementId: StableIdSchema.optional(),
+  accessStatus: z
+    .enum(["CAPTURED", "REFERENCED_ONLY", "INACCESSIBLE", "REDACTED"])
+    .default("REFERENCED_ONLY")
+});
+
+export const VisibilityStatusSchema = z.enum([
+  "VISIBLE",
+  "PARTIALLY_VISIBLE",
+  "HIDDEN",
+  "OUTSIDE_VIEWPORT",
+  "CLIPPED",
+  "UNKNOWN"
+]);
+
+export const PositionBoundsSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+  top: z.number().optional(),
+  right: z.number().optional(),
+  bottom: z.number().optional(),
+  left: z.number().optional(),
+  viewportRelativeBounds: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number()
+    })
+    .optional(),
+  documentRelativeBounds: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number()
+    })
+    .optional(),
+  scrollOffset: z
+    .object({
+      x: z.number(),
+      y: z.number()
+    })
+    .optional(),
+  transformMatrix: z.array(z.number()).default([]),
+  zIndex: z.string().optional(),
+  positionType: z.string().optional()
+});
+
+export const SelectorCandidateSchema = z.object({
+  strategy: z.enum([
+    "id",
+    "data-attribute",
+    "role-name",
+    "css-path",
+    "dom-path",
+    "frame-path",
+    "shadow-path",
+    "xpath"
+  ]),
+  value: z.string().min(1),
+  confidence: z.number().min(0).max(1),
+  evidence: z.array(z.string()).default([])
+});
+
+export const SelectorBundleSchema = z.object({
+  primary: SelectorCandidateSchema,
+  alternatives: z.array(SelectorCandidateSchema).default([])
+});
+
+export const CssVariableReferenceSchema = z.object({
+  name: z.string().min(1),
+  resolvedValue: z.string().optional(),
+  inherited: z.boolean().default(false),
+  scopeOrigin: z.string().optional(),
+  fallbackValue: z.string().optional()
+});
+
+export const PseudoElementEvidenceSchema = z.object({
+  pseudo: z.enum(["::before", "::after"]),
+  content: z.string().optional(),
+  display: z.string().optional(),
+  color: z.string().optional(),
+  background: z.string().optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  position: z.string().optional(),
+  decorative: z.boolean().default(false)
 });
 
 export const RawCapturedElementSchema = z.object({
   id: StableIdSchema,
   selector: z.string().min(1),
   tagName: z.string().min(1),
+  nodeType: z.enum(["element", "text", "svg", "shadow-root", "iframe"]).default("element"),
+  namespace: z.string().optional(),
   role: z.string().optional(),
   textContent: z.string().optional(),
+  textContentLength: z.number().int().nonnegative().optional(),
   visible: z.boolean(),
-  bounds: z.object({
-    x: z.number(),
-    y: z.number(),
-    width: z.number(),
-    height: z.number()
-  }),
+  visibilityState: VisibilityStatusSchema.default("VISIBLE"),
+  bounds: PositionBoundsSchema,
   attributes: z.record(z.string(), z.string()),
   computedStyles: z.record(z.string(), z.string()).default({}),
-  childElementIds: z.array(StableIdSchema).default([])
+  childElementIds: z.array(StableIdSchema).default([]),
+  parentElementId: StableIdSchema.optional(),
+  orderedChildIds: z.array(StableIdSchema).default([]),
+  classList: z.array(z.string()).default([]),
+  nameAttribute: z.string().optional(),
+  inputType: z.string().optional(),
+  ariaAttributes: z.record(z.string(), z.string()).default({}),
+  dataAttributes: z.record(z.string(), z.string()).default({}),
+  selectorBundle: SelectorBundleSchema.optional(),
+  cssVariables: z.array(CssVariableReferenceSchema).default([]),
+  pseudoElements: z.array(PseudoElementEvidenceSchema).default([]),
+  interaction: z
+    .object({
+      clickable: z.boolean().default(false),
+      focusable: z.boolean().default(false),
+      keyboardReachable: z.boolean().default(false),
+      formControl: z.boolean().default(false),
+      link: z.boolean().default(false),
+      expandable: z.boolean().default(false),
+      selectable: z.boolean().default(false),
+      draggable: z.boolean().default(false),
+      scrollable: z.boolean().default(false),
+      disabled: z.boolean().default(false),
+      readOnly: z.boolean().default(false),
+      hoverStyleDetected: z.boolean().default(false),
+      eventListenerHints: z.array(z.string()).default([])
+    })
+    .optional(),
+  accessibility: z
+    .object({
+      nativeRole: z.string().optional(),
+      explicitRole: z.string().optional(),
+      accessibleName: z.string().optional(),
+      label: z.string().optional(),
+      headingLevel: z.number().int().positive().optional(),
+      disabled: z.boolean().default(false),
+      selected: z.boolean().default(false),
+      expanded: z.boolean().default(false),
+      checked: z.boolean().default(false),
+      required: z.boolean().default(false),
+      readOnly: z.boolean().default(false)
+    })
+    .optional(),
+  assetReferenceIds: z.array(StableIdSchema).default([]),
+  shadowRootMode: z.enum(["open", "closed"]).optional(),
+  framePath: z.array(z.string()).default([]),
+  sourcePath: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([])
 });
 
 export const CaptureStatusSchema = z.enum([
   "PENDING",
   "COMPLETED",
   "FAILED",
-  "PARTIAL"
+  "PARTIAL",
+  "PARTIALLY_COMPLETED",
+  "CANCELLED"
 ]);
 
 export const CaptureFailureSchema = z.object({
   code: z.string().min(1),
   message: z.string().min(1),
-  retryable: z.boolean().default(false)
+  retryable: z.boolean().default(false),
+  stage: z.string().optional()
 });
 
 export const ProductionPageCaptureRequestSchema = z.object({
@@ -107,9 +339,113 @@ export const ProductionPageCaptureRequestSchema = z.object({
   viewport: ViewportConfigurationSchema,
   timeoutMs: z.number().int().positive(),
   waitStrategy: z.enum(["load", "domcontentloaded", "networkidle"]),
-  authenticationReference: ProductContextSchema.shape.authenticationReference,
+  waitConditions: z.array(WaitConditionSchema).default([]),
+  captureMode: CaptureModeSchema.default("VIEWPORT"),
+  authenticationReference: z
+    .union([ProductContextSchema.shape.authenticationReference, CaptureAuthenticationReferenceSchema])
+    .optional(),
+  includeSelectors: z.array(z.string()).default([]),
+  excludeSelectors: z.array(z.string()).default([]),
+  maskSelectors: z.array(z.string()).default([]),
+  sensitiveDataPolicy: SensitiveDataPolicySchema.default({
+    textPolicy: "FULL_TEXT",
+    patterns: [],
+    maskSelectors: [],
+    redactQueryParams: true
+  }),
+  screenshotOptions: ScreenshotOptionsSchema.default({
+    format: "png",
+    transparentBackground: false,
+    fullPage: false
+  }),
+  artifactRetentionPolicy: ArtifactRetentionPolicySchema.default({
+    retentionDays: 7,
+    deleteAfterCapture: false
+  }),
+  forceRefresh: z.boolean().default(false),
+  visibleElementsOnly: z.boolean().default(true),
+  includeHiddenStructuralElements: z.boolean().default(false),
+  maxElementCount: z.number().int().positive().default(1500),
+  maxPageHeight: z.number().int().positive().default(12000),
+  maxArtifactSizeBytes: z.number().int().positive().default(10_000_000),
   captureTags: z.array(z.string()).default([]),
   correlationId: z.string().min(1).optional()
+});
+
+export const PageStabilityMetadataSchema = z.object({
+  stabilityStatus: z.enum(["STABLE", "PARTIALLY_STABLE", "UNSTABLE"]),
+  observationDurationMs: z.number().int().nonnegative(),
+  domMutationCount: z.number().int().nonnegative(),
+  layoutShiftCount: z.number().int().nonnegative(),
+  pendingImageCount: z.number().int().nonnegative(),
+  activeAnimationCount: z.number().int().nonnegative(),
+  captureWarnings: z.array(z.string()).default([]),
+  motionSuppressed: z.boolean().default(false)
+});
+
+export const BrowserMetadataSchema = z.object({
+  engine: z.string().min(1),
+  engineVersion: z.string().optional(),
+  userAgent: z.string().optional()
+});
+
+export const PageMetadataSchema = z.object({
+  title: z.string().optional(),
+  requestedUrl: z.url().optional(),
+  finalUrl: z.url().optional(),
+  redirectHistory: z.array(z.url()).default([]),
+  documentWidth: z.number().int().nonnegative().optional(),
+  documentHeight: z.number().int().nonnegative().optional(),
+  scrollX: z.number().default(0),
+  scrollY: z.number().default(0)
+});
+
+export const CaptureSummarySchema = z.object({
+  pageInformation: z.object({
+    requestedUrl: z.url(),
+    finalUrl: z.url(),
+    pageTitle: z.string().optional(),
+    viewport: ViewportConfigurationSchema,
+    documentWidth: z.number().int().nonnegative().optional(),
+    documentHeight: z.number().int().nonnegative().optional(),
+    captureDurationMs: z.number().int().nonnegative(),
+    captureStatus: CaptureStatusSchema
+  }),
+  structuralCoverage: z.object({
+    totalDomElementsInspected: z.number().int().nonnegative(),
+    totalElementsCaptured: z.number().int().nonnegative(),
+    visibleElements: z.number().int().nonnegative(),
+    hiddenStructuralElements: z.number().int().nonnegative(),
+    textElements: z.number().int().nonnegative(),
+    formControls: z.number().int().nonnegative(),
+    images: z.number().int().nonnegative(),
+    svgs: z.number().int().nonnegative(),
+    iframes: z.number().int().nonnegative(),
+    shadowRoots: z.number().int().nonnegative(),
+    pseudoElements: z.number().int().nonnegative()
+  }),
+  layoutCoverage: z.object({
+    flexContainers: z.number().int().nonnegative(),
+    gridContainers: z.number().int().nonnegative(),
+    absolutelyPositionedElements: z.number().int().nonnegative(),
+    fixedElements: z.number().int().nonnegative(),
+    stickyElements: z.number().int().nonnegative(),
+    scrollContainers: z.number().int().nonnegative(),
+    potentialVirtualizedContainers: z.number().int().nonnegative()
+  }),
+  semanticCoverage: z.object({
+    buttons: z.number().int().nonnegative(),
+    links: z.number().int().nonnegative(),
+    inputs: z.number().int().nonnegative(),
+    selects: z.number().int().nonnegative(),
+    checkboxes: z.number().int().nonnegative(),
+    radioControls: z.number().int().nonnegative(),
+    tables: z.number().int().nonnegative(),
+    headings: z.number().int().nonnegative(),
+    navigationRegions: z.number().int().nonnegative(),
+    landmarkRegions: z.number().int().nonnegative()
+  }),
+  captureWarnings: z.array(z.string()).default([])
 });
 
 export const ProductionPageCaptureSchema = z.object({
@@ -117,12 +453,27 @@ export const ProductionPageCaptureSchema = z.object({
   id: StableIdSchema,
   requestId: StableIdSchema,
   pageUrl: z.url(),
+  requestedUrl: z.url().optional(),
+  finalUrl: z.url().optional(),
+  projectId: StableIdSchema.optional(),
+  productId: StableIdSchema.optional(),
+  viewport: ViewportConfigurationSchema.optional(),
+  startedAt: z.string().datetime().optional(),
   status: CaptureStatusSchema,
   capturedAt: z.string().datetime(),
+  completedAt: z.string().datetime().optional(),
+  browserMetadata: BrowserMetadataSchema.optional(),
+  pageMetadata: PageMetadataSchema.optional(),
+  rootElementIds: z.array(StableIdSchema).default([]),
   artifacts: z.array(CaptureArtifactSchema),
   assets: z.array(CapturedAssetReferenceSchema),
   elements: z.array(RawCapturedElementSchema),
-  failures: z.array(CaptureFailureSchema).default([])
+  failures: z.array(CaptureFailureSchema).default([]),
+  warnings: z.array(z.string()).default([]),
+  stability: PageStabilityMetadataSchema.optional(),
+  summary: CaptureSummarySchema.optional(),
+  truncated: z.boolean().default(false),
+  captureEngineVersion: z.string().optional()
 });
 
 export const NormalizedElementTypeSchema = z.enum([
@@ -183,13 +534,6 @@ export const BorderStyleSchema = z.object({
 
 export const ShadowStyleSchema = z.object({
   value: z.string().optional()
-});
-
-export const PositionBoundsSchema = z.object({
-  x: z.number(),
-  y: z.number(),
-  width: z.number(),
-  height: z.number()
 });
 
 export const LayoutRelationshipSchema = z.object({
@@ -888,6 +1232,7 @@ export type WyndromProject = z.infer<typeof WyndromProjectSchema>;
 export type ProductContext = z.infer<typeof ProductContextSchema>;
 export type ProductionPageCaptureRequest = z.infer<typeof ProductionPageCaptureRequestSchema>;
 export type ProductionPageCapture = z.infer<typeof ProductionPageCaptureSchema>;
+export type CaptureSummary = z.infer<typeof CaptureSummarySchema>;
 export type RawCapturedElement = z.infer<typeof RawCapturedElementSchema>;
 export type NormalizedUIPage = z.infer<typeof NormalizedUIPageSchema>;
 export type NormalizedUIElement = z.infer<typeof NormalizedUIElementSchema>;
