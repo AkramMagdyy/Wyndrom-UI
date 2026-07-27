@@ -1,25 +1,16 @@
-import {
-  FigmaDesignSystemCatalogSchema,
-  type DomainError,
-  type FigmaDesignSystemCatalog,
-  type ProductContext,
-  createFoundationFixtureBundle,
-  ok,
-  type Result
-} from "@wyndrom/shared-types";
-
-export interface FigmaCatalogService {
-  loadCatalog(
-    productContext: ProductContext
-  ): Promise<Result<FigmaDesignSystemCatalog, DomainError>>;
-}
-
-export class FixtureFigmaCatalogService implements FigmaCatalogService {
-  public async loadCatalog(
-    _productContext: ProductContext
-  ): Promise<Result<FigmaDesignSystemCatalog, DomainError>> {
-    return ok(
-      FigmaDesignSystemCatalogSchema.parse(createFoundationFixtureBundle().catalog)
-    );
-  }
-}
+export {
+  FixtureFigmaApiClient,
+  HttpFigmaApiClient,
+  type FigmaApiClient
+} from "./internal/client.js";
+export {
+  FigmaCatalogScannerService,
+  FixtureFigmaCatalogService,
+  type FigmaScannerService,
+  createFixtureScanRequest
+} from "./internal/scanner.js";
+export {
+  createStructuralFingerprint,
+  createVisualSignature
+} from "./internal/fingerprints.js";
+export { createFixtureFigmaSourceBundle } from "./internal/fixture-data.js";

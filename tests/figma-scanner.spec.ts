@@ -1,0 +1,208 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  FixtureFigmaApiClient,
+  FigmaCatalogScannerService,
+  createFixtureFigmaSourceBundle,
+  createFixtureScanRequest,
+  createStructuralFingerprint
+} from "@wyndrom/figma-catalog";
+import {
+  InMemoryFigmaCatalogAuditRepository,
+  InMemoryFigmaCatalogRepository,
+  InMemoryFigmaCatalogScanRepository
+} from "@wyndrom/persistence";
+import { CURRENT_SCHEMA_VERSION, type DomainError, type Result } from "@wyndrom/shared-types";
+
+const createScanner = () => {
+  const repositories = {
+    catalogs: new InMemoryFigmaCatalogRepository(),
+    scans: new InMemoryFigmaCatalogScanRepository(),
+    audits: new InMemoryFigmaCatalogAuditRepository()
+  };
+
+  return {
+    scanner: new FigmaCatalogScannerService(new FixtureFigmaApiClient(), repositories),
+    repositories
+  };
+};
+
+describe("FigmaCatalogScannerService", () => {
+  it("scans a fixture design system into a searchable catalog and audit", async () => {
+    const { scanner } = createScanner();
+    const result = await scanner.scan(createFixtureScanRequest());
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.scanResult.status).toBe("PARTIALLY_COMPLETED");
+    expect(result.value.catalog.components.length).toBeGreaterThanOrEqual(5);
+    expect(result.value.catalog.componentSets.length).toBe(1);
+    expect(result.value.catalog.variables.length).toBeGreaterThanOrEqual(6);
+    expect(result.value.audit.findings.length).toBeGreaterThan(0);
+  });
+
+  it("supports deterministic search filters", async () => {
+    const { scanner } = createScanner();
+    const scanResult = await scanner.scan(createFixtureScanRequest());
+    expect(scanResult.ok).toBe(true);
+    if (!scanResult.ok) {
+      return;
+    }
+
+    const searchResult = await scanner.search({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      id: "search_buttonquery",
+      catalogId: scanResult.value.catalog.id,
+      componentCategory: "BUTTON",
+      textQuery: "button"
+    });
+
+    expect(searchResult.ok).toBe(true);
+    if (!searchResult.ok) {
+      return;
+    }
+
+    expect(searchResult.value.length).toBeGreaterThan(0);
+    expect(searchResult.value[0]?.matchedFields).toContain("text");
+  });
+
+  it("reuses the latest compatible catalog when caching is allowed", async () => {
+    const { scanner } = createScanner();
+    const first = await scanner.scan(createFixtureScanRequest());
+    expect(first.ok).toBe(true);
+    if (!first.ok) {
+      return;
+    }
+
+    const second = await scanner.scan(createFixtureScanRequest());
+    expect(second.ok).toBe(true);
+    if (!second.ok) {
+      return;
+    }
+
+    expect(second.value.scanResult.fromCache).toBe(true);
+    expect(second.value.catalog.id).toBe(first.value.catalog.id);
+  });
+
+  it("supports force refresh to bypass cache reuse", async () => {
+    const { scanner } = createScanner();
+    const first = await scanner.scan(createFixtureScanRequest());
+    expect(first.ok).toBe(true);
+    if (!first.ok) {
+      return;
+    }
+
+    const forced = await scanner.scan({
+      ...createFixtureScanRequest(),
+      id: "scan_forcerefresh",
+      forceRefresh: true
+    });
+    expect(forced.ok).toBe(true);
+    if (!forced.ok) {
+      return;
+    }
+
+    expect(forced.value.scanResult.fromCache).toBe(false);
+    expect(forced.value.catalog.id).not.toBe(first.value.catalog.id);
+  });
+
+  it("surfaces invalid input as a structured validation error", async () => {
+    const { scanner } = createScanner();
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      fileKey: ""
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("scans an empty file without fabricating components", async () => {
+    const emptyClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        return {
+          ok: true,
+          value: {
+            ...createFixtureFigmaSourceBundle(),
+            fileKey: "fixture-empty",
+            fileVersion: "v-empty",
+            partialFailures: [],
+            document: {
+              id: "0:0",
+              type: "DOCUMENT",
+              name: "Empty DS",
+              children: []
+            },
+            variableCollections: [],
+            variables: [],
+            styles: []
+          }
+        };
+      }
+    };
+    const repositories = {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: new InMemoryFigmaCatalogScanRepository(),
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    };
+    const scanner = new FigmaCatalogScannerService(emptyClient, repositories);
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      fileKey: "fixture-empty",
+      id: "scan_empty"
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.catalog.components).toHaveLength(0);
+    expect(result.value.audit.componentCount).toBe(0);
+  });
+});
+
+describe("Figma scanner fingerprints", () => {
+  it("keeps equivalent structures stable across text changes", () => {
+    const fixture = createFixtureFigmaSourceBundle();
+    const buttonA = fixture.document.children?.[1]?.children?.[0]?.children?.[0];
+    const buttonB = JSON.parse(JSON.stringify(buttonA ?? {})) as typeof buttonA;
+
+    if (!buttonA || !buttonB) {
+      throw new Error("Button fixture missing.");
+    }
+
+    buttonB.children?.forEach((child) => {
+      if (child.type === "TEXT") {
+        child.characters = "Different label";
+      }
+    });
+
+    expect(createStructuralFingerprint(buttonA)).toBe(
+      createStructuralFingerprint(buttonB)
+    );
+  });
+
+  it("changes when component structure materially changes", () => {
+    const fixture = createFixtureFigmaSourceBundle();
+    const button = fixture.document.children?.[1]?.children?.[0]?.children?.[0];
+    const input = fixture.document.children?.[1]?.children?.[1];
+
+    if (!button || !input) {
+      throw new Error("Scanner fixtures missing.");
+    }
+
+    expect(createStructuralFingerprint(button)).not.toBe(
+      createStructuralFingerprint(input)
+    );
+  });
+});

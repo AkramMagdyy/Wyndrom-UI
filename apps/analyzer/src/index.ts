@@ -1,11 +1,17 @@
 import { FixtureBrowserCaptureService } from "@wyndrom/browser-capture";
 import { FixtureComponentMatchingService } from "@wyndrom/component-matcher";
 import { FixtureGovernanceReviewService } from "@wyndrom/design-system-governance";
-import { FixtureFigmaCatalogService } from "@wyndrom/figma-catalog";
+import {
+  FixtureFigmaApiClient,
+  FigmaCatalogScannerService,
+  createFixtureScanRequest
+} from "@wyndrom/figma-catalog";
 import {
   InMemoryCaptureRepository,
+  InMemoryFigmaCatalogAuditRepository,
   InMemoryComponentMatchRepository,
   InMemoryFigmaCatalogRepository,
+  InMemoryFigmaCatalogScanRepository,
   InMemoryGovernanceDecisionRepository,
   InMemoryProductContextRepository,
   InMemoryProjectRepository,
@@ -35,6 +41,8 @@ const runFixtureDemo = async (): Promise<void> => {
   const productContextRepository = new InMemoryProductContextRepository();
   const captureRepository = new InMemoryCaptureRepository();
   const catalogRepository = new InMemoryFigmaCatalogRepository();
+  const catalogScanRepository = new InMemoryFigmaCatalogScanRepository();
+  const catalogAuditRepository = new InMemoryFigmaCatalogAuditRepository();
   const matchRepository = new InMemoryComponentMatchRepository();
   const decisionRepository = new InMemoryGovernanceDecisionRepository();
   const reconstructionRepository = new InMemoryReconstructionPlanRepository();
@@ -43,7 +51,11 @@ const runFixtureDemo = async (): Promise<void> => {
   const captureService = new FixtureBrowserCaptureService();
   const normalizationService = new FixtureUINormalizationService();
   const classificationService = new RuleBasedFixtureClassificationService();
-  const catalogService = new FixtureFigmaCatalogService();
+  const scannerService = new FigmaCatalogScannerService(new FixtureFigmaApiClient(), {
+    catalogs: catalogRepository,
+    scans: catalogScanRepository,
+    audits: catalogAuditRepository
+  });
   const matchingService = new FixtureComponentMatchingService();
   const governanceService = new FixtureGovernanceReviewService();
   const reconstructionService = new FixtureReconstructionPlanningService();
@@ -77,19 +89,17 @@ const runFixtureDemo = async (): Promise<void> => {
     throw classifiedResult.error;
   }
 
-  const catalogResult = await catalogService.loadCatalog(fixtures.productContext);
+  const scanResult = await scannerService.scan(createFixtureScanRequest());
 
-  if (!catalogResult.ok) {
-    throw catalogResult.error;
+  if (!scanResult.ok) {
+    throw scanResult.error;
   }
-
-  await catalogRepository.save(catalogResult.value);
 
   const matchRequest = ComponentMatchRequestSchema.parse(fixtures.matchRequest);
   const matchResult = await matchingService.match(
     matchRequest,
     classifiedResult.value,
-    catalogResult.value
+    scanResult.value.catalog
   );
 
   if (!matchResult.ok) {
@@ -144,6 +154,7 @@ const runFixtureDemo = async (): Promise<void> => {
     },
     {
       matchStatus: matchResult.value.status,
+      scanStatus: scanResult.value.scanResult.status,
       reconstructionStatus: reconstructionResult.value.status,
       validationFindings: validationResult.value.findings.length
     }
@@ -155,6 +166,8 @@ const runFixtureDemo = async (): Promise<void> => {
         projectId: fixtures.project.id,
         productContextId: fixtures.productContext.id,
         captureId: captureResult.value.id,
+        catalogId: scanResult.value.catalog.id,
+        auditId: scanResult.value.audit.id,
         matchId: matchResult.value.id,
         reconstructionPlanId: reconstructionResult.value.id,
         validationReportId: validationResult.value.id
@@ -165,8 +178,75 @@ const runFixtureDemo = async (): Promise<void> => {
   );
 };
 
+const runFigmaScanDemo = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const logger = new ConsoleLogger({
+    redactProductionText: config.logging.redactProductionText,
+    sensitiveQueryParams: config.security.sensitiveQueryParams
+  });
+  const repositories = {
+    catalogs: new InMemoryFigmaCatalogRepository(),
+    scans: new InMemoryFigmaCatalogScanRepository(),
+    audits: new InMemoryFigmaCatalogAuditRepository()
+  };
+  const scannerService = new FigmaCatalogScannerService(new FixtureFigmaApiClient(), repositories);
+  const scanRequest = createFixtureScanRequest();
+  const result = await scannerService.scan(scanRequest);
+
+  if (!result.ok) {
+    throw result.error;
+  }
+
+  const searchResult = await scannerService.search({
+    schemaVersion: scanRequest.schemaVersion,
+    id: createFixtureScanRequest().id,
+    catalogId: result.value.catalog.id,
+    componentCategory: "BUTTON",
+    textQuery: "button"
+  });
+
+  if (!searchResult.ok) {
+    throw searchResult.error;
+  }
+
+  logger.info(
+    "Figma scanner fixture flow completed.",
+    {
+      ...(scanRequest.correlationId ? { correlationId: scanRequest.correlationId } : {}),
+      workflowStage: result.value.scanResult.status,
+      operation: "fixture-figma-scan",
+      resultStatus: "success"
+    },
+    {
+      componentCount: result.value.catalog.components.length,
+      searchHits: searchResult.value.length,
+      findings: result.value.audit.findings.length
+    }
+  );
+
+  console.log(
+    JSON.stringify(
+      {
+        scanId: result.value.scanResult.id,
+        catalogId: result.value.catalog.id,
+        auditId: result.value.audit.id,
+        searchHits: searchResult.value.map((item) => item.itemId)
+      },
+      null,
+      2
+    )
+  );
+};
+
 if (process.argv.includes("--fixture")) {
   runFixtureDemo().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--figma-scan")) {
+  runFigmaScanDemo().catch((error: unknown) => {
     console.error(error);
     process.exitCode = 1;
   });

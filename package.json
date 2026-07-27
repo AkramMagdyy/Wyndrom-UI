@@ -12,7 +12,8 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "demo:foundation": "node --import tsx apps/analyzer/src/index.ts --fixture"
+    "demo:foundation": "node --import tsx apps/analyzer/src/index.ts --fixture",
+    "demo:figma-scan": "node --import tsx apps/analyzer/src/index.ts --figma-scan"
   },
   "devDependencies": {
     "@eslint/js": "^9.31.0",

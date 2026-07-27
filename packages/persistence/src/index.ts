@@ -1,5 +1,10 @@
 import {
   type ComponentMatch,
+  type FigmaCatalogAuditSummary,
+  type FigmaCatalogScanRequest,
+  type FigmaCatalogScanResult,
+  type FigmaCatalogSearchQuery,
+  type FigmaCatalogSearchResult,
   type FigmaDesignSystemCatalog,
   type FigmaReconstructionPlan,
   type GovernanceDecision,
@@ -27,6 +32,19 @@ export interface CaptureRepository {
 export interface FigmaCatalogRepository {
   save(catalog: FigmaDesignSystemCatalog): Promise<void>;
   getById(id: string): Promise<FigmaDesignSystemCatalog | undefined>;
+  getLatestByFileKey(fileKey: string): Promise<FigmaDesignSystemCatalog | undefined>;
+  search(query: FigmaCatalogSearchQuery): Promise<FigmaCatalogSearchResult[]>;
+}
+
+export interface FigmaCatalogScanRepository {
+  saveRequest(request: FigmaCatalogScanRequest): Promise<void>;
+  saveResult(result: FigmaCatalogScanResult): Promise<void>;
+  getResultById(id: string): Promise<FigmaCatalogScanResult | undefined>;
+}
+
+export interface FigmaCatalogAuditRepository {
+  save(audit: FigmaCatalogAuditSummary): Promise<void>;
+  getById(id: string): Promise<FigmaCatalogAuditSummary | undefined>;
 }
 
 export interface ComponentMatchRepository {
@@ -117,6 +135,178 @@ export class InMemoryFigmaCatalogRepository implements FigmaCatalogRepository {
   }
 
   public async getById(id: string): Promise<FigmaDesignSystemCatalog | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getLatestByFileKey(
+    fileKey: string
+  ): Promise<FigmaDesignSystemCatalog | undefined> {
+    const all = await this.store.list();
+
+    return all
+      .filter((catalog) => catalog.fileReference.fileKey === fileKey)
+      .sort((left, right) =>
+        right.catalogVersion.capturedAt.localeCompare(left.catalogVersion.capturedAt)
+      )[0];
+  }
+
+  public async search(
+    query: FigmaCatalogSearchQuery
+  ): Promise<FigmaCatalogSearchResult[]> {
+    const catalog = await this.store.getById(query.catalogId);
+
+    if (!catalog) {
+      return [];
+    }
+
+    return catalog.searchIndex
+      .filter((entry) => {
+        if (query.textQuery) {
+          const text = query.textQuery.toLowerCase();
+          if (!entry.text.toLowerCase().includes(text)) {
+            return false;
+          }
+        }
+
+        if (query.componentCategory && entry.componentCategory !== query.componentCategory) {
+          return false;
+        }
+
+        if (query.componentSetId && entry.componentSetId !== query.componentSetId) {
+          return false;
+        }
+
+        if (query.pageName && entry.pageName !== query.pageName) {
+          return false;
+        }
+
+        if (query.localOnly === true && entry.local !== true) {
+          return false;
+        }
+
+        if (query.publishedOnly === true && entry.published !== true) {
+          return false;
+        }
+
+        if (query.deprecatedOnly === true && entry.deprecated !== true) {
+          return false;
+        }
+
+        if (
+          query.nestedComponentKey &&
+          !entry.nestedComponentKeys.includes(query.nestedComponentKey)
+        ) {
+          return false;
+        }
+
+        if (
+          query.variableCollectionId &&
+          !entry.variableCollectionIds.includes(query.variableCollectionId)
+        ) {
+          return false;
+        }
+
+        if (query.productExtensionOnly === true && entry.componentCategory !== "PRODUCT_SPECIFIC") {
+          return false;
+        }
+
+        if (query.propertyType || query.variantProperty) {
+          const component = catalog.components.find((item) => item.id === entry.itemId);
+
+          if (!component) {
+            return false;
+          }
+
+          if (
+            query.propertyType &&
+            !component.properties.some((property) => property.type === query.propertyType)
+          ) {
+            return false;
+          }
+
+          if (
+            query.variantProperty &&
+            !component.variantAxes.some((axis) => axis.name === query.variantProperty)
+          ) {
+            return false;
+          }
+        }
+
+        return true;
+      })
+      .map((entry) => {
+        const matchedFields: string[] = [];
+        let score = 0.2;
+
+        if (query.textQuery && entry.text.toLowerCase().includes(query.textQuery.toLowerCase())) {
+          matchedFields.push("text");
+          score += 0.4;
+        }
+
+        if (query.componentCategory && entry.componentCategory === query.componentCategory) {
+          matchedFields.push("componentCategory");
+          score += 0.2;
+        }
+
+        if (query.nestedComponentKey && entry.nestedComponentKeys.includes(query.nestedComponentKey)) {
+          matchedFields.push("nestedComponentKey");
+          score += 0.2;
+        }
+
+        if (
+          query.variableCollectionId &&
+          entry.variableCollectionIds.includes(query.variableCollectionId)
+        ) {
+          matchedFields.push("variableCollectionId");
+          score += 0.2;
+        }
+
+        return {
+          itemType: entry.itemType,
+          itemId: entry.itemId,
+          matchReason:
+            matchedFields.length > 0
+              ? `Matched on ${matchedFields.join(", ")}.`
+              : "Matched by deterministic filter.",
+          matchedFields,
+          relevanceScore: Math.min(1, score),
+          sourceReference: entry.sourceReference
+        };
+      });
+  }
+}
+
+export class InMemoryFigmaCatalogScanRepository
+  implements FigmaCatalogScanRepository
+{
+  private readonly requestStore = new InMemoryStore<FigmaCatalogScanRequest>();
+  private readonly resultStore = new InMemoryStore<FigmaCatalogScanResult>();
+
+  public async saveRequest(request: FigmaCatalogScanRequest): Promise<void> {
+    await this.requestStore.save(request);
+  }
+
+  public async saveResult(result: FigmaCatalogScanResult): Promise<void> {
+    await this.resultStore.save(result);
+  }
+
+  public async getResultById(
+    id: string
+  ): Promise<FigmaCatalogScanResult | undefined> {
+    return this.resultStore.getById(id);
+  }
+}
+
+export class InMemoryFigmaCatalogAuditRepository
+  implements FigmaCatalogAuditRepository
+{
+  private readonly store = new InMemoryStore<FigmaCatalogAuditSummary>();
+
+  public async save(audit: FigmaCatalogAuditSummary): Promise<void> {
+    await this.store.save(audit);
+  }
+
+  public async getById(id: string): Promise<FigmaCatalogAuditSummary | undefined> {
     return this.store.getById(id);
   }
 }

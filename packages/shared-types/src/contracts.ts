@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalized_page|normalized_element|catalog|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalized_page|normalized_element|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -251,48 +251,210 @@ export const NormalizedUIPageSchema = z.object({
   elements: z.array(NormalizedUIElementSchema)
 });
 
+export const FigmaScanModeSchema = z.enum([
+  "FULL_FILE",
+  "SELECTED_PAGES",
+  "SELECTED_NODES",
+  "FOUNDATIONS_ONLY",
+  "COMPONENTS_ONLY",
+  "INCREMENTAL"
+]);
+
+export const FigmaScanStatusSchema = z.enum([
+  "COMPLETED",
+  "PARTIALLY_COMPLETED",
+  "FAILED",
+  "CANCELLED"
+]);
+
 export const FigmaFileReferenceSchema = z.object({
   fileKey: z.string().min(1),
-  sourceType: z.enum(["figma-file", "figma-library", "fixture"])
+  sourceType: z.enum(["figma-file", "figma-library", "fixture"]),
+  fileName: z.string().optional(),
+  fileVersion: z.string().optional(),
+  lastModified: z.string().datetime().optional(),
+  editorType: z.enum(["figma", "figjam", "slides"]).optional()
+});
+
+export const FigmaPageReferenceSchema = z.object({
+  id: StableIdSchema,
+  pageId: z.string().min(1),
+  name: z.string().min(1),
+  nodePath: z.array(z.string()).default([])
 });
 
 export const FigmaNodeReferenceSchema = z.object({
   nodeId: z.string().min(1),
-  nodeName: z.string().min(1)
+  nodeName: z.string().min(1),
+  nodeType: z.string().optional(),
+  pageId: z.string().optional(),
+  path: z.array(z.string()).default([])
+});
+
+export const FigmaComponentCategorySchema = z.enum([
+  "BUTTON",
+  "ICON_BUTTON",
+  "INPUT",
+  "TEXT_AREA",
+  "SELECT",
+  "CHECKBOX",
+  "RADIO",
+  "SWITCH",
+  "TAB",
+  "BADGE",
+  "CARD",
+  "TABLE",
+  "TABLE_HEADER",
+  "TABLE_ROW",
+  "TABLE_CELL",
+  "PAGINATION",
+  "FILTER",
+  "SEARCH",
+  "NAVIGATION",
+  "SIDEBAR",
+  "HEADER",
+  "MODAL",
+  "DRAWER",
+  "TOOLTIP",
+  "EMPTY_STATE",
+  "STATUS_INDICATOR",
+  "ICON",
+  "FOUNDATION",
+  "PRODUCT_SPECIFIC",
+  "UNKNOWN"
+]);
+
+export const FigmaCategoryInferenceSchema = z.object({
+  category: FigmaComponentCategorySchema,
+  evidence: z.array(z.string()).default([]),
+  confidence: z.number().min(0).max(1),
+  reviewRecommended: z.boolean().default(false)
 });
 
 export const FigmaComponentPropertySchema = z.object({
   name: z.string().min(1),
-  type: z.enum(["boolean", "text", "instance-swap", "variant"]),
-  defaultValue: z.string().optional()
+  type: z.enum(["boolean", "text", "instance-swap", "variant", "unknown"]),
+  defaultValue: z.string().optional(),
+  preferredValues: z.array(z.string()).default([]),
+  nodeId: z.string().optional()
 });
 
 export const FigmaVariantDefinitionSchema = z.object({
   property: z.string().min(1),
-  value: z.string().min(1)
+  value: z.string().min(1),
+  originalValue: z.string().optional()
+});
+
+export const FigmaVariantAxisSchema = z.object({
+  name: z.string().min(1),
+  values: z.array(z.string()),
+  originalNames: z.array(z.string()).default([])
 });
 
 export const FigmaNestedComponentReferenceSchema = z.object({
-  componentId: z.string().min(1),
-  role: z.string().optional()
+  instanceNodeId: z.string().min(1),
+  componentId: z.string().optional(),
+  componentKey: z.string().optional(),
+  role: z.string().optional(),
+  swapProperty: z.string().optional(),
+  overrideSummary: z.array(z.string()).default([]),
+  depth: z.number().int().nonnegative(),
+  path: z.array(z.string()),
+  missingComponent: z.boolean().default(false)
+});
+
+export const FigmaLayoutSummarySchema = z.object({
+  layoutMode: z.enum(["NONE", "HORIZONTAL", "VERTICAL"]).optional(),
+  paddingTop: z.number().optional(),
+  paddingRight: z.number().optional(),
+  paddingBottom: z.number().optional(),
+  paddingLeft: z.number().optional(),
+  itemSpacing: z.number().optional(),
+  primaryAxisAlignItems: z.string().optional(),
+  counterAxisAlignItems: z.string().optional(),
+  sizingHorizontal: z.string().optional(),
+  sizingVertical: z.string().optional()
+});
+
+export const FigmaTextSummarySchema = z.object({
+  hasTextNodes: z.boolean().default(false),
+  fontFamilies: z.array(z.string()).default([]),
+  fontSizes: z.array(z.number()).default([]),
+  textStyleIds: z.array(z.string()).default([]),
+  variableBindingIds: z.array(z.string()).default([])
+});
+
+export const FigmaVisualSignatureSchema = z.object({
+  width: z.number().optional(),
+  height: z.number().optional(),
+  aspectRatio: z.number().optional(),
+  fillCategories: z.array(z.string()).default([]),
+  hasBorder: z.boolean().default(false),
+  radius: z.number().nullable().default(null),
+  paddingDensity: z.enum(["compact", "comfortable", "spacious", "unknown"]).default("unknown"),
+  hasIcon: z.boolean().default(false),
+  hasShadow: z.boolean().default(false),
+  typographySummary: z.string().optional()
 });
 
 export const FigmaComponentDefinitionSchema = z.object({
   id: z.string().min(1),
-  key: z.string().min(1),
+  key: z.string().optional(),
+  figmaNodeId: z.string().min(1),
   name: z.string().min(1),
+  originalName: z.string().min(1),
+  description: z.string().optional(),
+  pageId: z.string().optional(),
+  pageName: z.string().optional(),
+  parentPath: z.array(z.string()).default([]),
   source: z.enum(["local", "library", "fixture"]),
+  published: z.boolean().default(false),
+  remote: z.boolean().default(false),
+  componentSetId: z.string().optional(),
   properties: z.array(FigmaComponentPropertySchema),
+  variantAxes: z.array(FigmaVariantAxisSchema).default([]),
   variants: z.array(FigmaVariantDefinitionSchema),
   nestedComponents: z.array(FigmaNestedComponentReferenceSchema),
   supportedElementTypes: z.array(NormalizedElementTypeSchema),
-  deprecated: z.boolean().default(false)
+  inferredCategory: FigmaCategoryInferenceSchema,
+  dimensions: z
+    .object({
+      width: z.number().nonnegative(),
+      height: z.number().nonnegative()
+    })
+    .optional(),
+  layout: FigmaLayoutSummarySchema.optional(),
+  visible: z.boolean().default(true),
+  opacity: z.number().min(0).max(1).optional(),
+  cornerRadius: z.number().optional(),
+  strokes: z.array(z.string()).default([]),
+  fills: z.array(z.string()).default([]),
+  effects: z.array(z.string()).default([]),
+  variableBindings: z.array(z.string()).default([]),
+  styleBindings: z.array(z.string()).default([]),
+  exportSettings: z.array(z.string()).default([]),
+  documentationLinks: z.array(z.string()).default([]),
+  deprecated: z.boolean().default(false),
+  productMetadata: z.record(z.string(), z.string()).default({}),
+  structuralFingerprint: z.string().min(1),
+  visualSignature: FigmaVisualSignatureSchema,
+  textSummary: FigmaTextSummarySchema,
+  warnings: z.array(z.string()).default([]),
+  nodeReference: FigmaNodeReferenceSchema
 });
 
 export const FigmaComponentSetDefinitionSchema = z.object({
   id: z.string().min(1),
+  key: z.string().optional(),
   name: z.string().min(1),
-  componentIds: z.array(z.string().min(1))
+  description: z.string().optional(),
+  nodeReference: FigmaNodeReferenceSchema,
+  componentIds: z.array(z.string().min(1)),
+  variantAxes: z.array(FigmaVariantAxisSchema).default([]),
+  missingVariantCombinations: z.array(z.string()).default([]),
+  defaultVariant: z.record(z.string(), z.string()).optional(),
+  structuralDivergence: z.boolean().default(false),
+  warnings: z.array(z.string()).default([])
 });
 
 export const FigmaVariableModeSchema = z.object({
@@ -303,38 +465,187 @@ export const FigmaVariableModeSchema = z.object({
 export const FigmaVariableCollectionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  defaultModeId: z.string().optional(),
+  remote: z.boolean().default(false),
+  hidden: z.boolean().default(false),
+  description: z.string().optional(),
   modes: z.array(FigmaVariableModeSchema)
 });
+
+const FigmaVariablePrimitiveValueSchema = z.union([
+  z.string(),
+  z.number(),
+  z.boolean(),
+  z.null()
+]);
 
 export const FigmaVariableDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   collectionId: z.string().min(1),
   modeId: z.string().min(1).optional(),
-  type: z.enum(["color", "number", "string", "boolean"])
+  type: z.enum(["color", "number", "string", "boolean"]),
+  valuesByMode: z.record(z.string(), FigmaVariablePrimitiveValueSchema).default({}),
+  resolvedValuesByMode: z
+    .record(z.string(), FigmaVariablePrimitiveValueSchema)
+    .default({}),
+  aliasToVariableId: z.string().optional(),
+  aliasPath: z.array(z.string()).default([]),
+  scopes: z.array(z.string()).default([]),
+  description: z.string().optional(),
+  remote: z.boolean().default(false),
+  hidden: z.boolean().default(false),
+  warnings: z.array(z.string()).default([])
 });
 
 export const FigmaStyleDefinitionSchema = z.object({
   id: z.string().min(1),
+  key: z.string().optional(),
   name: z.string().min(1),
-  styleType: z.enum(["text", "color", "effect", "grid"])
+  description: z.string().optional(),
+  styleType: z.enum(["text", "color", "effect", "grid"]),
+  remote: z.boolean().default(false),
+  appliedProperties: z.record(z.string(), z.string()).default({}),
+  nodeReference: FigmaNodeReferenceSchema.optional()
+});
+
+export const FigmaCatalogWarningSchema = z.object({
+  id: StableIdSchema,
+  classification: z.enum([
+    "VERIFIED_FINDING",
+    "HEURISTIC_FINDING",
+    "RECOMMENDATION",
+    "UNKNOWN"
+  ]),
+  message: z.string().min(1),
+  entityType: z.string().min(1),
+  entityId: z.string().optional()
+});
+
+export const FigmaSearchIndexEntrySchema = z.object({
+  id: StableIdSchema,
+  itemType: z.enum(["component", "component-set", "variable", "style"]),
+  itemId: z.string().min(1),
+  text: z.string().min(1),
+  sourceReference: FigmaNodeReferenceSchema.optional(),
+  pageName: z.string().optional(),
+  componentSetId: z.string().optional(),
+  componentCategory: FigmaComponentCategorySchema.optional(),
+  local: z.boolean().optional(),
+  remote: z.boolean().optional(),
+  published: z.boolean().optional(),
+  deprecated: z.boolean().optional(),
+  nestedComponentKeys: z.array(z.string()).default([]),
+  variableCollectionIds: z.array(z.string()).default([])
 });
 
 export const FigmaCatalogVersionSchema = z.object({
   schemaVersion: SchemaVersionSchema,
-  capturedAt: z.string().datetime()
+  capturedAt: z.string().datetime(),
+  sourceFingerprint: z.string().min(1),
+  scannerVersion: z.string().min(1),
+  fileVersion: z.string().optional(),
+  lastModified: z.string().datetime().optional(),
+  incomplete: z.boolean().default(false)
 });
 
 export const FigmaDesignSystemCatalogSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
   fileReference: FigmaFileReferenceSchema,
+  pages: z.array(FigmaPageReferenceSchema).default([]),
   components: z.array(FigmaComponentDefinitionSchema),
   componentSets: z.array(FigmaComponentSetDefinitionSchema),
   variableCollections: z.array(FigmaVariableCollectionSchema),
   variables: z.array(FigmaVariableDefinitionSchema),
   styles: z.array(FigmaStyleDefinitionSchema),
+  nestedRelationships: z.array(FigmaNestedComponentReferenceSchema).default([]),
+  searchIndex: z.array(FigmaSearchIndexEntrySchema).default([]),
+  warnings: z.array(FigmaCatalogWarningSchema).default([]),
   catalogVersion: FigmaCatalogVersionSchema
+});
+
+export const FigmaCatalogScanRequestSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  fileKey: z.string().min(1),
+  targetPageIds: z.array(z.string()).default([]),
+  targetNodeIds: z.array(z.string()).default([]),
+  libraryKeys: z.array(z.string()).default([]),
+  scanMode: FigmaScanModeSchema,
+  productContextId: StableIdSchema.optional(),
+  includeFilters: z.array(z.string()).default([]),
+  excludeFilters: z.array(z.string()).default([]),
+  correlationId: z.string().min(1).optional(),
+  allowCached: z.boolean().default(true),
+  forceRefresh: z.boolean().default(false)
+});
+
+export const FigmaCatalogStageFailureSchema = z.object({
+  stage: z.string().min(1),
+  retryable: z.boolean(),
+  message: z.string().min(1)
+});
+
+export const FigmaCatalogAuditSummarySchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  catalogId: StableIdSchema,
+  pagesScanned: z.number().int().nonnegative(),
+  componentCount: z.number().int().nonnegative(),
+  componentSetCount: z.number().int().nonnegative(),
+  variantCount: z.number().int().nonnegative(),
+  localComponentCount: z.number().int().nonnegative(),
+  remoteComponentCount: z.number().int().nonnegative(),
+  variableCollectionCount: z.number().int().nonnegative(),
+  variableCount: z.number().int().nonnegative(),
+  styleCount: z.number().int().nonnegative(),
+  nestedRelationshipCount: z.number().int().nonnegative(),
+  categoryCounts: z.record(z.string(), z.number().int().nonnegative()),
+  findings: z.array(FigmaCatalogWarningSchema),
+  limitations: z.array(z.string()).default([])
+});
+
+export const FigmaCatalogScanResultSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  requestId: StableIdSchema,
+  catalogId: StableIdSchema.optional(),
+  auditId: StableIdSchema.optional(),
+  status: FigmaScanStatusSchema,
+  fromCache: z.boolean().default(false),
+  failedStages: z.array(FigmaCatalogStageFailureSchema).default([]),
+  startedAt: z.string().datetime(),
+  completedAt: z.string().datetime().optional()
+});
+
+export const FigmaCatalogSearchQuerySchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  catalogId: StableIdSchema,
+  textQuery: z.string().optional(),
+  componentCategory: FigmaComponentCategorySchema.optional(),
+  componentSetId: z.string().optional(),
+  variantProperty: z.string().optional(),
+  propertyType: z
+    .enum(["boolean", "text", "instance-swap", "variant", "unknown"])
+    .optional(),
+  pageName: z.string().optional(),
+  localOnly: z.boolean().optional(),
+  publishedOnly: z.boolean().optional(),
+  deprecatedOnly: z.boolean().optional(),
+  nestedComponentKey: z.string().optional(),
+  variableCollectionId: z.string().optional(),
+  productExtensionOnly: z.boolean().optional()
+});
+
+export const FigmaCatalogSearchResultSchema = z.object({
+  itemType: z.enum(["component", "component-set", "variable", "style"]),
+  itemId: z.string().min(1),
+  matchReason: z.string().min(1),
+  matchedFields: z.array(z.string()),
+  relevanceScore: z.number().min(0).max(1),
+  sourceReference: FigmaNodeReferenceSchema.optional()
 });
 
 export const MatchScoreBreakdownSchema = z.object({
@@ -580,7 +891,13 @@ export type ProductionPageCapture = z.infer<typeof ProductionPageCaptureSchema>;
 export type RawCapturedElement = z.infer<typeof RawCapturedElementSchema>;
 export type NormalizedUIPage = z.infer<typeof NormalizedUIPageSchema>;
 export type NormalizedUIElement = z.infer<typeof NormalizedUIElementSchema>;
+export type FigmaCatalogScanRequest = z.infer<typeof FigmaCatalogScanRequestSchema>;
+export type FigmaCatalogScanResult = z.infer<typeof FigmaCatalogScanResultSchema>;
+export type FigmaCatalogAuditSummary = z.infer<typeof FigmaCatalogAuditSummarySchema>;
+export type FigmaCatalogSearchQuery = z.infer<typeof FigmaCatalogSearchQuerySchema>;
+export type FigmaCatalogSearchResult = z.infer<typeof FigmaCatalogSearchResultSchema>;
 export type FigmaDesignSystemCatalog = z.infer<typeof FigmaDesignSystemCatalogSchema>;
+export type FigmaCatalogWarning = z.infer<typeof FigmaCatalogWarningSchema>;
 export type ComponentMatchRequest = z.infer<typeof ComponentMatchRequestSchema>;
 export type ComponentMatch = z.infer<typeof ComponentMatchSchema>;
 export type DesignSystemGap = z.infer<typeof DesignSystemGapSchema>;
@@ -592,6 +909,7 @@ export type CapturedAssetReference = z.infer<typeof CapturedAssetReferenceSchema
 export type MatchScore = z.infer<typeof MatchScoreSchema>;
 export type MatchEvidence = z.infer<typeof MatchEvidenceSchema>;
 export type AdaptationRecommendation = z.infer<typeof AdaptationRecommendationSchema>;
+export type FigmaComponentCategory = z.infer<typeof FigmaComponentCategorySchema>;
 
 export const assertSupportedSchemaVersion = (value: { schemaVersion: string }): void => {
   if (value.schemaVersion !== CURRENT_SCHEMA_VERSION) {

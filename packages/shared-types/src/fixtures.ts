@@ -210,45 +210,171 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
     id: catalogId,
     fileReference: {
       fileKey: "fixture-fleet-ds",
-      sourceType: "fixture"
+      sourceType: "fixture",
+      fileName: "Fleet Design System",
+      fileVersion: "v1",
+      lastModified: "2026-07-27T10:01:00.000Z",
+      editorType: "figma"
     },
+    pages: [
+      {
+        id: createStableId("page", "core"),
+        pageId: "2:1",
+        name: "Core",
+        nodePath: ["Fleet Design System", "Core"]
+      }
+    ],
     components: [
       {
         id: "button-primary",
         key: "button-primary-key",
+        figmaNodeId: "2:11",
         name: "Button/Primary",
+        originalName: "Button/Primary",
+        pageId: "2:1",
+        pageName: "Core",
+        parentPath: ["Fleet Design System", "Core"],
         source: "fixture",
+        published: true,
+        remote: false,
+        componentSetId: "button-set",
         properties: [
           {
             name: "State",
             type: "variant",
-            defaultValue: "Default"
+            defaultValue: "Default",
+            preferredValues: []
+          }
+        ],
+        variantAxes: [
+          {
+            name: "State",
+            values: ["Default"],
+            originalNames: ["State"]
           }
         ],
         variants: [
           {
             property: "State",
-            value: "Default"
+            value: "Default",
+            originalValue: "Default"
           }
         ],
         nestedComponents: [],
         supportedElementTypes: ["button"],
-        deprecated: false
+        inferredCategory: {
+          category: "BUTTON",
+          evidence: ["Fixture button component."],
+          confidence: 0.95,
+          reviewRecommended: false
+        },
+        dimensions: {
+          width: 120,
+          height: 40
+        },
+        visible: true,
+        strokes: [],
+        fills: ["SOLID"],
+        effects: [],
+        variableBindings: ["var-color-brand-600"],
+        styleBindings: [],
+        exportSettings: [],
+        documentationLinks: [],
+        deprecated: false,
+        productMetadata: {},
+        structuralFingerprint: "fixture-button-structure",
+        visualSignature: {
+          width: 120,
+          height: 40,
+          aspectRatio: 3,
+          fillCategories: ["SOLID"],
+          hasBorder: false,
+          radius: 8,
+          paddingDensity: "comfortable",
+          hasIcon: false,
+          hasShadow: false,
+          typographySummary: "Inter-14"
+        },
+        textSummary: {
+          hasTextNodes: true,
+          fontFamilies: ["Inter"],
+          fontSizes: [14],
+          textStyleIds: [],
+          variableBindingIds: []
+        },
+        warnings: [],
+        nodeReference: {
+          nodeId: "2:11",
+          nodeName: "Button/Primary",
+          nodeType: "COMPONENT",
+          pageId: "2:1",
+          path: ["Fleet Design System", "Core", "Button/Primary"]
+        }
       }
     ],
     componentSets: [
       {
         id: "button-set",
+        key: "button-set-key",
         name: "Button",
-        componentIds: ["button-primary"]
+        nodeReference: {
+          nodeId: "2:10",
+          nodeName: "Button",
+          nodeType: "COMPONENT_SET",
+          pageId: "2:1",
+          path: ["Fleet Design System", "Core", "Button"]
+        },
+        componentIds: ["button-primary"],
+        variantAxes: [
+          {
+            name: "State",
+            values: ["Default"],
+            originalNames: ["State"]
+          }
+        ],
+        missingVariantCombinations: [],
+        defaultVariant: {
+          State: "Default"
+        },
+        structuralDivergence: false,
+        warnings: []
       }
     ],
     variableCollections: [],
     variables: [],
     styles: [],
+    nestedRelationships: [],
+    searchIndex: [
+      {
+        id: createStableId("search", "buttonprimary"),
+        itemType: "component",
+        itemId: "button-primary",
+        text: "Button Primary State:Default",
+        sourceReference: {
+          nodeId: "2:11",
+          nodeName: "Button/Primary",
+          path: ["Fleet Design System", "Core", "Button/Primary"]
+        },
+        pageName: "Core",
+        componentSetId: "button-set",
+        componentCategory: "BUTTON",
+        local: true,
+        remote: false,
+        published: true,
+        deprecated: false,
+        nestedComponentKeys: [],
+        variableCollectionIds: []
+      }
+    ],
+    warnings: [],
     catalogVersion: {
       schemaVersion: version,
-      capturedAt: "2026-07-27T10:01:00.000Z"
+      capturedAt: "2026-07-27T10:01:00.000Z",
+      sourceFingerprint: "fixture-fleet-ds-v1",
+      scannerVersion: "1.0.0",
+      fileVersion: "v1",
+      lastModified: "2026-07-27T10:01:00.000Z",
+      incomplete: false
     }
   };
 

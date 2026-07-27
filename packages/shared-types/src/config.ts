@@ -26,7 +26,10 @@ export const AppConfigSchema = z.object({
   figma: z.object({
     apiBaseUrl: z.url().default("https://api.figma.com"),
     accessToken: z.string().optional(),
-    fileKey: z.string().optional()
+    fileKey: z.string().optional(),
+    requestTimeoutMs: z.number().int().positive().default(10000),
+    maxRetries: z.number().int().min(0).default(2),
+    allowCachedCatalog: z.boolean().default(true)
   }),
   ai: z.object({
     provider: z.string().default("disabled"),
@@ -74,7 +77,16 @@ export const parseConfig = (
     figma: {
       apiBaseUrl: env.FIGMA_API_BASE_URL,
       accessToken: env.FIGMA_ACCESS_TOKEN || undefined,
-      fileKey: env.FIGMA_FILE_KEY || undefined
+      fileKey: env.FIGMA_FILE_KEY || undefined,
+      requestTimeoutMs: env.FIGMA_REQUEST_TIMEOUT_MS
+        ? Number(env.FIGMA_REQUEST_TIMEOUT_MS)
+        : undefined,
+      maxRetries: env.FIGMA_MAX_RETRIES
+        ? Number(env.FIGMA_MAX_RETRIES)
+        : undefined,
+      allowCachedCatalog: env.FIGMA_ALLOW_CACHED_CATALOG
+        ? booleanFromEnv.parse(env.FIGMA_ALLOW_CACHED_CATALOG)
+        : undefined
     },
     ai: {
       provider: env.AI_PROVIDER,

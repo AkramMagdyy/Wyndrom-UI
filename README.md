@@ -14,7 +14,7 @@ This repository currently provides the project foundation:
 - in-memory persistence adapters for development and tests
 - a fixture-based end-to-end demonstration flow
 
-Real browser capture, real Figma scanning, and real matching logic are intentionally deferred to later feature branches.
+Real browser capture and real matching logic are still deferred. This repository now includes a real Figma scanner architecture with fixture-backed scanning, persistence, search, caching, and audit generation, plus an HTTP client boundary for live read-only Figma access.
 
 ## Module overview
 
@@ -23,7 +23,7 @@ Real browser capture, real Figma scanning, and real matching logic are intention
 - `packages/browser-capture`: capture service boundary and fixture adapter
 - `packages/production-model`: normalization service boundary and fixture adapter
 - `packages/ui-classifier`: classification service boundary and fixture adapter
-- `packages/figma-catalog`: catalog service boundary and fixture adapter
+- `packages/figma-catalog`: Figma scanner, API client boundary, normalization, search, and audit generation
 - `packages/component-matcher`: matching service boundary and fixture adapter
 - `packages/design-system-governance`: governance service boundary and fixture adapter
 - `packages/reconstruction-engine`: reconstruction planning boundary and fixture adapter
@@ -31,6 +31,7 @@ Real browser capture, real Figma scanning, and real matching logic are intention
 - `packages/persistence`: repository interfaces and in-memory implementations
 
 More detail lives in [docs/architecture.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/architecture.md:1).
+Scanner-specific detail lives in [docs/features/figma-design-system-scanner.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/figma-design-system-scanner.md:1).
 
 ## Local development
 
@@ -48,6 +49,12 @@ Copy `.env.example` values into your local environment as needed. Do not commit 
 
 ```bash
 npm run demo:foundation
+```
+
+### Run the Figma scanner demo
+
+```bash
+npm run demo:figma-scan
 ```
 
 ### Run quality checks

@@ -1,0 +1,131 @@
+export interface RawFigmaColor {
+  r: number;
+  g: number;
+  b: number;
+  a?: number;
+}
+
+export interface RawFigmaPaint {
+  type: "SOLID" | "IMAGE" | "GRADIENT" | "NONE";
+  visible?: boolean;
+  color?: RawFigmaColor;
+}
+
+export interface RawFigmaEffect {
+  type: string;
+  visible?: boolean;
+}
+
+export interface RawFigmaNode {
+  id: string;
+  type: string;
+  name: string;
+  description?: string;
+  key?: string;
+  remote?: boolean;
+  visible?: boolean;
+  opacity?: number;
+  absoluteBoundingBox?: {
+    width: number;
+    height: number;
+  };
+  layoutMode?: "NONE" | "HORIZONTAL" | "VERTICAL";
+  primaryAxisAlignItems?: string;
+  counterAxisAlignItems?: string;
+  paddingTop?: number;
+  paddingRight?: number;
+  paddingBottom?: number;
+  paddingLeft?: number;
+  itemSpacing?: number;
+  componentPropertyDefinitions?: Record<
+    string,
+    {
+      type: "BOOLEAN" | "TEXT" | "INSTANCE_SWAP" | "VARIANT";
+      defaultValue?: string | boolean;
+      preferredValues?: string[];
+    }
+  >;
+  componentProperties?: Record<
+    string,
+    {
+      type: "BOOLEAN" | "TEXT" | "INSTANCE_SWAP" | "VARIANT";
+      value?: string | boolean;
+    }
+  >;
+  variantProperties?: Record<string, string>;
+  fills?: RawFigmaPaint[];
+  strokes?: RawFigmaPaint[];
+  effects?: RawFigmaEffect[];
+  cornerRadius?: number;
+  exportSettings?: Array<{ format: string }>;
+  documentationLinks?: Array<{ uri: string }>;
+  children?: RawFigmaNode[];
+  characters?: string;
+  style?: {
+    fontFamily?: string;
+    fontWeight?: number;
+    fontSize?: number;
+    lineHeightPx?: number;
+    letterSpacing?: number;
+    textAlignHorizontal?: string;
+  };
+  boundVariables?: Record<string, { id: string }>;
+  styles?: Record<string, string>;
+}
+
+export interface RawFigmaVariableMode {
+  modeId: string;
+  name: string;
+}
+
+export interface RawFigmaVariableCollection {
+  id: string;
+  name: string;
+  defaultModeId?: string;
+  hiddenFromPublishing?: boolean;
+  remote?: boolean;
+  modes: RawFigmaVariableMode[];
+}
+
+export interface RawFigmaVariable {
+  id: string;
+  name: string;
+  resolvedType: "COLOR" | "FLOAT" | "STRING" | "BOOLEAN";
+  variableCollectionId: string;
+  remote?: boolean;
+  hiddenFromPublishing?: boolean;
+  description?: string;
+  scopes?: string[];
+  valuesByMode: Record<string, string | number | boolean | null>;
+  aliasTo?: string;
+}
+
+export interface RawFigmaStyle {
+  id: string;
+  key?: string;
+  name: string;
+  description?: string;
+  styleType: "TEXT" | "FILL" | "STROKE" | "EFFECT" | "GRID";
+  remote?: boolean;
+  nodeId?: string;
+  appliedProperties?: Record<string, string>;
+}
+
+export interface RawFigmaStageFailure {
+  stage: string;
+  retryable: boolean;
+  message: string;
+}
+
+export interface RawFigmaSourceBundle {
+  fileKey: string;
+  fileName: string;
+  fileVersion: string;
+  lastModified: string;
+  editorType: "figma" | "figjam" | "slides";
+  document: RawFigmaNode;
+  variableCollections: RawFigmaVariableCollection[];
+  variables: RawFigmaVariable[];
+  styles: RawFigmaStyle[];
+  partialFailures?: RawFigmaStageFailure[];
+}
