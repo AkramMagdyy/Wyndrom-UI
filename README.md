@@ -14,11 +14,12 @@ This repository currently provides the project foundation:
 - in-memory persistence adapters for development and tests
 - a fixture-based end-to-end demonstration flow
 
-This repository now includes a fixture-backed production capture engine, a real Playwright-based capture boundary, a deterministic production UI normalization engine with structural analysis, a deterministic UI classification engine with persisted results and review items, a Figma scanner architecture with persistence, search, caching, and audit generation, a deterministic production-to-Figma component matching engine with scoring, gaps, legacy detection, review items, and reporting, and an integrated Analysis MVP workspace for end-to-end testing, exports, and review.
+This repository now includes a fixture-backed production capture engine, a real Playwright-based capture boundary, a deterministic production UI normalization engine with structural analysis, a deterministic UI classification engine with persisted results and review items, a Figma scanner architecture with persistence, search, caching, and audit generation, a deterministic production-to-Figma component matching engine with scoring, gaps, legacy detection, review items, and reporting, an integrated Analysis MVP workspace for end-to-end testing, exports, and review, and a new Next.js web surface for browsing fixture analysis output in the browser.
 
 ## Module overview
 
 - `apps/analyzer`: development entry point for fixture-based orchestration
+- `apps/web`: Next.js App Router frontend for dashboarding and API access
 - `packages/shared-types`: versioned contracts, schemas, errors, config, logging, workflow rules
 - `packages/browser-capture`: production page capture engine, URL policy, artifact storage, selector generation, fixture adapter, and Playwright boundary
 - `packages/production-model`: production UI normalization pipeline, structural analysis, and fixture adapter
@@ -104,6 +105,14 @@ npm run smoke:analysis
 ```bash
 npm run demo:analysis-real
 ```
+
+### Run the Next.js web app
+
+```bash
+npm run dev:web
+```
+
+The web app currently renders a server-side fixture analysis dashboard and exposes a JSON endpoint at `/api/analysis/fixture`.
 
 ### Run quality checks
 

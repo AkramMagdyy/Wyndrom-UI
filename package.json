@@ -8,6 +8,9 @@
     "packages/*"
   ],
   "scripts": {
+    "dev:web": "npm run build && next dev apps/web",
+    "build:web": "npm run build && next build apps/web",
+    "start:web": "next start apps/web",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "lint": "eslint .",
@@ -34,5 +37,12 @@
     "typescript": "^5.9.2",
     "vitest": "^3.2.4",
     "zod": "^4.0.14"
+  },
+  "dependencies": {
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "next": "^16.2.12",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
   }
 }

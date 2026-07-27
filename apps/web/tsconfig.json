@@ -1,0 +1,39 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "preserve",
+    "allowJs": true,
+    "noEmit": true,
+    "incremental": true,
+    "isolatedModules": true,
+    "paths": {
+      "@wyndrom/analysis-workspace": ["../../dist/packages/analysis-workspace/src/index.js"],
+      "@wyndrom/analyzer": ["../../dist/apps/analyzer/src/index.js"],
+      "@wyndrom/browser-capture": ["../../dist/packages/browser-capture/src/index.js"],
+      "@wyndrom/component-matcher": ["../../dist/packages/component-matcher/src/index.js"],
+      "@wyndrom/design-system-governance": ["../../dist/packages/design-system-governance/src/index.js"],
+      "@wyndrom/figma-catalog": ["../../dist/packages/figma-catalog/src/index.js"],
+      "@wyndrom/persistence": ["../../dist/packages/persistence/src/index.js"],
+      "@wyndrom/production-model": ["../../dist/packages/production-model/src/index.js"],
+      "@wyndrom/reconstruction-engine": ["../../dist/packages/reconstruction-engine/src/index.js"],
+      "@wyndrom/shared-types": ["../../dist/packages/shared-types/src/index.js"],
+      "@wyndrom/ui-classifier": ["../../dist/packages/ui-classifier/src/index.js"],
+      "@wyndrom/validation-engine": ["../../dist/packages/validation-engine/src/index.js"]
+    },
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ]
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts"
+  ],
+  "exclude": ["node_modules"]
+}

@@ -1,5 +1,3 @@
-/* global document, window */
-
 import type * as PlaywrightModule from "playwright-core";
 
 import {
