@@ -1,0 +1,474 @@
+import type {
+  DashboardSnapshot,
+  PreflightCheck,
+  RealModePreflightReport
+} from "./analysis-dashboard";
+
+export type WorkspaceMode = "fixture" | "real";
+
+export type StageVisualStatus =
+  | "PENDING"
+  | "RUNNING"
+  | "COMPLETED"
+  | "PARTIALLY_COMPLETED"
+  | "FAILED";
+
+export interface StageViewModel {
+  stage: string;
+  label: string;
+  description: string;
+  status: StageVisualStatus;
+  attempts: number;
+  durationLabel?: string;
+  estimated: boolean;
+}
+
+export interface AnalysisUiError {
+  title: string;
+  message: string;
+  code?: string;
+  details?: string[];
+}
+
+export interface AnalysisRunSuccess {
+  ok: true;
+  snapshot: DashboardSnapshot;
+  rawResponse: string;
+  durationMs: number;
+}
+
+export interface AnalysisRunFailure {
+  ok: false;
+  error: AnalysisUiError;
+  rawResponse?: string;
+  durationMs: number;
+}
+
+export type AnalysisRunResult = AnalysisRunSuccess | AnalysisRunFailure;
+
+export const ANALYSIS_STAGE_ORDER = [
+  "INPUT_VALIDATION",
+  "PRODUCTION_CAPTURE",
+  "UI_NORMALIZATION",
+  "UI_CLASSIFICATION",
+  "FIGMA_CATALOG_LOADING",
+  "COMPONENT_MATCHING",
+  "REPORT_GENERATION"
+] as const;
+
+const STAGE_DESCRIPTIONS: Record<(typeof ANALYSIS_STAGE_ORDER)[number], string> = {
+  INPUT_VALIDATION: "Checks the request inputs and environment readiness.",
+  PRODUCTION_CAPTURE: "Captures the configured production interface safely.",
+  UI_NORMALIZATION: "Converts captured structure into normalized UI evidence.",
+  UI_CLASSIFICATION: "Classifies interface elements into known UI types.",
+  FIGMA_CATALOG_LOADING: "Loads the design-system catalog from the configured source.",
+  COMPONENT_MATCHING: "Matches production elements to design-system components.",
+  REPORT_GENERATION: "Builds the final analysis summary and exports."
+};
+
+const STATUS_LABELS: Record<StageVisualStatus, string> = {
+  PENDING: "Pending",
+  RUNNING: "Running",
+  COMPLETED: "Completed",
+  PARTIALLY_COMPLETED: "Partially Completed",
+  FAILED: "Failed"
+};
+
+const ESTIMATED_STAGE_STEP_MS: Record<WorkspaceMode, number> = {
+  fixture: 1200,
+  real: 5000
+};
+
+export const getEnvironmentLabel = (nodeEnv: string | undefined): string => {
+  if (nodeEnv === "production") {
+    return "Production";
+  }
+
+  if (nodeEnv === "test") {
+    return "Test";
+  }
+
+  return "Local";
+};
+
+export const getPreflightStatusLabel = (
+  preflight: RealModePreflightReport | null
+): string => {
+  if (!preflight) {
+    return "Not checked";
+  }
+
+  if (preflight.ready) {
+    return "Ready";
+  }
+
+  if (getBlockingChecks(preflight).length > 0) {
+    return "Blocked";
+  }
+
+  return "Warnings";
+};
+
+export const getBlockingChecks = (
+  preflight: RealModePreflightReport | null
+): PreflightCheck[] => preflight?.checks.filter((check) => check.status === "fail") ?? [];
+
+export const canRunAnalysis = (input: {
+  mode: WorkspaceMode;
+  isRunning: boolean;
+  preflight: RealModePreflightReport | null;
+}): boolean => {
+  if (input.isRunning) {
+    return false;
+  }
+
+  if (input.mode === "fixture") {
+    return true;
+  }
+
+  return Boolean(input.preflight?.ready);
+};
+
+export const formatPercentage = (value: number): string => {
+  if (!Number.isFinite(value) || value <= 0) {
+    return "—";
+  }
+
+  return `${Math.round(value * 100)}%`;
+};
+
+export const formatDuration = (durationMs: number | undefined): string => {
+  if (!durationMs || durationMs <= 0 || !Number.isFinite(durationMs)) {
+    return "—";
+  }
+
+  if (durationMs < 1000) {
+    return `${durationMs} ms`;
+  }
+
+  const seconds = durationMs / 1000;
+
+  if (seconds < 60) {
+    return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
+  }
+
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = Math.round(seconds % 60);
+  return `${minutes}m ${remainingSeconds}s`;
+};
+
+export const getSummaryMetricValue = (
+  value: number | undefined,
+  formatter?: (input: number) => string
+): string => {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return "—";
+  }
+
+  return formatter ? formatter(value) : String(value);
+};
+
+export const getStatusLabel = (status: StageVisualStatus): string =>
+  STATUS_LABELS[status];
+
+export const getStageViewModels = (input: {
+  mode: WorkspaceMode;
+  elapsedMs: number;
+  snapshot: DashboardSnapshot | null;
+  running: boolean;
+}): StageViewModel[] => {
+  if (input.snapshot) {
+    return ANALYSIS_STAGE_ORDER.map((stage) => {
+      const confirmed =
+        input.snapshot?.stageStatuses.find((item) => item.stage === stage) ?? null;
+      return {
+        stage,
+        label: stage.replaceAll("_", " "),
+        description: STAGE_DESCRIPTIONS[stage],
+        status: (confirmed?.status as StageVisualStatus | undefined) ?? "PENDING",
+        attempts: confirmed?.attempts ?? 0,
+        estimated: false
+      };
+    });
+  }
+
+  if (!input.running) {
+    return ANALYSIS_STAGE_ORDER.map((stage) => ({
+      stage,
+      label: stage.replaceAll("_", " "),
+      description: STAGE_DESCRIPTIONS[stage],
+      status: "PENDING",
+      attempts: 0,
+      estimated: false
+    }));
+  }
+
+  const activeIndex = Math.min(
+    ANALYSIS_STAGE_ORDER.length - 1,
+    Math.floor(input.elapsedMs / ESTIMATED_STAGE_STEP_MS[input.mode])
+  );
+
+  return ANALYSIS_STAGE_ORDER.map((stage, index) => ({
+    stage,
+    label: stage.replaceAll("_", " "),
+    description:
+      index === activeIndex
+        ? `${STAGE_DESCRIPTIONS[stage]} Waiting for server confirmation.`
+        : STAGE_DESCRIPTIONS[stage],
+    status: index === activeIndex ? "RUNNING" : "PENDING",
+    attempts: index === activeIndex ? 1 : 0,
+    estimated: true
+  }));
+};
+
+export const getResultHeadline = (
+  snapshot: DashboardSnapshot | null,
+  error: AnalysisUiError | null
+): {
+  title: string;
+  tone: "neutral" | "success" | "warning" | "danger";
+} => {
+  if (error) {
+    return {
+      title: error.title,
+      tone: "danger"
+    };
+  }
+
+  if (!snapshot) {
+    return {
+      title: "No analysis has been run yet.",
+      tone: "neutral"
+    };
+  }
+
+  if (snapshot.status === "FAILED") {
+    return {
+      title: "Analysis failed safely.",
+      tone: "danger"
+    };
+  }
+
+  if (snapshot.status === "PARTIALLY_COMPLETED" || snapshot.summary.reviewItems > 0) {
+    return {
+      title: "Analysis completed with follow-up required.",
+      tone: "warning"
+    };
+  }
+
+  return {
+    title: "Analysis completed successfully.",
+    tone: "success"
+  };
+};
+
+export const isDashboardSnapshot = (value: unknown): value is DashboardSnapshot => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const candidate = value as Partial<DashboardSnapshot>;
+  return (
+    typeof candidate.runId === "string" &&
+    typeof candidate.status === "string" &&
+    Array.isArray(candidate.stageStatuses) &&
+    typeof candidate.projectId === "string" &&
+    typeof candidate.productId === "string" &&
+    typeof candidate.productionUrl === "string" &&
+    typeof candidate.summary === "object" &&
+    candidate.summary !== null
+  );
+};
+
+export const stringifyRawResponse = (value: unknown): string =>
+  JSON.stringify(value, null, 2);
+
+export const createSafeErrorFromHttp = (
+  status: number,
+  payload: unknown
+): AnalysisUiError => {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "error" in payload &&
+    typeof (payload as { error?: unknown }).error === "string"
+  ) {
+    const details =
+      "checks" in payload && Array.isArray((payload as { checks?: unknown }).checks)
+        ? ((payload as { checks: Array<{ name?: unknown; detail?: unknown }> }).checks
+            .map((check) =>
+              typeof check.name === "string" && typeof check.detail === "string"
+                ? `${check.name}: ${check.detail}`
+                : null
+            )
+            .filter((value): value is string => Boolean(value)))
+        : undefined;
+
+    return {
+      title: status === 412 ? "Real mode is blocked." : "Analysis request failed.",
+      message: (payload as { error: string }).error,
+      ...(details && details.length > 0 ? { details } : {})
+    };
+  }
+
+  return {
+    title: "Analysis request failed.",
+    message: `The server returned HTTP ${status}.`
+  };
+};
+
+export const createSafeErrorFromThrownValue = (
+  error: unknown
+): AnalysisUiError => {
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return {
+      title: "Analysis request cancelled.",
+      message: "The analysis request was cancelled before a complete response was received."
+    };
+  }
+
+  if (error instanceof Error && error.message === "CLIENT_TIMEOUT") {
+    return {
+      title: "Analysis timed out in the browser.",
+      message:
+        "The analysis exceeded the browser-side timeout before a complete response was received."
+    };
+  }
+
+  if (error instanceof Error && error.message === "EMPTY_RESPONSE") {
+    return {
+      title: "Analysis connection ended early.",
+      message:
+        "The analysis connection ended before a complete response was received. Your Production Capture may still have completed. Review server diagnostics before retrying."
+    };
+  }
+
+  if (error instanceof Error && error.message === "INVALID_JSON") {
+    return {
+      title: "Analysis response was invalid.",
+      message: "The server response could not be parsed as valid JSON."
+    };
+  }
+
+  return {
+    title: "Analysis request failed.",
+    message:
+      "The browser could not complete the analysis request. Check connectivity or server diagnostics and try again."
+  };
+};
+
+export class AnalysisRequestManager {
+  private activeController: AbortController | null = null;
+  private inFlight = false;
+
+  public constructor(
+    private readonly fetchImpl: typeof fetch,
+    private readonly createTimer: typeof setTimeout = setTimeout,
+    private readonly clearTimer: typeof clearTimeout = clearTimeout
+  ) {}
+
+  public isRunning(): boolean {
+    return this.inFlight;
+  }
+
+  public cancel(): boolean {
+    if (!this.activeController) {
+      return false;
+    }
+
+    this.activeController.abort();
+    this.activeController = null;
+    this.inFlight = false;
+    return true;
+  }
+
+  public async run(input: {
+    mode: WorkspaceMode;
+    timeoutMs: number;
+  }): Promise<AnalysisRunResult> {
+    if (this.inFlight) {
+      return {
+        ok: false,
+        durationMs: 0,
+        error: {
+          title: "Analysis already running.",
+          message: "Wait for the active analysis request to finish before starting another one."
+        }
+      };
+    }
+
+    const controller = new AbortController();
+    this.activeController = controller;
+    this.inFlight = true;
+    const startedAt = Date.now();
+    const timeout = this.createTimer(() => {
+      controller.abort();
+    }, input.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(
+        input.mode === "fixture" ? "/api/analysis/fixture" : "/api/analysis/real",
+        {
+          method: "GET",
+          signal: controller.signal,
+          headers: {
+            Accept: "application/json"
+          }
+        }
+      );
+
+      const rawResponse = await response.text();
+
+      if (!rawResponse.trim()) {
+        throw new Error("EMPTY_RESPONSE");
+      }
+
+      let parsed: unknown;
+
+      try {
+        parsed = JSON.parse(rawResponse);
+      } catch {
+        throw new Error("INVALID_JSON");
+      }
+
+      if (!response.ok) {
+        return {
+          ok: false,
+          rawResponse,
+          durationMs: Date.now() - startedAt,
+          error: createSafeErrorFromHttp(response.status, parsed)
+        };
+      }
+
+      if (!isDashboardSnapshot(parsed)) {
+        throw new Error("INVALID_JSON");
+      }
+
+      return {
+        ok: true,
+        snapshot: parsed,
+        rawResponse,
+        durationMs: Date.now() - startedAt
+      };
+    } catch (error) {
+      const durationMs = Date.now() - startedAt;
+      const abortedByTimeout = durationMs >= input.timeoutMs;
+      const normalizedError =
+        abortedByTimeout && error instanceof DOMException && error.name === "AbortError"
+          ? createSafeErrorFromThrownValue(new Error("CLIENT_TIMEOUT"))
+          : createSafeErrorFromThrownValue(error);
+
+      return {
+        ok: false,
+        durationMs,
+        error: normalizedError
+      };
+    } finally {
+      this.clearTimer(timeout);
+      if (this.activeController === controller) {
+        this.activeController = null;
+      }
+      this.inFlight = false;
+    }
+  }
+}

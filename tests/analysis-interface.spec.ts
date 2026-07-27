@@ -1,0 +1,275 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  AnalysisRequestManager,
+  canRunAnalysis,
+  formatPercentage,
+  getResultHeadline,
+  getStageViewModels,
+  getSummaryMetricValue
+} from "../apps/web/src/lib/analysis-interface";
+import type { DashboardSnapshot, RealModePreflightReport } from "../apps/web/src/lib/analysis-dashboard";
+
+const createSnapshot = (
+  overrides: Partial<DashboardSnapshot> = {}
+): DashboardSnapshot => ({
+  runId: "analysis_fixture",
+  status: "COMPLETED",
+  projectId: "project_fixture",
+  productId: "product_fixture",
+  productionUrl: "https://example.com",
+  stageStatuses: [
+    { stage: "INPUT_VALIDATION", status: "COMPLETED", attempts: 1 },
+    { stage: "PRODUCTION_CAPTURE", status: "COMPLETED", attempts: 1 },
+    { stage: "UI_NORMALIZATION", status: "PARTIALLY_COMPLETED", attempts: 2 },
+    { stage: "UI_CLASSIFICATION", status: "FAILED", attempts: 1 }
+  ],
+  exports: [],
+  summary: {
+    capturedElements: 24,
+    classifiedElements: 18,
+    reviewItems: 2,
+    blockingIssues: 1,
+    exactMatchRate: 0.8,
+    structuralMatchRate: 0.9,
+    designSystemGapCount: 3,
+    durationMs: 4200
+  },
+  ...overrides
+});
+
+const createPreflight = (
+  overrides: Partial<RealModePreflightReport> = {}
+): RealModePreflightReport => ({
+  ready: true,
+  checks: [
+    {
+      name: "Figma source access",
+      status: "pass",
+      detail: "HTTP 200"
+    }
+  ],
+  resolvedInput: {
+    projectId: "project_real",
+    productId: "product_real",
+    productionUrl: "https://example.com",
+    figmaFileKey: "FileKey123",
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    captureWaitStrategy: "domcontentloaded",
+    captureTimeoutMs: 45000,
+    captureFixedDelayMs: 2000,
+    authenticationReferenceConfigured: false
+  },
+  ...overrides
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("analysis interface helpers", () => {
+  it("renders pending stages when no run has started", () => {
+    const stages = getStageViewModels({
+      mode: "fixture",
+      elapsedMs: 0,
+      snapshot: null,
+      running: false
+    });
+
+    expect(stages).toHaveLength(7);
+    expect(stages.every((stage) => stage.status === "PENDING")).toBe(true);
+  });
+
+  it("renders confirmed stage statuses correctly", () => {
+    const stages = getStageViewModels({
+      mode: "fixture",
+      elapsedMs: 0,
+      snapshot: createSnapshot(),
+      running: false
+    });
+
+    expect(stages[0]?.status).toBe("COMPLETED");
+    expect(stages[2]?.status).toBe("PARTIALLY_COMPLETED");
+    expect(stages[3]?.status).toBe("FAILED");
+  });
+
+  it("marks partial completion clearly in the result headline", () => {
+    const headline = getResultHeadline(
+      createSnapshot({
+        status: "PARTIALLY_COMPLETED"
+      }),
+      null
+    );
+
+    expect(headline.tone).toBe("warning");
+    expect(headline.title).toContain("follow-up required");
+  });
+
+  it("formats summary metrics safely", () => {
+    expect(formatPercentage(0)).toBe("—");
+    expect(getSummaryMetricValue(undefined)).toBe("—");
+    expect(getSummaryMetricValue(12)).toBe("12");
+  });
+
+  it("allows fixture mode by default and disables the run button during active requests", () => {
+    expect(
+      canRunAnalysis({
+        mode: "fixture",
+        isRunning: false,
+        preflight: null
+      })
+    ).toBe(true);
+
+    expect(
+      canRunAnalysis({
+        mode: "fixture",
+        isRunning: true,
+        preflight: null
+      })
+    ).toBe(false);
+  });
+
+  it("requires successful preflight before enabling real execution", () => {
+    expect(
+      canRunAnalysis({
+        mode: "real",
+        isRunning: false,
+        preflight: null
+      })
+    ).toBe(false);
+
+    expect(
+      canRunAnalysis({
+        mode: "real",
+        isRunning: false,
+        preflight: createPreflight({ ready: false })
+      })
+    ).toBe(false);
+
+    expect(
+      canRunAnalysis({
+        mode: "real",
+        isRunning: false,
+        preflight: createPreflight({
+          ready: true,
+          checks: [
+            {
+              name: "Authentication reference",
+              status: "warning",
+              detail: "Optional for this test."
+            }
+          ]
+        })
+      })
+    ).toBe(true);
+  });
+});
+
+describe("AnalysisRequestManager", () => {
+  it("calls the fixture endpoint and returns parsed results", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request) =>
+      new Response(JSON.stringify(createSnapshot()), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json"
+        }
+      })
+    );
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+
+    const result = await manager.run({
+      mode: "fixture",
+      timeoutMs: 1000
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/analysis/fixture",
+      expect.objectContaining({
+        method: "GET"
+      })
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("prevents duplicate requests while one is already active", async () => {
+    const fetchMock = vi.fn(
+      (_input: string | URL | Request, init?: globalThis.RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        })
+    );
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+
+    const firstRun = manager.run({
+      mode: "fixture",
+      timeoutMs: 1000
+    });
+    const secondRun = await manager.run({
+      mode: "fixture",
+      timeoutMs: 1000
+    });
+
+    expect(manager.isRunning()).toBe(true);
+    expect(secondRun.ok).toBe(false);
+    if (secondRun.ok) {
+      return;
+    }
+
+    expect(secondRun.error.title).toBe("Analysis already running.");
+    manager.cancel();
+    await firstRun;
+  });
+
+  it("cancels the active browser request", async () => {
+    const fetchMock = vi.fn(
+      (_input: string | URL | Request, init?: globalThis.RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        })
+    );
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+    const runPromise = manager.run({
+      mode: "real",
+      timeoutMs: 5000
+    });
+
+    expect(manager.cancel()).toBe(true);
+
+    const result = await runPromise;
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.title).toBe("Analysis request cancelled.");
+  });
+
+  it("shows a safe empty-response error state", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response("", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json"
+        }
+      })
+    );
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+
+    const result = await manager.run({
+      mode: "real",
+      timeoutMs: 1000
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.message).toContain("connection ended before a complete response was received");
+  });
+});

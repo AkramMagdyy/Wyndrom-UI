@@ -1,0 +1,786 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+
+import type { DashboardSnapshot, RealModePreflightReport } from "../../lib/analysis-dashboard";
+import {
+  AnalysisRequestManager,
+  canRunAnalysis,
+  formatDuration,
+  formatPercentage,
+  getBlockingChecks,
+  getEnvironmentLabel,
+  getPreflightStatusLabel,
+  getResultHeadline,
+  getStageViewModels,
+  getStatusLabel,
+  getSummaryMetricValue,
+  stringifyRawResponse,
+  type AnalysisUiError,
+  type WorkspaceMode
+} from "../../lib/analysis-interface";
+import styles from "./analysis-workspace.module.css";
+
+type ResultTab =
+  | "overview"
+  | "captured-ui"
+  | "classification"
+  | "component-matches"
+  | "review-queue"
+  | "design-system-gaps"
+  | "diagnostics";
+
+const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
+  { id: "overview", label: "Overview" },
+  { id: "captured-ui", label: "Captured UI" },
+  { id: "classification", label: "Classification" },
+  { id: "component-matches", label: "Component Matches" },
+  { id: "review-queue", label: "Review Queue" },
+  { id: "design-system-gaps", label: "Design System Gaps" },
+  { id: "diagnostics", label: "Diagnostics" }
+];
+
+const REAL_RUN_TIMEOUT_MS = 210_000;
+const FIXTURE_RUN_TIMEOUT_MS = 60_000;
+
+export default function AnalysisWorkspace(props: {
+  nodeEnv?: string;
+}) {
+  const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
+
+  if (!requestManagerRef.current && typeof window !== "undefined") {
+    requestManagerRef.current = new AnalysisRequestManager(window.fetch.bind(window));
+  }
+
+  const [mode, setMode] = useState<WorkspaceMode>("fixture");
+  const [selectedTab, setSelectedTab] = useState<ResultTab>("overview");
+  const [preflight, setPreflight] = useState<RealModePreflightReport | null>(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
+  const [isRunning, setIsRunning] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [rawResponse, setRawResponse] = useState<string | null>(null);
+  const [uiError, setUiError] = useState<AnalysisUiError | null>(null);
+  const [showRawResponse, setShowRawResponse] = useState(false);
+  const [runModeLabel, setRunModeLabel] = useState<WorkspaceMode>("fixture");
+
+  useEffect(() => {
+    if (!isRunning) {
+      return;
+    }
+
+    const startedAt = Date.now();
+    const interval = window.setInterval(() => {
+      setElapsedMs(Date.now() - startedAt);
+    }, 250);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [isRunning]);
+
+  const runDisabled = !canRunAnalysis({
+    mode,
+    isRunning,
+    preflight
+  });
+
+  const headline = getResultHeadline(snapshot, uiError);
+  const stageViewModels = getStageViewModels({
+    mode: runModeLabel,
+    elapsedMs,
+    snapshot: isRunning ? null : snapshot,
+    running: isRunning
+  });
+
+  async function handleCheckPreflight(): Promise<void> {
+    if (preflightLoading || isRunning) {
+      return;
+    }
+
+    setPreflightLoading(true);
+    setUiError(null);
+
+    try {
+      const response = await fetch("/api/analysis/preflight", {
+        method: "GET",
+        headers: {
+          Accept: "application/json"
+        }
+      });
+      const text = await response.text();
+
+      if (!text.trim()) {
+        setUiError({
+          title: "Preflight returned no response.",
+          message: "The readiness check did not return a complete JSON payload."
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(text) as RealModePreflightReport;
+      setPreflight(parsed);
+
+      if (!response.ok) {
+        setUiError({
+          title: "Preflight returned a warning.",
+          message: "The readiness check completed with a non-success status.",
+          details: parsed.checks.map((check) => `${check.name}: ${check.detail}`)
+        });
+      }
+    } catch {
+      setUiError({
+        title: "Preflight failed.",
+        message:
+          "The readiness check could not be completed. Review server diagnostics and try again."
+      });
+    } finally {
+      setPreflightLoading(false);
+    }
+  }
+
+  async function handleRunAnalysis(): Promise<void> {
+    if (isRunning) {
+      return;
+    }
+
+    if (mode === "real" && !preflight?.ready) {
+      setUiError({
+        title: "Real mode is not ready.",
+        message: "Run preflight and resolve blocking checks before starting real analysis."
+      });
+      return;
+    }
+
+    const manager = requestManagerRef.current;
+
+    if (!manager) {
+      setUiError({
+        title: "Workspace is not ready.",
+        message: "The browser request manager could not be initialized."
+      });
+      return;
+    }
+
+    setIsRunning(true);
+    setElapsedMs(0);
+    setUiError(null);
+    setSnapshot(null);
+    setRawResponse(null);
+    setShowRawResponse(false);
+    setRunModeLabel(mode);
+    setSelectedTab("overview");
+
+    const result = await manager.run({
+      mode,
+      timeoutMs: mode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS
+    });
+
+    setIsRunning(false);
+    setElapsedMs(result.durationMs);
+
+    if (result.ok) {
+      setSnapshot(result.snapshot);
+      setRawResponse(result.rawResponse);
+      return;
+    }
+
+    setUiError(result.error);
+    if (result.rawResponse) {
+      setRawResponse(result.rawResponse);
+    }
+  }
+
+  function handleCancelAnalysis(): void {
+    requestManagerRef.current?.cancel();
+    setIsRunning(false);
+    setUiError({
+      title: "Analysis request cancelled.",
+      message: "The analysis request was cancelled from the workspace."
+    });
+  }
+
+  const preflightStatusLabel = getPreflightStatusLabel(preflight);
+  const environmentLabel = getEnvironmentLabel(props.nodeEnv);
+  const blockingChecks = getBlockingChecks(preflight);
+  const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
+
+  return (
+    <main className={styles.page}>
+      <div className={styles.shell}>
+        <section className={styles.nav} aria-label="Analysis workspace header">
+          <div className={styles.navCopy}>
+            <p className={styles.eyebrow}>Wyndrom UI</p>
+            <h1 className={styles.navTitle}>Analysis Workspace</h1>
+            <p className={styles.lede}>
+              Run the fixture-backed analysis flow immediately, then validate real-mode
+              readiness and Beta execution without navigating to raw JSON routes.
+            </p>
+          </div>
+          <div className={styles.chipRow}>
+            <span className={styles.chip}>Environment: {environmentLabel}</span>
+            <span className={styles.chip}>
+              Mode: {mode === "fixture" ? "Fixture" : "Real Beta"}
+            </span>
+            <span className={styles.chip}>Preflight: {preflightStatusLabel}</span>
+          </div>
+        </section>
+
+        <div className={styles.grid}>
+          <div className={styles.stack}>
+            <section className={styles.card} aria-labelledby="setup-heading">
+              <h2 id="setup-heading" className={styles.sectionTitle}>
+                Analysis Setup
+              </h2>
+              <p className={styles.sectionIntro}>
+                Fixture mode is the default path for immediate UI validation. Real mode
+                is available as Beta and stays gated behind a safe readiness check.
+              </p>
+
+              <div className={styles.modeRow} role="radiogroup" aria-label="Analysis mode">
+                <button
+                  type="button"
+                  className={`${styles.modeButton} ${mode === "fixture" ? styles.modeActive : ""}`}
+                  aria-pressed={mode === "fixture"}
+                  onClick={() => setMode("fixture")}
+                >
+                  <div className={styles.modeTitleRow}>
+                    <span className={styles.modeTitle}>Fixture</span>
+                  </div>
+                  <p className={styles.modeCopy}>
+                    Uses the reliable built-in analysis fixture with no real credentials.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  className={`${styles.modeButton} ${mode === "real" ? styles.modeActive : ""}`}
+                  aria-pressed={mode === "real"}
+                  onClick={() => setMode("real")}
+                >
+                  <div className={styles.modeTitleRow}>
+                    <span className={styles.modeTitle}>Real</span>
+                    <span className={styles.betaTag}>Beta</span>
+                  </div>
+                  <p className={styles.modeCopy}>
+                    Uses the real production target and configured read-only Figma source.
+                  </p>
+                </button>
+              </div>
+
+              <div className={styles.definitionGrid}>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Production URL</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? (preflight?.resolvedInput.productionUrl ?? "Read from safe preflight response")
+                      : "Fixture-controlled analysis target"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Figma source</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? preflight?.checks.find((check) => check.name === "Figma source access")
+                        ? "Configured via safe preflight checks"
+                        : "Check preflight to confirm source access"
+                      : "Fixture catalog source"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Viewport</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? `${preflight?.resolvedInput.viewportWidth ?? 1440} × ${preflight?.resolvedInput.viewportHeight ?? 900}`
+                      : "Fixture viewport"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Capture wait strategy</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? preflight?.resolvedInput.captureWaitStrategy ?? "Read from preflight"
+                      : "Fixture-controlled"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Capture timeout</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? formatDuration(preflight?.resolvedInput.captureTimeoutMs)
+                      : "Fixture-controlled"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Fixed delay</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? formatDuration(preflight?.resolvedInput.captureFixedDelayMs)
+                      : "Fixture-controlled"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Ready selector</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? preflight?.resolvedInput.captureReadySelector ?? "Not configured"
+                      : "Not applicable"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Authentication reference</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? preflight?.resolvedInput.authenticationReferenceConfigured
+                        ? "Configured"
+                        : "Not configured"
+                      : "Not required"}
+                  </p>
+                </div>
+              </div>
+
+              <div className={styles.buttonRow}>
+                {mode === "real" ? (
+                  <button
+                    type="button"
+                    className={styles.secondaryButton}
+                    onClick={() => void handleCheckPreflight()}
+                    disabled={preflightLoading || isRunning}
+                    aria-label="Check real-mode preflight"
+                  >
+                    {preflightLoading ? "Checking Preflight…" : "Check Preflight"}
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  className={`${styles.actionButton} ${runDisabled ? styles.buttonDisabled : ""}`}
+                  onClick={() => void handleRunAnalysis()}
+                  disabled={runDisabled}
+                  aria-label={`Run ${mode} analysis`}
+                >
+                  {isRunning ? "Analysis Running…" : `Run ${mode === "fixture" ? "Fixture" : "Real"} Analysis`}
+                </button>
+
+                {isRunning ? (
+                  <button
+                    type="button"
+                    className={styles.ghostButton}
+                    onClick={handleCancelAnalysis}
+                    aria-label="Cancel active analysis request"
+                  >
+                    Cancel Request
+                  </button>
+                ) : null}
+              </div>
+
+              <p className={styles.helpText}>
+                {mode === "fixture"
+                  ? "Fixture mode stays inside the workspace and never navigates to the raw API route."
+                  : "Real mode stays in the workspace, uses a longer browser timeout, and surfaces safe request failures."}
+              </p>
+            </section>
+
+            <section className={styles.card} aria-labelledby="preflight-heading">
+              <h2 id="preflight-heading" className={styles.sectionTitle}>
+                Real-Mode Readiness
+              </h2>
+              <p className={styles.sectionIntro}>
+                Preflight pass, warning, and fail checks are shown here without exposing
+                credentials or private design-system content.
+              </p>
+
+              {preflight ? (
+                <div className={styles.preflightList}>
+                  {preflight.checks.map((check) => (
+                    <article key={check.name} className={styles.preflightItem}>
+                      <div className={styles.preflightHeader}>
+                        <h3 className={styles.preflightTitle}>{check.name}</h3>
+                        <span
+                          className={`${styles.statusChip} ${
+                            check.status === "pass"
+                              ? styles.statusPass
+                              : check.status === "warning"
+                                ? styles.statusWarning
+                                : styles.statusFail
+                          }`}
+                        >
+                          {check.status.toUpperCase()}
+                        </span>
+                      </div>
+                      <p className={styles.preflightDetail}>{check.detail}</p>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className={styles.emptyState}>
+                  <h3 className={styles.emptyTitle}>Preflight has not been checked yet.</h3>
+                  <p className={styles.emptyCopy}>
+                    Switch to Real Beta and run the safe readiness check to see blocking
+                    issues, warnings, and resolved configuration details.
+                  </p>
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className={styles.stack}>
+            <section className={styles.resultPanel} aria-labelledby="progress-heading">
+              <div className={styles.resultHeader}>
+                <div className={styles.resultTitleGroup}>
+                  <h2 id="progress-heading" className={styles.resultTitle}>
+                    Analysis Progress
+                  </h2>
+                  <span
+                    className={
+                      headline.tone === "success"
+                        ? styles.resultToneSuccess
+                        : headline.tone === "warning"
+                          ? styles.resultToneWarning
+                          : headline.tone === "danger"
+                            ? styles.resultToneDanger
+                            : styles.resultToneNeutral
+                    }
+                  >
+                    {headline.title}
+                  </span>
+                </div>
+                <div className={styles.inlineList}>
+                  <span className={styles.tag}>Elapsed: {formatDuration(elapsedMs)}</span>
+                  <span className={styles.tag}>
+                    Active mode: {runModeLabel === "fixture" ? "Fixture" : "Real Beta"}
+                  </span>
+                  {hasWarnings ? <span className={styles.tag}>Preflight warnings present</span> : null}
+                </div>
+              </div>
+
+              <div className={styles.stageList} aria-live="polite">
+                {stageViewModels.map((stage) => (
+                  <article key={stage.stage} className={styles.stageItem}>
+                    <div className={styles.stageHeader}>
+                      <div>
+                        <h3 className={styles.stageName}>{stage.label}</h3>
+                        <p className={styles.stageDescription}>{stage.description}</p>
+                      </div>
+                      <span
+                        className={`${styles.statusChip} ${
+                          stage.status === "COMPLETED"
+                            ? styles.statusCompleted
+                            : stage.status === "PARTIALLY_COMPLETED"
+                              ? styles.statusPartiallyCompleted
+                              : stage.status === "FAILED"
+                                ? styles.statusFailed
+                                : stage.status === "RUNNING"
+                                  ? styles.statusRunning
+                                  : styles.statusPending
+                        }`}
+                      >
+                        {getStatusLabel(stage.status)}
+                      </span>
+                    </div>
+                    <div className={styles.stageMeta}>
+                      <span>Attempts: {stage.attempts || "—"}</span>
+                      <span>{stage.estimated ? "Estimated client-side progress" : "Server-confirmed status"}</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+
+            <section className={styles.resultPanel} aria-labelledby="results-heading">
+              <div className={styles.resultHeader}>
+                <div className={styles.resultTitleGroup}>
+                  <h2 id="results-heading" className={styles.resultTitle}>
+                    Results Workspace
+                  </h2>
+                  <p className={styles.sectionIntro}>
+                    Shows only the safe data currently returned by the existing analysis
+                    API responses.
+                  </p>
+                </div>
+              </div>
+
+              <div className={styles.metricGrid}>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Captured elements</span>
+                  <strong className={styles.metricValue}>
+                    {getSummaryMetricValue(snapshot?.summary.capturedElements)}
+                  </strong>
+                </article>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Classified elements</span>
+                  <strong className={styles.metricValue}>
+                    {getSummaryMetricValue(snapshot?.summary.classifiedElements)}
+                  </strong>
+                </article>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Review items</span>
+                  <strong className={styles.metricValue}>
+                    {getSummaryMetricValue(snapshot?.summary.reviewItems)}
+                  </strong>
+                </article>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Blocking issues</span>
+                  <strong className={styles.metricValue}>
+                    {getSummaryMetricValue(snapshot?.summary.blockingIssues)}
+                  </strong>
+                </article>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Exact-match rate</span>
+                  <strong className={styles.metricValue}>
+                    {snapshot ? formatPercentage(snapshot.summary.exactMatchRate) : "—"}
+                  </strong>
+                </article>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Structural-match rate</span>
+                  <strong className={styles.metricValue}>
+                    {snapshot ? formatPercentage(snapshot.summary.structuralMatchRate) : "—"}
+                  </strong>
+                </article>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Design-system gaps</span>
+                  <strong className={styles.metricValue}>
+                    {getSummaryMetricValue(snapshot?.summary.designSystemGapCount)}
+                  </strong>
+                </article>
+                <article className={styles.metricCard}>
+                  <span className={styles.metricLabel}>Total duration</span>
+                  <strong className={styles.metricValue}>
+                    {snapshot ? formatDuration(snapshot.summary.durationMs) : formatDuration(elapsedMs)}
+                  </strong>
+                </article>
+              </div>
+
+              <div className={styles.tabList} role="tablist" aria-label="Analysis result sections">
+                {RESULT_TABS.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedTab === tab.id}
+                    className={`${styles.tabButton} ${selectedTab === tab.id ? styles.tabActive : ""}`}
+                    onClick={() => setSelectedTab(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className={styles.tabPanel} role="tabpanel">
+                {selectedTab === "overview" ? (
+                  <>
+                    <div className={styles.tabHeader}>
+                      <h3 className={styles.tabTitle}>Overview</h3>
+                    </div>
+                    <p className={styles.tabText}>
+                      Review the run-level summary, confirmed stage statuses, and safe export references.
+                    </p>
+                    {snapshot ? (
+                      <div className={styles.detailList}>
+                        <article className={styles.detailItem}>
+                          <div className={styles.detailHeader}>
+                            <h4 className={styles.detailTitle}>Run summary</h4>
+                          </div>
+                          <p className={styles.detailCopy}>
+                            Run <strong>{snapshot.runId}</strong> finished with status{" "}
+                            <strong>{snapshot.status}</strong> for project{" "}
+                            <strong>{snapshot.projectId}</strong>.
+                          </p>
+                        </article>
+                        <article className={styles.detailItem}>
+                          <div className={styles.detailHeader}>
+                            <h4 className={styles.detailTitle}>Exports</h4>
+                          </div>
+                          {snapshot.exports.length > 0 ? (
+                            <div className={styles.inlineList}>
+                              {snapshot.exports.map((item) => (
+                                <span className={styles.tag} key={`${item.format}-${item.path}`}>
+                                  {item.format}: {item.path}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className={styles.detailCopy}>
+                              No export references were returned by the current API response.
+                            </p>
+                          )}
+                        </article>
+                      </div>
+                    ) : (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to populate the workspace with the first complete result.
+                        </p>
+                      </div>
+                    )}
+                  </>
+                ) : null}
+
+                {selectedTab === "captured-ui" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Captured UI</h3>
+                    <p className={styles.tabText}>
+                      The current API response reports summary counts only and does not yet expose the
+                      full captured element dataset to the web interface.
+                    </p>
+                    <div className={styles.emptyState}>
+                      <h4 className={styles.emptyTitle}>Detailed captured elements are not available yet.</h4>
+                      <p className={styles.emptyCopy}>
+                        The workspace can still show capture coverage and stage health from the current snapshot.
+                      </p>
+                    </div>
+                  </>
+                ) : null}
+
+                {selectedTab === "classification" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Classification</h3>
+                    <p className={styles.tabText}>
+                      Classified UI types are summarized in the current API response, but per-element
+                      details are not yet returned to the interface.
+                    </p>
+                    <div className={styles.emptyState}>
+                      <h4 className={styles.emptyTitle}>No detailed classification list yet.</h4>
+                      <p className={styles.emptyCopy}>
+                        Use the summary metrics and stage timeline until the API exposes structured classification details.
+                      </p>
+                    </div>
+                  </>
+                ) : null}
+
+                {selectedTab === "component-matches" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Component Matches</h3>
+                    <p className={styles.tabText}>
+                      Match classifications, confidence scores, and reasoning are not yet available in the
+                      web-safe snapshot returned by the current API.
+                    </p>
+                    <div className={styles.emptyState}>
+                      <h4 className={styles.emptyTitle}>No match table was returned.</h4>
+                      <p className={styles.emptyCopy}>
+                        When the API exposes match rows, this section will show production evidence,
+                        suggested Figma components, and review requirements.
+                      </p>
+                    </div>
+                  </>
+                ) : null}
+
+                {selectedTab === "review-queue" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Review Queue</h3>
+                    <p className={styles.tabText}>
+                      Human-review items are summarized by count today, but the current endpoint does not
+                      expose a structured review queue payload.
+                    </p>
+                    <div className={styles.emptyState}>
+                      <h4 className={styles.emptyTitle}>No review queue entries were returned.</h4>
+                      <p className={styles.emptyCopy}>
+                        This section remains intentionally read-only in the MVP interface.
+                      </p>
+                    </div>
+                  </>
+                ) : null}
+
+                {selectedTab === "design-system-gaps" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Design System Gaps</h3>
+                    <p className={styles.tabText}>
+                      The current API provides the gap count but not the full gap inventory.
+                    </p>
+                    <div className={styles.emptyState}>
+                      <h4 className={styles.emptyTitle}>Gap details are not exposed yet.</h4>
+                      <p className={styles.emptyCopy}>
+                        The current snapshot reports{" "}
+                        <strong>{getSummaryMetricValue(snapshot?.summary.designSystemGapCount)}</strong>{" "}
+                        gap items in total.
+                      </p>
+                    </div>
+                  </>
+                ) : null}
+
+                {selectedTab === "diagnostics" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Diagnostics</h3>
+                    <p className={styles.tabText}>
+                      Safe run details, failure messages, and raw JSON are available here for debugging.
+                    </p>
+                    <div className={styles.detailList}>
+                      <article className={styles.detailItem}>
+                        <div className={styles.detailHeader}>
+                          <h4 className={styles.detailTitle}>Run details</h4>
+                        </div>
+                        <p className={styles.detailCopy}>
+                          Run ID: <strong>{snapshot?.runId ?? "—"}</strong>
+                        </p>
+                        <p className={styles.detailCopy}>
+                          Project ID: <strong>{snapshot?.projectId ?? preflight?.resolvedInput.projectId ?? "—"}</strong>
+                        </p>
+                        <p className={styles.detailCopy}>
+                          Product ID: <strong>{snapshot?.productId ?? preflight?.resolvedInput.productId ?? "—"}</strong>
+                        </p>
+                        <p className={styles.detailCopy}>
+                          Production URL:{" "}
+                          <strong>
+                            {snapshot?.productionUrl ?? preflight?.resolvedInput.productionUrl ?? "—"}
+                          </strong>
+                        </p>
+                      </article>
+
+                      {uiError ? (
+                        <article className={styles.detailItem}>
+                          <div className={styles.detailHeader}>
+                            <h4 className={styles.detailTitle}>{uiError.title}</h4>
+                          </div>
+                          <p className={styles.detailCopy}>{uiError.message}</p>
+                          {uiError.details?.length ? (
+                            <div className={styles.detailList}>
+                              {uiError.details.map((detail) => (
+                                <div className={styles.note} key={detail}>
+                                  {detail}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </article>
+                      ) : null}
+
+                      {blockingChecks.length > 0 ? (
+                        <article className={styles.detailItem}>
+                          <div className={styles.detailHeader}>
+                            <h4 className={styles.detailTitle}>Blocking preflight checks</h4>
+                          </div>
+                          {blockingChecks.map((check) => (
+                            <p className={styles.detailCopy} key={check.name}>
+                              <strong>{check.name}:</strong> {check.detail}
+                            </p>
+                          ))}
+                        </article>
+                      ) : null}
+                    </div>
+
+                    <button
+                      type="button"
+                      className={styles.rawButton}
+                      onClick={() => setShowRawResponse((current) => !current)}
+                      disabled={!rawResponse && !snapshot}
+                      aria-label="Toggle raw analysis response"
+                    >
+                      {showRawResponse ? "Hide Raw Response" : "Show Raw Response"}
+                    </button>
+
+                    {showRawResponse ? (
+                      <div className={styles.rawPanel}>
+                        <pre>{rawResponse ?? stringifyRawResponse(snapshot)}</pre>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
