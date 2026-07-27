@@ -49,6 +49,7 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
   const normalizedPageId = createStableId("normalized_page", "userspage");
   const normalizedElementId = createStableId("normalized_element", "btncreate");
   const catalogId = createStableId("catalog", "fleetds");
+  const classificationId = createStableId("classification_result", "normalizationuserspage");
   const matchRequestId = createStableId("match", "requestbtncreate");
   const matchId = createStableId("match", "btncreate");
   const gapId = createStableId("review", "gapbtncreate");
@@ -667,54 +668,188 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
   const matchRequest: ComponentMatchRequest = {
     schemaVersion: version,
     id: matchRequestId,
-    elementId: normalizedElementId,
-    catalogId
+    matchingId: matchId,
+    classificationId,
+    normalizationId: normalizedPageId,
+    captureId,
+    figmaCatalogId: catalogId,
+    figmaCatalogVersion: catalog.catalogVersion.fileVersion ?? "fixture-fleet-ds-v1",
+    projectId: project.id,
+    productId: productContextId,
+    matchingOptions: {
+      minimumCandidateScore: 0.45,
+      maximumCandidatesPerElement: 5,
+      includeAlternativeCandidates: true,
+      enableVisualComparison: true,
+      enableCompoundMatching: true,
+      enableProductSpecificMatching: true,
+      enableLegacyDetection: true,
+      enableHeuristicMatching: true,
+      enableAIReview: false,
+      humanReviewThreshold: 0.7,
+      allowedComponentScopes: ["core", "product", "local"],
+      excludedComponentScopes: []
+    },
+    matchingRuleSetVersion: "1.0.0",
+    forceRefresh: false
   };
 
   const match: ComponentMatch = {
     schemaVersion: version,
     id: matchId,
-    requestId: matchRequestId,
-    normalizedElementId,
-    status: "STRUCTURAL_MATCH",
-    candidate: {
-      componentId: "button-primary",
-      componentName: "Button/Primary"
-    },
-    score: {
-      overall: 0.91,
-      breakdown: {
-        semanticCompatibility: 1,
-        structuralCompatibility: 0.95,
-        behavioralCompatibility: 0.9,
-        propertyCompatibility: 0.9,
-        visualCompatibility: 0.8
-      }
-    },
-    evidence: {
-      semantic: ["button semantics align"],
-      structural: ["single label button pattern aligns"],
-      behavioral: ["interactive and enabled state supported"],
-      property: ["existing state variant can be reused"],
-      visual: ["minor styling differences can be normalized"]
-    },
-    differences: [
+    matchingId: matchId,
+    classificationId,
+    normalizationId: normalizedPageId,
+    captureId,
+    figmaCatalogId: catalogId,
+    figmaCatalogVersion: catalog.catalogVersion.fileVersion ?? "fixture-fleet-ds-v1",
+    projectId: project.id,
+    productId: productContextId,
+    elementMatches: [
       {
-        field: "backgroundColor",
-        productionValue: "#1D4ED8",
-        designSystemValue: "token.primary.600",
-        note: "Use product theme token mapping later"
+        id: createStableId("match", "elementbtncreate"),
+        productionElementId: normalizedElementId,
+        classificationElementId: normalizedElementId,
+        sourceElementIds: [elementId],
+        status: "STRUCTURAL_MATCH",
+        bestCandidate: {
+          candidate: {
+            candidateId: createStableId("match", "candidatebuttonprimary"),
+            productionElementId: normalizedElementId,
+            figmaComponentId: "button-primary",
+            figmaComponentKey: "button-primary-key",
+            figmaComponentSetId: "button-set",
+            candidateCategory: "BUTTON",
+            retrievalReasons: ["Category-compatible button candidate."],
+            retrievalStage: "CATEGORY_FILTER",
+            preliminaryScore: 0.88,
+            sourceCatalogVersion: catalog.catalogVersion.fileVersion ?? "fixture-fleet-ds-v1",
+            supportedProperties: ["State"],
+            missingProperties: [],
+            extraProperties: [],
+            compatibleOverrides: ["label text"],
+            unsupportedRequirements: []
+          },
+          status: "STRUCTURAL_MATCH",
+          score: {
+            overall: 0.91,
+            confidenceLevel: "HIGH",
+            breakdown: {
+              semanticCompatibility: 1,
+              structuralCompatibility: 0.95,
+              behavioralCompatibility: 0.9,
+              propertyCompatibility: 0.9,
+              variantCompatibility: 0.7,
+              visualCompatibility: 0.61,
+              contextCompatibility: 0.95,
+              governanceCompatibility: 1
+            },
+            weights: {
+              semanticCompatibility: 0.25,
+              structuralCompatibility: 0.25,
+              behavioralCompatibility: 0.15,
+              propertyCompatibility: 0.15,
+              variantCompatibility: 0.05,
+              visualCompatibility: 0.1,
+              contextCompatibility: 0.03,
+              governanceCompatibility: 0.02
+            }
+          },
+          positiveEvidence: [
+            {
+              source: "SEMANTIC",
+              detail: "Button semantics align with the Figma button family.",
+              relatedProductionElementIds: [normalizedElementId],
+              relatedFigmaComponentIds: ["button-primary"],
+              ruleId: "semantic-button"
+            }
+          ],
+          negativeEvidence: [],
+          contradictoryEvidence: [],
+          missingEvidence: [],
+          differences: [
+            {
+              field: "height",
+              productionValue: "36px",
+              designSystemValue: "40px",
+              severity: "CONFIGURABLE",
+              note: "Compact density mode would align the size."
+            }
+          ],
+          reviewRequired: false
+        },
+        alternativeCandidates: [],
+        adaptationRecommendations: [
+          {
+            adaptationId: createStableId("match", "adaptbuttonprimary"),
+            type: "APPLY_EXISTING_VARIABLE_MODE",
+            reason: "Existing primary button can be reused with theme-aware color tokens.",
+            affectedProductionElements: [normalizedElementId],
+            targetFigmaComponents: ["button-primary"],
+            requiredProperties: ["State=Default"],
+            requiredVariables: ["var-color-brand-600"],
+            requiredVariants: ["State=Default"],
+            expectedVisualImpact: "CONFIGURABLE",
+            governanceImpact: "LOW",
+            reviewRequired: false,
+            priority: "MEDIUM"
+          }
+        ],
+        traceability: {
+          captureId,
+          pageUrl: capture.pageUrl,
+          primarySourceElementId: elementId,
+          primarySelector: buttonElement.selector,
+          sourceElementIds: [elementId],
+          contributingSources: [
+            {
+              sourceElementId: elementId,
+              selector: buttonElement.selector,
+              role: "button",
+              tagName: "button",
+              contribution: "DIRECT"
+            }
+          ],
+          simplifiedSourceElementIds: [],
+          preservedRawEvidence: true
+        },
+        reviewRequired: false
       }
     ],
-    adaptation: {
-      type: "reuse-with-variables",
-      rationale: "Existing primary button can be reused with theme-aware color tokens.",
-      requiresReview: false
+    compoundMatches: [],
+    patternMatches: [],
+    designSystemGaps: [],
+    legacyFindings: [],
+    reviewItems: [],
+    overrides: [],
+    statistics: {
+      totalClassifiedProductionElements: 1,
+      matchableElements: 1,
+      exactMatches: 0,
+      structuralMatches: 1,
+      partialMatches: 0,
+      nearMatches: 0,
+      noMatches: 0,
+      legacyProductionPatterns: 0,
+      reviewRequiredElements: 0,
+      existingComponentReuseRate: 0,
+      existingComponentAdaptationRate: 1,
+      composedComponentRate: 0,
+      candidateComponentRate: 0,
+      unresolvedRate: 0,
+      highConfidenceMatches: 1,
+      mediumConfidenceMatches: 0,
+      lowConfidenceMatches: 0,
+      unknownConfidenceMatches: 0
     },
-    humanReview: {
-      required: false,
-      reasons: []
-    }
+    warnings: [],
+    matchingRuleSetVersion: "1.0.0",
+    matchingRulesUsed: ["semantic-button@1.0.0"],
+    matchingEngineVersion: "1.0.0",
+    classificationRuleSetVersion: "1.0.0",
+    reportId: createStableId("report", "matchuserspage"),
+    createdAt: "2026-07-27T10:01:30.000Z",
+    status: "COMPLETED"
   };
 
   const governanceDecision: GovernanceDecision = {

@@ -18,16 +18,23 @@ export interface GovernanceReviewService {
 
 export class FixtureGovernanceReviewService implements GovernanceReviewService {
   public async review(
-    _match: ComponentMatch
+    match: ComponentMatch
   ): Promise<Result<{ gaps: DesignSystemGap[]; decision: GovernanceDecision }, DomainError>> {
     const bundle = createFoundationFixtureBundle();
     const gap = DesignSystemGapSchema.parse({
       schemaVersion: bundle.project.schemaVersion,
       id: bundle.governanceDecision.gapId,
-      type: "review-required",
-      normalizedElementId: bundle.match.normalizedElementId,
-      summary: "Fixture governance review placeholder.",
-      severity: "low"
+      type: "UNKNOWN_GAP",
+      productionElementIds: match.elementMatches.map((item) => item.productionElementId),
+      relatedFigmaComponentIds: match.elementMatches
+        .map((item) => item.bestCandidate?.candidate.figmaComponentId)
+        .filter((value): value is string => Boolean(value)),
+      description: "Fixture governance review placeholder.",
+      evidence: [],
+      severity: "LOW",
+      recommendedAction: "Review match recommendations before approving design-system changes.",
+      governanceImpact: "LOW",
+      reviewRequired: true
     });
 
     return ok({

@@ -56,6 +56,25 @@ export const AppConfigSchema = z.object({
     enableAIReview: z.boolean().default(false),
     unknownCategoryPolicy: z.enum(["ALLOW_UNKNOWN", "REQUIRE_REVIEW"]).default("REQUIRE_REVIEW")
   }),
+  matching: z.object({
+    minimumCandidateScore: z.number().min(0).max(1).default(0.45),
+    maximumCandidatesPerElement: z.number().int().positive().default(5),
+    includeAlternativeCandidates: z.boolean().default(true),
+    enableVisualComparison: z.boolean().default(true),
+    enableCompoundMatching: z.boolean().default(true),
+    enableProductSpecificMatching: z.boolean().default(true),
+    enableLegacyDetection: z.boolean().default(true),
+    enableHeuristicMatching: z.boolean().default(true),
+    enableAIReview: z.boolean().default(false),
+    humanReviewThreshold: z.number().min(0).max(1).default(0.7),
+    preferredProductTheme: z.string().optional(),
+    allowedComponentScopes: z.array(z.enum(["core", "product", "local", "deprecated"])).default([
+      "core",
+      "product",
+      "local"
+    ]),
+    excludedComponentScopes: z.array(z.enum(["core", "product", "local", "deprecated"])).default([])
+  }),
   figma: z.object({
     apiBaseUrl: z.url().default("https://api.figma.com"),
     accessToken: z.string().optional(),
@@ -184,6 +203,41 @@ export const parseConfig = (
         ? booleanFromEnv.parse(env.CLASSIFICATION_ENABLE_AI_REVIEW)
         : undefined,
       unknownCategoryPolicy: env.CLASSIFICATION_UNKNOWN_CATEGORY_POLICY
+    },
+    matching: {
+      minimumCandidateScore: env.MATCHING_MINIMUM_CANDIDATE_SCORE
+        ? Number(env.MATCHING_MINIMUM_CANDIDATE_SCORE)
+        : undefined,
+      maximumCandidatesPerElement: env.MATCHING_MAX_CANDIDATES_PER_ELEMENT
+        ? Number(env.MATCHING_MAX_CANDIDATES_PER_ELEMENT)
+        : undefined,
+      includeAlternativeCandidates: env.MATCHING_INCLUDE_ALTERNATIVE_CANDIDATES
+        ? booleanFromEnv.parse(env.MATCHING_INCLUDE_ALTERNATIVE_CANDIDATES)
+        : undefined,
+      enableVisualComparison: env.MATCHING_ENABLE_VISUAL_COMPARISON
+        ? booleanFromEnv.parse(env.MATCHING_ENABLE_VISUAL_COMPARISON)
+        : undefined,
+      enableCompoundMatching: env.MATCHING_ENABLE_COMPOUND_MATCHING
+        ? booleanFromEnv.parse(env.MATCHING_ENABLE_COMPOUND_MATCHING)
+        : undefined,
+      enableProductSpecificMatching: env.MATCHING_ENABLE_PRODUCT_SPECIFIC_MATCHING
+        ? booleanFromEnv.parse(env.MATCHING_ENABLE_PRODUCT_SPECIFIC_MATCHING)
+        : undefined,
+      enableLegacyDetection: env.MATCHING_ENABLE_LEGACY_DETECTION
+        ? booleanFromEnv.parse(env.MATCHING_ENABLE_LEGACY_DETECTION)
+        : undefined,
+      enableHeuristicMatching: env.MATCHING_ENABLE_HEURISTIC_MATCHING
+        ? booleanFromEnv.parse(env.MATCHING_ENABLE_HEURISTIC_MATCHING)
+        : undefined,
+      enableAIReview: env.MATCHING_ENABLE_AI_REVIEW
+        ? booleanFromEnv.parse(env.MATCHING_ENABLE_AI_REVIEW)
+        : undefined,
+      humanReviewThreshold: env.MATCHING_HUMAN_REVIEW_THRESHOLD
+        ? Number(env.MATCHING_HUMAN_REVIEW_THRESHOLD)
+        : undefined,
+      preferredProductTheme: env.MATCHING_PREFERRED_PRODUCT_THEME || undefined,
+      allowedComponentScopes: env.MATCHING_ALLOWED_COMPONENT_SCOPES?.split(",").filter(Boolean),
+      excludedComponentScopes: env.MATCHING_EXCLUDED_COMPONENT_SCOPES?.split(",").filter(Boolean)
     },
     figma: {
       apiBaseUrl: env.FIGMA_API_BASE_URL,

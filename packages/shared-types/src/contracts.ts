@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -2044,19 +2044,6 @@ export const FigmaCatalogSearchResultSchema = z.object({
   sourceReference: FigmaNodeReferenceSchema.optional()
 });
 
-export const MatchScoreBreakdownSchema = z.object({
-  semanticCompatibility: z.number().min(0).max(1),
-  structuralCompatibility: z.number().min(0).max(1),
-  behavioralCompatibility: z.number().min(0).max(1),
-  propertyCompatibility: z.number().min(0).max(1),
-  visualCompatibility: z.number().min(0).max(1)
-});
-
-export const MatchScoreSchema = z.object({
-  overall: z.number().min(0).max(1),
-  breakdown: MatchScoreBreakdownSchema
-});
-
 export const ComponentMatchStatusSchema = z.enum([
   "EXACT_MATCH",
   "STRUCTURAL_MATCH",
@@ -2067,86 +2054,371 @@ export const ComponentMatchStatusSchema = z.enum([
   "REQUIRES_HUMAN_REVIEW"
 ]);
 
-export const MatchEvidenceSchema = z.object({
-  semantic: z.array(z.string()),
-  structural: z.array(z.string()),
-  behavioral: z.array(z.string()),
-  property: z.array(z.string()),
-  visual: z.array(z.string())
+export const AdaptationTypeSchema = z.enum([
+  "USE_EXISTING_VARIANT",
+  "CHANGE_COMPONENT_PROPERTIES",
+  "APPLY_EXISTING_VARIABLE_MODE",
+  "APPLY_VARIABLE_OVERRIDES",
+  "ADD_VARIABLE_MODE",
+  "ADD_COMPONENT_VARIANT",
+  "COMPOSE_FROM_EXISTING_COMPONENTS",
+  "CREATE_PRODUCT_EXTENSION",
+  "CREATE_CANDIDATE_COMPONENT",
+  "NORMALIZE_TO_EXISTING_DESIGN_SYSTEM",
+  "PRESERVE_PRODUCTION_DIFFERENCE",
+  "REQUIRES_DESIGN_REVIEW"
+]);
+
+export const VisualDifferenceSeveritySchema = z.enum([
+  "NEGLIGIBLE",
+  "CONFIGURABLE",
+  "MODERATE",
+  "MAJOR",
+  "INCOMPATIBLE",
+  "UNKNOWN"
+]);
+
+export const MatchingEvidenceSchema = z.object({
+  source: z.enum([
+    "SEMANTIC",
+    "STRUCTURAL",
+    "BEHAVIORAL",
+    "PROPERTY",
+    "VARIANT",
+    "VISUAL",
+    "CONTEXT",
+    "GOVERNANCE",
+    "HEURISTIC",
+    "AI_REVIEW"
+  ]),
+  detail: z.string().min(1),
+  relatedProductionElementIds: z.array(StableIdSchema).default([]),
+  relatedFigmaComponentIds: z.array(z.string()).default([]),
+  ruleId: z.string().optional()
 });
 
 export const MatchDifferenceSchema = z.object({
   field: z.string().min(1),
   productionValue: z.string().optional(),
   designSystemValue: z.string().optional(),
+  severity: VisualDifferenceSeveritySchema.default("UNKNOWN"),
   note: z.string().optional()
 });
 
-export const AdaptationTypeSchema = z.enum([
-  "reuse-existing-variant",
-  "reuse-with-properties",
-  "reuse-with-variables",
-  "reuse-with-mode",
-  "candidate-mode",
-  "candidate-variant",
-  "compose-new-component",
-  "candidate-component",
-  "raw-layers-last-resort"
-]);
+export const MatchDimensionScoreBreakdownSchema = z.object({
+  semanticCompatibility: z.number().min(0).max(1),
+  structuralCompatibility: z.number().min(0).max(1),
+  behavioralCompatibility: z.number().min(0).max(1),
+  propertyCompatibility: z.number().min(0).max(1),
+  variantCompatibility: z.number().min(0).max(1),
+  visualCompatibility: z.number().min(0).max(1),
+  contextCompatibility: z.number().min(0).max(1),
+  governanceCompatibility: z.number().min(0).max(1)
+});
+
+export const MatchDimensionWeightSchema = z.object({
+  semanticCompatibility: z.number().min(0).max(1).default(0.25),
+  structuralCompatibility: z.number().min(0).max(1).default(0.25),
+  behavioralCompatibility: z.number().min(0).max(1).default(0.15),
+  propertyCompatibility: z.number().min(0).max(1).default(0.15),
+  variantCompatibility: z.number().min(0).max(1).default(0.05),
+  visualCompatibility: z.number().min(0).max(1).default(0.1),
+  contextCompatibility: z.number().min(0).max(1).default(0.03),
+  governanceCompatibility: z.number().min(0).max(1).default(0.02)
+});
+
+export const MatchScoreSchema = z.object({
+  overall: z.number().min(0).max(1),
+  confidenceLevel: ClassificationConfidenceLevelSchema,
+  breakdown: MatchDimensionScoreBreakdownSchema,
+  weights: MatchDimensionWeightSchema
+});
+
+export const MatchingCandidateSchema = z.object({
+  candidateId: StableIdSchema,
+  productionElementId: StableIdSchema,
+  figmaComponentId: z.string().min(1),
+  figmaComponentKey: z.string().optional(),
+  figmaComponentSetId: z.string().optional(),
+  candidateCategory: FigmaComponentCategorySchema,
+  retrievalReasons: z.array(z.string()).default([]),
+  retrievalStage: z.enum([
+    "CATEGORY_FILTER",
+    "SEMANTIC_FILTER",
+    "STRUCTURAL_RETRIEVAL",
+    "VISUAL_RETRIEVAL",
+    "TEXT_SEARCH"
+  ]),
+  preliminaryScore: z.number().min(0).max(1),
+  sourceCatalogVersion: z.string().min(1),
+  supportedProperties: z.array(z.string()).default([]),
+  missingProperties: z.array(z.string()).default([]),
+  extraProperties: z.array(z.string()).default([]),
+  compatibleOverrides: z.array(z.string()).default([]),
+  unsupportedRequirements: z.array(z.string()).default([])
+});
+
+export const MatchCandidateEvaluationSchema = z.object({
+  candidate: MatchingCandidateSchema,
+  status: ComponentMatchStatusSchema,
+  score: MatchScoreSchema,
+  positiveEvidence: z.array(MatchingEvidenceSchema).default([]),
+  negativeEvidence: z.array(MatchingEvidenceSchema).default([]),
+  contradictoryEvidence: z.array(MatchingEvidenceSchema).default([]),
+  missingEvidence: z.array(z.string()).default([]),
+  differences: z.array(MatchDifferenceSchema).default([]),
+  reviewRequired: z.boolean().default(false)
+});
 
 export const AdaptationRecommendationSchema = z.object({
+  adaptationId: StableIdSchema,
   type: AdaptationTypeSchema,
-  rationale: z.string().min(1),
-  requiresReview: z.boolean()
-});
-
-export const HumanReviewRequirementSchema = z.object({
-  required: z.boolean(),
-  reasons: z.array(z.string())
-});
-
-export const ComponentCandidateSchema = z.object({
-  componentId: z.string().min(1),
-  componentName: z.string().min(1)
+  reason: z.string().min(1),
+  affectedProductionElements: z.array(StableIdSchema).default([]),
+  targetFigmaComponents: z.array(z.string()).default([]),
+  requiredProperties: z.array(z.string()).default([]),
+  requiredVariables: z.array(z.string()).default([]),
+  requiredVariants: z.array(z.string()).default([]),
+  expectedVisualImpact: VisualDifferenceSeveritySchema.default("UNKNOWN"),
+  governanceImpact: z.enum(["LOW", "MEDIUM", "HIGH"]).default("LOW"),
+  reviewRequired: z.boolean().default(false),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).default("MEDIUM")
 });
 
 export const ComponentMatchRequestSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
-  elementId: StableIdSchema,
-  catalogId: StableIdSchema
+  matchingId: StableIdSchema,
+  classificationId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  figmaCatalogId: StableIdSchema,
+  figmaCatalogVersion: z.string().min(1),
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  matchingOptions: z.object({
+    minimumCandidateScore: z.number().min(0).max(1).default(0.45),
+    maximumCandidatesPerElement: z.number().int().positive().default(5),
+    includeAlternativeCandidates: z.boolean().default(true),
+    enableVisualComparison: z.boolean().default(true),
+    enableCompoundMatching: z.boolean().default(true),
+    enableProductSpecificMatching: z.boolean().default(true),
+    enableLegacyDetection: z.boolean().default(true),
+    enableHeuristicMatching: z.boolean().default(true),
+    enableAIReview: z.boolean().default(false),
+    humanReviewThreshold: z.number().min(0).max(1).default(0.7),
+    preferredProductTheme: z.string().optional(),
+    allowedComponentScopes: z.array(z.enum(["core", "product", "local", "deprecated"])).default([
+      "core",
+      "product",
+      "local"
+    ]),
+    excludedComponentScopes: z.array(z.enum(["core", "product", "local", "deprecated"])).default([])
+  }),
+  matchingRuleSetVersion: z.string().min(1).default("1.0.0"),
+  requestCorrelationId: z.string().min(1).optional(),
+  forceRefresh: z.boolean().default(false)
+});
+
+export const ElementMatchResultSchema = z.object({
+  id: StableIdSchema,
+  productionElementId: StableIdSchema,
+  classificationElementId: StableIdSchema,
+  sourceElementIds: z.array(StableIdSchema).default([]),
+  status: ComponentMatchStatusSchema,
+  bestCandidate: MatchCandidateEvaluationSchema.optional(),
+  alternativeCandidates: z.array(MatchCandidateEvaluationSchema).default([]),
+  adaptationRecommendations: z.array(AdaptationRecommendationSchema).default([]),
+  traceability: SourceTraceabilityDetailSchema,
+  reviewRequired: z.boolean().default(false)
+});
+
+export const CompoundMatchResultSchema = z.object({
+  id: StableIdSchema,
+  compoundId: StableIdSchema,
+  rootElementId: StableIdSchema,
+  memberElementIds: z.array(StableIdSchema).default([]),
+  status: ComponentMatchStatusSchema,
+  matchedComponentIds: z.array(z.string()).default([]),
+  evidence: z.array(MatchingEvidenceSchema).default([]),
+  adaptationRecommendations: z.array(AdaptationRecommendationSchema).default([]),
+  reviewRequired: z.boolean().default(false)
+});
+
+export const PatternMatchResultSchema = z.object({
+  id: StableIdSchema,
+  patternId: StableIdSchema,
+  status: ComponentMatchStatusSchema,
+  matchedComponentIds: z.array(z.string()).default([]),
+  consistencyNotes: z.array(z.string()).default([]),
+  evidence: z.array(MatchingEvidenceSchema).default([]),
+  reviewRequired: z.boolean().default(false)
 });
 
 export const ComponentMatchSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
-  requestId: StableIdSchema,
-  normalizedElementId: StableIdSchema,
-  status: ComponentMatchStatusSchema,
-  candidate: ComponentCandidateSchema.optional(),
-  score: MatchScoreSchema,
-  evidence: MatchEvidenceSchema,
-  differences: z.array(MatchDifferenceSchema),
-  adaptation: AdaptationRecommendationSchema,
-  humanReview: HumanReviewRequirementSchema
+  matchingId: StableIdSchema,
+  classificationId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  figmaCatalogId: StableIdSchema,
+  figmaCatalogVersion: z.string().min(1),
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  elementMatches: z.array(ElementMatchResultSchema).default([]),
+  compoundMatches: z.array(CompoundMatchResultSchema).default([]),
+  patternMatches: z.array(PatternMatchResultSchema).default([]),
+  designSystemGaps: z.array(z.lazy(() => DesignSystemGapSchema)).default([]),
+  legacyFindings: z.array(z.lazy(() => LegacyFindingSchema)).default([]),
+  reviewItems: z.array(z.lazy(() => MatchReviewItemSchema)).default([]),
+  overrides: z.array(z.lazy(() => MatchOverrideSchema)).default([]),
+  statistics: z.object({
+    totalClassifiedProductionElements: z.number().int().nonnegative(),
+    matchableElements: z.number().int().nonnegative(),
+    exactMatches: z.number().int().nonnegative(),
+    structuralMatches: z.number().int().nonnegative(),
+    partialMatches: z.number().int().nonnegative(),
+    nearMatches: z.number().int().nonnegative(),
+    noMatches: z.number().int().nonnegative(),
+    legacyProductionPatterns: z.number().int().nonnegative(),
+    reviewRequiredElements: z.number().int().nonnegative(),
+    existingComponentReuseRate: z.number().min(0).max(1),
+    existingComponentAdaptationRate: z.number().min(0).max(1),
+    composedComponentRate: z.number().min(0).max(1),
+    candidateComponentRate: z.number().min(0).max(1),
+    unresolvedRate: z.number().min(0).max(1),
+    highConfidenceMatches: z.number().int().nonnegative(),
+    mediumConfidenceMatches: z.number().int().nonnegative(),
+    lowConfidenceMatches: z.number().int().nonnegative(),
+    unknownConfidenceMatches: z.number().int().nonnegative()
+  }),
+  warnings: z.array(z.string()).default([]),
+  matchingRuleSetVersion: z.string().min(1),
+  matchingRulesUsed: z.array(z.string()).default([]),
+  matchingEngineVersion: z.string().min(1),
+  classificationRuleSetVersion: z.string().min(1),
+  reportId: StableIdSchema.optional(),
+  createdAt: z.string().datetime(),
+  status: ClassificationStatusSchema
 });
 
 export const DesignSystemGapTypeSchema = z.enum([
-  "missing-component",
-  "missing-variant",
-  "missing-variable",
-  "missing-mode",
-  "legacy-inconsistency",
-  "review-required"
+  "MISSING_COMPONENT",
+  "MISSING_VARIANT",
+  "MISSING_PROPERTY",
+  "MISSING_STATE",
+  "MISSING_VARIABLE",
+  "MISSING_VARIABLE_MODE",
+  "MISSING_PRODUCT_EXTENSION",
+  "INCOMPLETE_COMPONENT_SET",
+  "STRUCTURAL_INCOMPATIBILITY",
+  "BEHAVIORAL_INCOMPATIBILITY",
+  "VISUAL_THEME_GAP",
+  "DEPRECATED_ONLY_MATCH",
+  "UNKNOWN_GAP"
 ]);
 
 export const DesignSystemGapSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
   type: DesignSystemGapTypeSchema,
-  normalizedElementId: StableIdSchema,
-  summary: z.string().min(1),
-  severity: z.enum(["low", "medium", "high"])
+  productionElementIds: z.array(StableIdSchema).default([]),
+  relatedFigmaComponentIds: z.array(z.string()).default([]),
+  description: z.string().min(1),
+  evidence: z.array(MatchingEvidenceSchema).default([]),
+  severity: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).default("MEDIUM"),
+  recommendedAction: z.string().min(1),
+  governanceImpact: z.enum(["LOW", "MEDIUM", "HIGH"]).default("LOW"),
+  reviewRequired: z.boolean().default(false)
+});
+
+export const LegacyFindingSchema = z.object({
+  id: StableIdSchema,
+  legacyFindingId: StableIdSchema,
+  productionElementIds: z.array(StableIdSchema).default([]),
+  recommendedFigmaComponent: z.string().optional(),
+  observedDifferences: z.array(MatchDifferenceSchema).default([]),
+  evidence: z.array(MatchingEvidenceSchema).default([]),
+  confidence: ClassificationConfidenceLevelSchema,
+  normalizationRecommendation: z.string().min(1),
+  visualFidelityImpact: VisualDifferenceSeveritySchema.default("UNKNOWN"),
+  reviewRequired: z.boolean().default(true)
+});
+
+export const MatchReviewItemSchema = z.object({
+  reviewId: StableIdSchema,
+  productionElementIds: z.array(StableIdSchema).default([]),
+  candidateMatches: z.array(z.string()).default([]),
+  recommendedMatch: z.string().optional(),
+  reason: z.string().min(1),
+  evidence: z.array(MatchingEvidenceSchema).default([]),
+  impact: z.string().min(1),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).default("MEDIUM"),
+  status: z.enum(["PENDING", "APPROVED", "CHANGED", "REJECTED", "DEFERRED"]).default("PENDING")
+});
+
+export const MatchOverrideSchema = z.object({
+  overrideId: StableIdSchema,
+  matchingId: StableIdSchema,
+  productionElementIds: z.array(StableIdSchema).default([]),
+  originalMatch: z.string().optional(),
+  approvedFigmaComponentId: z.string().optional(),
+  approvedStatus: ComponentMatchStatusSchema.optional(),
+  approvedAdaptation: AdaptationRecommendationSchema.optional(),
+  reason: z.string().min(1),
+  reviewerReference: z.string().min(1).optional(),
+  createdAt: z.string().datetime(),
+  status: z.enum(["PENDING", "APPROVED", "REJECTED"]).default("PENDING")
+});
+
+export const ComponentMatchReportSchema = z.object({
+  id: StableIdSchema,
+  matchingId: StableIdSchema,
+  classificationId: StableIdSchema,
+  figmaCatalogId: StableIdSchema,
+  figmaCatalogVersion: z.string().min(1),
+  overallCoverage: z.object({
+    totalClassifiedProductionElements: z.number().int().nonnegative(),
+    matchableElements: z.number().int().nonnegative(),
+    exactMatches: z.number().int().nonnegative(),
+    structuralMatches: z.number().int().nonnegative(),
+    partialMatches: z.number().int().nonnegative(),
+    nearMatches: z.number().int().nonnegative(),
+    noMatches: z.number().int().nonnegative(),
+    legacyProductionPatterns: z.number().int().nonnegative(),
+    reviewRequiredElements: z.number().int().nonnegative()
+  }),
+  designSystemReuse: z.object({
+    existingComponentReuseRate: z.number().min(0).max(1),
+    existingComponentAdaptationRate: z.number().min(0).max(1),
+    composedComponentRate: z.number().min(0).max(1),
+    candidateComponentRate: z.number().min(0).max(1),
+    unresolvedRate: z.number().min(0).max(1)
+  }),
+  matchConfidence: z.object({
+    highConfidenceMatches: z.number().int().nonnegative(),
+    mediumConfidenceMatches: z.number().int().nonnegative(),
+    lowConfidenceMatches: z.number().int().nonnegative(),
+    unknownConfidenceMatches: z.number().int().nonnegative()
+  }),
+  adaptationRequirements: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  designSystemGaps: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  legacyFindings: z.object({
+    likelyImplementationInconsistencies: z.number().int().nonnegative(),
+    deprecatedProductionPatterns: z.number().int().nonnegative(),
+    rawValuesBypassingSystem: z.number().int().nonnegative(),
+    missingAccessibilityBehavior: z.number().int().nonnegative(),
+    outdatedComponentStructures: z.number().int().nonnegative()
+  }),
+  humanReview: z.object({
+    totalReviewItems: z.number().int().nonnegative(),
+    highPriorityDecisions: z.number().int().nonnegative(),
+    blockedMatches: z.number().int().nonnegative(),
+    productSpecificDecisions: z.number().int().nonnegative(),
+    governanceImpactingDecisions: z.number().int().nonnegative()
+  }),
+  stageDurations: z.array(StageDurationSchema).default([])
 });
 
 export const GovernanceDecisionStatusSchema = z.enum([
@@ -2323,13 +2595,22 @@ export type FigmaCatalogWarning = z.infer<typeof FigmaCatalogWarningSchema>;
 export type ComponentMatchRequest = z.infer<typeof ComponentMatchRequestSchema>;
 export type ComponentMatch = z.infer<typeof ComponentMatchSchema>;
 export type DesignSystemGap = z.infer<typeof DesignSystemGapSchema>;
+export type MatchingCandidate = z.infer<typeof MatchingCandidateSchema>;
+export type MatchCandidateEvaluation = z.infer<typeof MatchCandidateEvaluationSchema>;
+export type ElementMatchResult = z.infer<typeof ElementMatchResultSchema>;
+export type CompoundMatchResult = z.infer<typeof CompoundMatchResultSchema>;
+export type PatternMatchResult = z.infer<typeof PatternMatchResultSchema>;
+export type LegacyFinding = z.infer<typeof LegacyFindingSchema>;
+export type MatchReviewItem = z.infer<typeof MatchReviewItemSchema>;
+export type MatchOverride = z.infer<typeof MatchOverrideSchema>;
+export type ComponentMatchReport = z.infer<typeof ComponentMatchReportSchema>;
 export type GovernanceDecision = z.infer<typeof GovernanceDecisionSchema>;
 export type FigmaReconstructionPlan = z.infer<typeof FigmaReconstructionPlanSchema>;
 export type ValidationReport = z.infer<typeof ValidationReportSchema>;
 export type CaptureArtifact = z.infer<typeof CaptureArtifactSchema>;
 export type CapturedAssetReference = z.infer<typeof CapturedAssetReferenceSchema>;
 export type MatchScore = z.infer<typeof MatchScoreSchema>;
-export type MatchEvidence = z.infer<typeof MatchEvidenceSchema>;
+export type MatchEvidence = z.infer<typeof MatchingEvidenceSchema>;
 export type AdaptationRecommendation = z.infer<typeof AdaptationRecommendationSchema>;
 export type FigmaComponentCategory = z.infer<typeof FigmaComponentCategorySchema>;
 

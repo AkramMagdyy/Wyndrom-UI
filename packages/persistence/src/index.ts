@@ -1,5 +1,7 @@
 import {
   type ComponentMatch,
+  type ComponentMatchRequest,
+  type MatchOverride,
   type ClassificationOverride,
   type ClassificationStatusRecord,
   type UIClassificationRequest,
@@ -96,8 +98,17 @@ export interface FigmaCatalogAuditRepository {
 }
 
 export interface ComponentMatchRepository {
+  saveRequest(request: ComponentMatchRequest): Promise<void>;
   save(match: ComponentMatch): Promise<void>;
   getById(id: string): Promise<ComponentMatch | undefined>;
+  getByClassificationId(classificationId: string): Promise<ComponentMatch | undefined>;
+  list(): Promise<ComponentMatch[]>;
+}
+
+export interface MatchOverrideRepository {
+  save(override: MatchOverride): Promise<void>;
+  getById(id: string): Promise<MatchOverride | undefined>;
+  listByMatchingId(matchingId: string): Promise<MatchOverride[]>;
 }
 
 export interface GovernanceDecisionRepository {
@@ -500,7 +511,12 @@ export class InMemoryFigmaCatalogAuditRepository
 export class InMemoryComponentMatchRepository
   implements ComponentMatchRepository
 {
+  private readonly requestStore = new InMemoryStore<ComponentMatchRequest>();
   private readonly store = new InMemoryStore<ComponentMatch>();
+
+  public async saveRequest(request: ComponentMatchRequest): Promise<void> {
+    await this.requestStore.save(request);
+  }
 
   public async save(match: ComponentMatch): Promise<void> {
     await this.store.save(match);
@@ -508,6 +524,34 @@ export class InMemoryComponentMatchRepository
 
   public async getById(id: string): Promise<ComponentMatch | undefined> {
     return this.store.getById(id);
+  }
+
+  public async getByClassificationId(
+    classificationId: string
+  ): Promise<ComponentMatch | undefined> {
+    const all = await this.store.list();
+
+    return all.find((record) => record.classificationId === classificationId);
+  }
+
+  public async list(): Promise<ComponentMatch[]> {
+    return this.store.list();
+  }
+}
+
+export class InMemoryMatchOverrideRepository implements MatchOverrideRepository {
+  private readonly records = new Map<string, MatchOverride>();
+
+  public async save(override: MatchOverride): Promise<void> {
+    this.records.set(override.overrideId, override);
+  }
+
+  public async getById(id: string): Promise<MatchOverride | undefined> {
+    return this.records.get(id);
+  }
+
+  public async listByMatchingId(matchingId: string): Promise<MatchOverride[]> {
+    return [...this.records.values()].filter((record) => record.matchingId === matchingId);
   }
 }
 

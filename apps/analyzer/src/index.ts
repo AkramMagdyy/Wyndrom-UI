@@ -114,10 +114,16 @@ const runFixtureDemo = async (): Promise<void> => {
     throw scanResult.error;
   }
 
-  const matchRequest = ComponentMatchRequestSchema.parse(fixtures.matchRequest);
+  const matchRequest = ComponentMatchRequestSchema.parse({
+    ...fixtures.matchRequest,
+    classificationId: classifiedResult.value.id,
+    figmaCatalogId: scanResult.value.catalog.id,
+    figmaCatalogVersion:
+      scanResult.value.catalog.catalogVersion.fileVersion ?? fixtures.matchRequest.figmaCatalogVersion
+  });
   const matchResult = await matchingService.match(
     matchRequest,
-    normalizedResult.value,
+    classifiedResult.value,
     scanResult.value.catalog
   );
 
@@ -192,6 +198,125 @@ const runFixtureDemo = async (): Promise<void> => {
         matchId: matchResult.value.id,
         reconstructionPlanId: reconstructionResult.value.id,
         validationReportId: validationResult.value.id
+      },
+      null,
+      2
+    )
+  );
+};
+
+const runMatchingDemo = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const logger = new ConsoleLogger({
+    redactProductionText: config.logging.redactProductionText,
+    sensitiveQueryParams: config.security.sensitiveQueryParams
+  });
+  const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
+  const fixtures = createFoundationFixtureBundle();
+  const captureService = new FixtureBrowserCaptureService({
+    artifactStorage
+  });
+  const normalizationService = new FixtureUINormalizationService();
+  const classificationService = new RuleBasedFixtureClassificationService({
+    requests: new InMemoryClassificationRequestRepository(),
+    statuses: new InMemoryClassificationStatusRepository(),
+    results: new InMemoryClassificationResultRepository()
+  });
+  const scannerService = new FigmaCatalogScannerService(new FixtureFigmaApiClient(), {
+    catalogs: new InMemoryFigmaCatalogRepository(),
+    scans: new InMemoryFigmaCatalogScanRepository(),
+    audits: new InMemoryFigmaCatalogAuditRepository()
+  });
+  const matchingRepositories = {
+    requests: new InMemoryComponentMatchRepository(),
+    results: new InMemoryComponentMatchRepository()
+  };
+  const matchingService = new FixtureComponentMatchingService({
+    requests: matchingRepositories.requests,
+    results: matchingRepositories.results
+  });
+
+  const captureResult = await captureService.capture(fixtures.captureRequest);
+  if (!captureResult.ok) {
+    throw captureResult.error;
+  }
+
+  const normalizedResult = await normalizationService.normalize(
+    captureResult.value,
+    fixtures.productContext
+  );
+  if (!normalizedResult.ok) {
+    throw normalizedResult.error;
+  }
+
+  const classifiedResult = await classificationService.classify(
+    normalizedResult.value
+  );
+  if (!classifiedResult.ok) {
+    throw classifiedResult.error;
+  }
+
+  const scanResult = await scannerService.scan(createFixtureScanRequest());
+  if (!scanResult.ok) {
+    throw scanResult.error;
+  }
+
+  const matchRequest = ComponentMatchRequestSchema.parse({
+    ...fixtures.matchRequest,
+    classificationId: classifiedResult.value.id,
+    figmaCatalogId: scanResult.value.catalog.id,
+    figmaCatalogVersion:
+      scanResult.value.catalog.catalogVersion.fileVersion ?? fixtures.matchRequest.figmaCatalogVersion
+  });
+  const matchResult = await matchingService.match(
+    matchRequest,
+    classifiedResult.value,
+    scanResult.value.catalog
+  );
+  if (!matchResult.ok) {
+    throw matchResult.error;
+  }
+
+  const reviewRequired = await matchingService.queryReviewRequired(matchResult.value.id);
+  const report = await matchingService.getReport(matchResult.value.id);
+
+  logger.info(
+    "Production-to-Figma matching fixture flow completed.",
+    {
+      ...(fixtures.captureRequest.correlationId
+        ? { correlationId: fixtures.captureRequest.correlationId }
+        : {}),
+      captureId: captureResult.value.id,
+      workflowStage: matchResult.value.status,
+      operation: "fixture-matching",
+      resultStatus: "success"
+    },
+    {
+      matchedElementCount: matchResult.value.elementMatches.length,
+      gapCount: matchResult.value.designSystemGaps.length,
+      reviewItemCount: matchResult.value.reviewItems.length
+    }
+  );
+
+  console.log(
+    JSON.stringify(
+      {
+        matchingId: matchResult.value.id,
+        status: matchResult.value.status,
+        elementMatches: matchResult.value.elementMatches.map((item) => ({
+          productionElementId: item.productionElementId,
+          status: item.status,
+          componentId: item.bestCandidate?.candidate.figmaComponentId ?? null,
+          confidence: item.bestCandidate?.score.confidenceLevel ?? "UNKNOWN"
+        })),
+        reviewRequired: reviewRequired.map((item) => item.productionElementId),
+        report: report
+          ? {
+              reuseRate: report.designSystemReuse.existingComponentReuseRate,
+              adaptationRate: report.designSystemReuse.existingComponentAdaptationRate,
+              gaps: report.designSystemGaps
+            }
+          : null
       },
       null,
       2
@@ -544,6 +669,13 @@ if (process.argv.includes("--normalize")) {
 
 if (process.argv.includes("--classify")) {
   runClassificationDemo().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--match")) {
+  runMatchingDemo().catch((error: unknown) => {
     console.error(error);
     process.exitCode = 1;
   });

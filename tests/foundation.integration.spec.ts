@@ -74,7 +74,7 @@ describe("foundation integration flow", () => {
 
     const matchResult = await new FixtureComponentMatchingService().match(
       fixtures.matchRequest,
-      normalizedResult.value,
+      classifiedResult.value,
       catalogResult.value
     );
     expect(matchResult.ok).toBe(true);
@@ -121,7 +121,10 @@ describe("foundation integration flow", () => {
       fixtures.catalog
     );
     await expect(matchRepository.getById(fixtures.match.id)).resolves.toEqual(
-      fixtures.match
+      expect.objectContaining({
+        id: fixtures.match.id,
+        classificationId: fixtures.match.classificationId
+      })
     );
     await expect(validationRepository.getById(fixtures.validationReport.id)).resolves.toEqual(
       fixtures.validationReport

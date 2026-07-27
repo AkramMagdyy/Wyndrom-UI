@@ -14,7 +14,7 @@ This repository currently provides the project foundation:
 - in-memory persistence adapters for development and tests
 - a fixture-based end-to-end demonstration flow
 
-Real matching logic is still deferred. This repository now includes a fixture-backed production capture engine, a real Playwright-based capture boundary, a deterministic production UI normalization engine with structural analysis, a deterministic UI classification engine with persisted results and review items, and a Figma scanner architecture with persistence, search, caching, and audit generation.
+This repository now includes a fixture-backed production capture engine, a real Playwright-based capture boundary, a deterministic production UI normalization engine with structural analysis, a deterministic UI classification engine with persisted results and review items, a Figma scanner architecture with persistence, search, caching, and audit generation, and a deterministic production-to-Figma component matching engine with scoring, gaps, legacy detection, review items, and reporting.
 
 ## Module overview
 
@@ -24,7 +24,7 @@ Real matching logic is still deferred. This repository now includes a fixture-ba
 - `packages/production-model`: production UI normalization pipeline, structural analysis, and fixture adapter
 - `packages/ui-classifier`: deterministic UI classification engine, rule evaluation, compounds, review items, and fixture adapter
 - `packages/figma-catalog`: Figma scanner, API client boundary, normalization, search, and audit generation
-- `packages/component-matcher`: matching service boundary and fixture adapter
+- `packages/component-matcher`: deterministic matching engine, candidate retrieval, explainable scoring, report generation, and query helpers
 - `packages/design-system-governance`: governance service boundary and fixture adapter
 - `packages/reconstruction-engine`: reconstruction planning boundary and fixture adapter
 - `packages/validation-engine`: validation boundary and fixture adapter
@@ -35,6 +35,7 @@ Scanner-specific detail lives in [docs/features/figma-design-system-scanner.md](
 Capture-specific detail lives in [docs/features/production-page-capture.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-page-capture.md:1).
 Normalization-specific detail lives in [docs/features/production-ui-normalization.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-ui-normalization.md:1).
 Classification-specific detail lives in [docs/features/production-ui-classification.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-ui-classification.md:1).
+Matching-specific detail lives in [docs/features/production-figma-component-matching.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-figma-component-matching.md:1).
 
 ## Local development
 
@@ -78,6 +79,12 @@ npm run demo:normalize
 npm run demo:classify
 ```
 
+### Run the matching demo
+
+```bash
+npm run demo:match
+```
+
 ### Run quality checks
 
 ```bash
@@ -98,6 +105,6 @@ npm run build
 - browser capture implementation belongs in `packages/browser-capture`
 - Figma scanning belongs in `packages/figma-catalog`
 - UI classification enhancements belong in `packages/ui-classifier`
-- matching algorithms belong in `packages/component-matcher`
+- matching algorithms and review/report extensions belong in `packages/component-matcher`
 - Figma write planning expansion belongs in `packages/reconstruction-engine`
 - validation metrics expansion belongs in `packages/validation-engine`
