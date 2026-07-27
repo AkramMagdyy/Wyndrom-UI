@@ -7,6 +7,7 @@ import {
 } from "../../../../lib/analysis-dashboard";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 const parseInteger = (value: string | null): number | undefined => {
   if (value === null) {

@@ -1,17 +1,55 @@
 import "server-only";
 
 import { access, mkdir } from "node:fs/promises";
+import path from "node:path";
 
-const createConfig = () =>
-  ({
-    ...process.env,
+const isServerlessRuntime = (
+  env: Record<string, string | undefined>
+): boolean =>
+  env.VERCEL === "1" ||
+  env.VERCEL === "true" ||
+  typeof env.VERCEL_ENV === "string" ||
+  typeof env.AWS_LAMBDA_FUNCTION_NAME === "string" ||
+  env.AWS_EXECUTION_ENV?.startsWith("AWS_Lambda_") === true;
+
+const getWebAnalysisPaths = (
+  env: Record<string, string | undefined>
+): {
+  outputDirectory: string;
+  artifactDirectory: string;
+} => {
+  if (!isServerlessRuntime(env)) {
+    return {
+      outputDirectory: ".artifacts/web-analysis",
+      artifactDirectory: ".artifacts"
+    };
+  }
+
+  return {
+    outputDirectory: path.join("/tmp", "wyndrom-ui", "analysis-runs"),
+    artifactDirectory: path.join("/tmp", "wyndrom-ui", "capture-artifacts")
+  };
+};
+
+export const resolveWebAnalysisEnvironment = (
+  env: Record<string, string | undefined> = process.env
+) => {
+  const paths = getWebAnalysisPaths(env);
+
+  return {
+    ...env,
     ANALYSIS_OUTPUT_DIRECTORY:
-      process.env.ANALYSIS_OUTPUT_DIRECTORY ?? ".artifacts/web-analysis",
+      env.ANALYSIS_OUTPUT_DIRECTORY ?? paths.outputDirectory,
+    CAPTURE_ARTIFACT_DIRECTORY:
+      env.CAPTURE_ARTIFACT_DIRECTORY ?? paths.artifactDirectory,
     ANALYSIS_ENABLE_JSON_EXPORT:
-      process.env.ANALYSIS_ENABLE_JSON_EXPORT ?? "true",
+      env.ANALYSIS_ENABLE_JSON_EXPORT ?? "true",
     ANALYSIS_ENABLE_MARKDOWN_EXPORT:
-      process.env.ANALYSIS_ENABLE_MARKDOWN_EXPORT ?? "true"
-  });
+      env.ANALYSIS_ENABLE_MARKDOWN_EXPORT ?? "true"
+  };
+};
+
+const createConfig = () => resolveWebAnalysisEnvironment(process.env);
 
 export interface DashboardSnapshot {
   runId: string;
