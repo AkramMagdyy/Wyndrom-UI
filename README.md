@@ -14,7 +14,7 @@ This repository currently provides the project foundation:
 - in-memory persistence adapters for development and tests
 - a fixture-based end-to-end demonstration flow
 
-Real matching logic is still deferred. This repository now includes a fixture-backed production capture engine, a real Playwright-based capture boundary, a deterministic production UI normalization engine with structural analysis, and a Figma scanner architecture with persistence, search, caching, and audit generation.
+Real matching logic is still deferred. This repository now includes a fixture-backed production capture engine, a real Playwright-based capture boundary, a deterministic production UI normalization engine with structural analysis, a deterministic UI classification engine with persisted results and review items, and a Figma scanner architecture with persistence, search, caching, and audit generation.
 
 ## Module overview
 
@@ -22,7 +22,7 @@ Real matching logic is still deferred. This repository now includes a fixture-ba
 - `packages/shared-types`: versioned contracts, schemas, errors, config, logging, workflow rules
 - `packages/browser-capture`: production page capture engine, URL policy, artifact storage, selector generation, fixture adapter, and Playwright boundary
 - `packages/production-model`: production UI normalization pipeline, structural analysis, and fixture adapter
-- `packages/ui-classifier`: classification service boundary and fixture adapter
+- `packages/ui-classifier`: deterministic UI classification engine, rule evaluation, compounds, review items, and fixture adapter
 - `packages/figma-catalog`: Figma scanner, API client boundary, normalization, search, and audit generation
 - `packages/component-matcher`: matching service boundary and fixture adapter
 - `packages/design-system-governance`: governance service boundary and fixture adapter
@@ -34,6 +34,7 @@ More detail lives in [docs/architecture.md](/Users/afaqy/Documents/Wyndrom%20UI/
 Scanner-specific detail lives in [docs/features/figma-design-system-scanner.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/figma-design-system-scanner.md:1).
 Capture-specific detail lives in [docs/features/production-page-capture.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-page-capture.md:1).
 Normalization-specific detail lives in [docs/features/production-ui-normalization.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-ui-normalization.md:1).
+Classification-specific detail lives in [docs/features/production-ui-classification.md](/Users/afaqy/Documents/Wyndrom%20UI/docs/features/production-ui-classification.md:1).
 
 ## Local development
 
@@ -69,6 +70,12 @@ npm run demo:capture
 
 ```bash
 npm run demo:normalize
+```
+
+### Run the classification demo
+
+```bash
+npm run demo:classify
 ```
 
 ### Run quality checks

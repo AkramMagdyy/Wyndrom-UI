@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|review|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -1170,6 +1170,483 @@ export const NormalizedUIPageSchema = z.object({
   status: NormalizationStatusSchema
 });
 
+export const ClassificationStatusSchema = z.enum([
+  "COMPLETED",
+  "PARTIALLY_COMPLETED",
+  "FAILED",
+  "CANCELLED"
+]);
+
+export const ClassificationConfidenceLevelSchema = z.enum([
+  "HIGH",
+  "MEDIUM",
+  "LOW",
+  "UNKNOWN"
+]);
+
+export const ClassificationUnknownCategoryPolicySchema = z.enum([
+  "ALLOW_UNKNOWN",
+  "REQUIRE_REVIEW"
+]);
+
+export const ClassificationOptionsSchema = z.object({
+  minimumConfidence: z.number().min(0).max(1).default(0.45),
+  includeAlternativeCandidates: z.boolean().default(true),
+  maximumCandidatesPerElement: z.number().int().positive().default(3),
+  enableCompoundDetection: z.boolean().default(true),
+  enableRepeatedPatternContext: z.boolean().default(true),
+  enableHeuristicRules: z.boolean().default(true),
+  enableAIReview: z.boolean().default(false),
+  reviewThreshold: z.number().min(0).max(1).default(0.65),
+  unknownCategoryPolicy: ClassificationUnknownCategoryPolicySchema.default("REQUIRE_REVIEW")
+});
+
+export const UIClassificationRequestSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  classificationId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  classificationOptions: ClassificationOptionsSchema.default({
+    minimumConfidence: 0.45,
+    includeAlternativeCandidates: true,
+    maximumCandidatesPerElement: 3,
+    enableCompoundDetection: true,
+    enableRepeatedPatternContext: true,
+    enableHeuristicRules: true,
+    enableAIReview: false,
+    reviewThreshold: 0.65,
+    unknownCategoryPolicy: "REQUIRE_REVIEW"
+  }),
+  ruleSetVersion: z.string().min(1).default("1.0.0"),
+  requestCorrelationId: z.string().min(1).optional(),
+  forceRefresh: z.boolean().default(false)
+});
+
+export const UIClassificationGroupSchema = z.enum([
+  "ACTIONS",
+  "FORM_CONTROLS",
+  "NAVIGATION",
+  "DATA_DISPLAY",
+  "CONTAINERS",
+  "TABLES",
+  "FEEDBACK",
+  "OVERLAYS",
+  "PRODUCT_SPECIFIC",
+  "UNKNOWN"
+]);
+
+export const UIClassificationCategorySchema = z.enum([
+  "BUTTON",
+  "PRIMARY_BUTTON",
+  "SECONDARY_BUTTON",
+  "TERTIARY_BUTTON",
+  "GHOST_BUTTON",
+  "DANGER_BUTTON",
+  "ICON_BUTTON",
+  "SPLIT_BUTTON",
+  "TOGGLE_BUTTON",
+  "FLOATING_ACTION_BUTTON",
+  "LINK",
+  "ACTION_LINK",
+  "INPUT",
+  "TEXT_INPUT",
+  "PASSWORD_INPUT",
+  "NUMBER_INPUT",
+  "SEARCH_INPUT",
+  "DATE_INPUT",
+  "TIME_INPUT",
+  "DATE_TIME_INPUT",
+  "FILE_INPUT",
+  "TEXT_AREA",
+  "SELECT",
+  "COMBOBOX",
+  "AUTOCOMPLETE",
+  "CHECKBOX",
+  "RADIO",
+  "SWITCH",
+  "SLIDER",
+  "RANGE_CONTROL",
+  "FORM_FIELD",
+  "FIELD_LABEL",
+  "HELPER_TEXT",
+  "VALIDATION_MESSAGE",
+  "ERROR_MESSAGE",
+  "NAVIGATION",
+  "NAVIGATION_ITEM",
+  "SIDEBAR",
+  "SIDEBAR_ITEM",
+  "TOP_NAVIGATION",
+  "BREADCRUMB",
+  "BREADCRUMB_ITEM",
+  "TAB_LIST",
+  "TAB",
+  "MENU",
+  "MENU_ITEM",
+  "DROPDOWN_MENU",
+  "PAGINATION",
+  "PAGINATION_ITEM",
+  "STEP_INDICATOR",
+  "TEXT",
+  "HEADING",
+  "PARAGRAPH",
+  "LABEL",
+  "CAPTION",
+  "ICON",
+  "IMAGE",
+  "AVATAR",
+  "BADGE",
+  "STATUS_BADGE",
+  "TAG",
+  "CHIP",
+  "TOOLTIP",
+  "KEY_VALUE",
+  "STATISTIC",
+  "PROGRESS_BAR",
+  "PROGRESS_INDICATOR",
+  "DIVIDER",
+  "CARD",
+  "PANEL",
+  "SECTION",
+  "TOOLBAR",
+  "FILTER_BAR",
+  "ACTION_GROUP",
+  "FORM_GROUP",
+  "FIELD_GROUP",
+  "LIST",
+  "LIST_ITEM",
+  "ACCORDION",
+  "ACCORDION_ITEM",
+  "TABLE",
+  "TABLE_HEADER",
+  "TABLE_BODY",
+  "TABLE_ROW",
+  "TABLE_HEADER_ROW",
+  "TABLE_CELL",
+  "TABLE_HEADER_CELL",
+  "TABLE_SELECTION_CELL",
+  "TABLE_STATUS_CELL",
+  "TABLE_ACTION_CELL",
+  "DATA_GRID",
+  "DATA_GRID_ROW",
+  "DATA_GRID_CELL",
+  "ALERT",
+  "NOTIFICATION",
+  "TOAST",
+  "EMPTY_STATE",
+  "LOADING_STATE",
+  "SKELETON",
+  "ERROR_STATE",
+  "SUCCESS_STATE",
+  "WARNING_STATE",
+  "INFO_STATE",
+  "MODAL",
+  "DIALOG",
+  "DRAWER",
+  "POPOVER",
+  "DROPDOWN",
+  "CONTEXT_MENU",
+  "OVERLAY",
+  "BACKDROP",
+  "PRODUCT_SPECIFIC_COMPONENT",
+  "COMPOUND_COMPONENT",
+  "DECORATIVE_ELEMENT",
+  "UNKNOWN",
+  "UNCLASSIFIED"
+]);
+
+export const ClassificationEvidenceSourceSchema = z.enum([
+  "VERIFIED_SEMANTIC",
+  "ACCESSIBILITY",
+  "INTERACTION",
+  "STRUCTURAL",
+  "VISUAL",
+  "TEXTUAL",
+  "CONTEXTUAL",
+  "REPEATED_PATTERN",
+  "HEURISTIC",
+  "AI_RECOMMENDATION",
+  "HUMAN_OVERRIDE"
+]);
+
+export const RulePriorityBucketSchema = z.enum([
+  "VERIFIED_SEMANTIC",
+  "ACCESSIBILITY",
+  "INTERACTION",
+  "COMPOUND_PATTERN",
+  "REPEATED_PATTERN",
+  "REGION_CONTEXT",
+  "VISUAL",
+  "TEXTUAL",
+  "WEAK_HEURISTIC"
+]);
+
+export const ClassificationRuleDefinitionSchema = z.object({
+  ruleId: z.string().min(1),
+  ruleVersion: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().min(1),
+  priority: z.number().int().nonnegative(),
+  priorityBucket: RulePriorityBucketSchema,
+  supportedInputTypes: z.array(z.string()).default([]),
+  candidateCategory: UIClassificationCategorySchema,
+  confidenceContribution: z.number().min(0).max(1),
+  reviewPolicy: z.enum(["NONE", "WHEN_LOW_CONFIDENCE", "ALWAYS"]).default("NONE")
+});
+
+export const ClassificationEvidenceSchema = z.object({
+  source: ClassificationEvidenceSourceSchema,
+  detail: z.string().min(1),
+  ruleId: z.string().optional(),
+  relatedElementIds: z.array(StableIdSchema).default([])
+});
+
+export const ClassificationCandidateSchema = z.object({
+  categoryGroup: UIClassificationGroupSchema,
+  category: UIClassificationCategorySchema,
+  subcategory: UIClassificationCategorySchema.optional(),
+  roleTags: z.array(z.string()).default([]),
+  domainTags: z.array(z.string()).default([]),
+  confidenceScore: z.number().min(0).max(1),
+  confidenceLevel: ClassificationConfidenceLevelSchema,
+  supportingRuleIds: z.array(z.string()).default([]),
+  positiveEvidence: z.array(ClassificationEvidenceSchema).default([]),
+  negativeEvidence: z.array(ClassificationEvidenceSchema).default([]),
+  missingEvidence: z.array(z.string()).default([]),
+  reviewRequired: z.boolean().default(false)
+});
+
+export const ClassifiedElementResultSchema = z.object({
+  id: StableIdSchema,
+  elementId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  sourceElementIds: z.array(StableIdSchema).default([]),
+  categoryGroup: UIClassificationGroupSchema,
+  category: UIClassificationCategorySchema,
+  subcategory: UIClassificationCategorySchema.optional(),
+  roleTags: z.array(z.string()).default([]),
+  domainTags: z.array(z.string()).default([]),
+  confidenceScore: z.number().min(0).max(1),
+  confidenceLevel: ClassificationConfidenceLevelSchema,
+  finalCandidate: ClassificationCandidateSchema,
+  alternativeCandidates: z.array(ClassificationCandidateSchema).default([]),
+  positiveEvidence: z.array(ClassificationEvidenceSchema).default([]),
+  negativeEvidence: z.array(ClassificationEvidenceSchema).default([]),
+  unresolvedEvidence: z.array(ClassificationEvidenceSchema).default([]),
+  supportingRuleIds: z.array(z.string()).default([]),
+  reviewRequired: z.boolean().default(false),
+  traceability: SourceTraceabilityDetailSchema
+});
+
+export const CompoundSubcomponentRoleSchema = z.enum([
+  "FIELD_LABEL",
+  "CONTROL",
+  "LEADING_ICON",
+  "TRAILING_ICON",
+  "HELPER_TEXT",
+  "VALIDATION_MESSAGE",
+  "REQUIRED_MARKER",
+  "CARD_HEADER",
+  "CARD_TITLE",
+  "CARD_SUBTITLE",
+  "CARD_BODY",
+  "CARD_MEDIA",
+  "CARD_ACTIONS",
+  "CARD_FOOTER",
+  "TABLE_HEADER",
+  "TABLE_HEADER_ROW",
+  "TABLE_BODY",
+  "TABLE_ROW",
+  "TABLE_CELL",
+  "TABLE_ACTION_CELL",
+  "TABLE_STATUS_CELL"
+]);
+
+export const CompoundClassificationSchema = z.object({
+  id: StableIdSchema,
+  compoundId: StableIdSchema,
+  rootElementId: StableIdSchema,
+  memberElementIds: z.array(StableIdSchema).default([]),
+  categoryGroup: UIClassificationGroupSchema,
+  category: UIClassificationCategorySchema,
+  subcategory: UIClassificationCategorySchema.optional(),
+  subcomponentRoles: z
+    .array(
+      z.object({
+        elementId: StableIdSchema,
+        role: CompoundSubcomponentRoleSchema
+      })
+    )
+    .default([]),
+  candidateAlternatives: z.array(ClassificationCandidateSchema).default([]),
+  evidence: z.array(ClassificationEvidenceSchema).default([]),
+  confidenceScore: z.number().min(0).max(1),
+  confidenceLevel: ClassificationConfidenceLevelSchema,
+  reviewRequired: z.boolean().default(false)
+});
+
+export const PatternClassificationSchema = z.object({
+  id: StableIdSchema,
+  patternId: StableIdSchema,
+  categoryGroup: UIClassificationGroupSchema,
+  category: UIClassificationCategorySchema,
+  subcategory: UIClassificationCategorySchema.optional(),
+  memberElementIds: z.array(StableIdSchema).default([]),
+  evidence: z.array(ClassificationEvidenceSchema).default([]),
+  confidenceScore: z.number().min(0).max(1),
+  confidenceLevel: ClassificationConfidenceLevelSchema,
+  supportingRuleIds: z.array(z.string()).default([]),
+  reviewRequired: z.boolean().default(false)
+});
+
+export const ClassificationReviewItemSchema = z.object({
+  reviewId: StableIdSchema,
+  elementIds: z.array(StableIdSchema).default([]),
+  candidateCategories: z.array(UIClassificationCategorySchema).default([]),
+  recommendedCategory: UIClassificationCategorySchema.optional(),
+  reason: z.string().min(1),
+  evidence: z.array(ClassificationEvidenceSchema).default([]),
+  impact: z.string().min(1),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).default("MEDIUM"),
+  status: z.enum(["PENDING", "APPROVED", "CHANGED", "REJECTED", "DEFERRED"]).default("PENDING")
+});
+
+export const ClassificationConflictSchema = z.object({
+  conflictId: StableIdSchema,
+  elementIds: z.array(StableIdSchema).default([]),
+  classificationCandidates: z.array(UIClassificationCategorySchema).default([]),
+  conflictingEvidence: z.array(ClassificationEvidenceSchema).default([]),
+  severity: z.enum(["INFO", "WARNING", "ERROR", "BLOCKING"]).default("WARNING"),
+  resolution: z.string().min(1),
+  reviewRequired: z.boolean().default(true)
+});
+
+export const ClassificationOverrideSchema = z.object({
+  overrideId: StableIdSchema,
+  classificationId: StableIdSchema,
+  elementIds: z.array(StableIdSchema).default([]),
+  originalCategory: UIClassificationCategorySchema,
+  approvedCategory: UIClassificationCategorySchema,
+  reason: z.string().min(1),
+  reviewerReference: z.string().min(1).optional(),
+  createdAt: z.string().datetime(),
+  status: z.enum(["PENDING", "APPROVED", "REJECTED"]).default("PENDING")
+});
+
+export const ClassificationWarningSchema = z.object({
+  code: z.enum([
+    "INCOMPLETE_SOURCE",
+    "LOW_CONFIDENCE_CLASSIFICATION",
+    "AMBIGUOUS_CLASSIFICATION",
+    "UNSUPPORTED_PATTERN",
+    "PRODUCT_SPECIFIC_PATTERN",
+    "RULE_CONFLICT",
+    "AI_REVIEW_DISABLED",
+    "OVERRIDE_PENDING"
+  ]),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]).default("WARNING"),
+  affectedElementIds: z.array(StableIdSchema).default([]),
+  message: z.string().min(1),
+  reviewRequired: z.boolean().default(false)
+});
+
+export const ClassificationStatisticsSchema = z.object({
+  totalNormalizedElements: z.number().int().nonnegative().default(0),
+  classifiableElements: z.number().int().nonnegative().default(0),
+  classifiedElements: z.number().int().nonnegative().default(0),
+  unclassifiedElements: z.number().int().nonnegative().default(0),
+  unknownElements: z.number().int().nonnegative().default(0),
+  compoundComponents: z.number().int().nonnegative().default(0),
+  productSpecificComponents: z.number().int().nonnegative().default(0),
+  reviewRequiredElements: z.number().int().nonnegative().default(0),
+  highConfidenceCount: z.number().int().nonnegative().default(0),
+  mediumConfidenceCount: z.number().int().nonnegative().default(0),
+  lowConfidenceCount: z.number().int().nonnegative().default(0),
+  unknownConfidenceCount: z.number().int().nonnegative().default(0),
+  categoryDistribution: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  compoundDistribution: z.record(z.string(), z.number().int().nonnegative()).default({})
+});
+
+export const ClassificationReportSchema = z.object({
+  id: StableIdSchema,
+  classificationId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  coverage: z.object({
+    totalNormalizedElements: z.number().int().nonnegative(),
+    classifiableElements: z.number().int().nonnegative(),
+    classifiedElements: z.number().int().nonnegative(),
+    unclassifiedElements: z.number().int().nonnegative(),
+    unknownElements: z.number().int().nonnegative(),
+    compoundComponents: z.number().int().nonnegative(),
+    productSpecificComponents: z.number().int().nonnegative(),
+    reviewRequiredElements: z.number().int().nonnegative()
+  }),
+  confidence: z.object({
+    highConfidenceCount: z.number().int().nonnegative(),
+    mediumConfidenceCount: z.number().int().nonnegative(),
+    lowConfidenceCount: z.number().int().nonnegative(),
+    unknownConfidenceCount: z.number().int().nonnegative()
+  }),
+  categoryDistribution: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  compoundCoverage: z.record(z.string(), z.number().int().nonnegative()).default({}),
+  qualityFindings: z.object({
+    conflicts: z.number().int().nonnegative(),
+    missingEvidence: z.number().int().nonnegative(),
+    incompleteSourceSections: z.number().int().nonnegative(),
+    ruleAmbiguities: z.number().int().nonnegative(),
+    unresolvedProductSpecificPatterns: z.number().int().nonnegative(),
+    humanReviewItems: z.number().int().nonnegative()
+  }),
+  evidenceBreakdown: z.object({
+    verifiedSemanticClassification: z.number().int().nonnegative(),
+    deterministicStructuralClassification: z.number().int().nonnegative(),
+    heuristicClassification: z.number().int().nonnegative(),
+    aiAssistedRecommendation: z.number().int().nonnegative(),
+    humanOverride: z.number().int().nonnegative(),
+    unknown: z.number().int().nonnegative()
+  }),
+  stageDurations: z.array(StageDurationSchema).default([])
+});
+
+export const UIClassificationResultSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  classificationId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  projectId: StableIdSchema,
+  productId: StableIdSchema,
+  elementClassifications: z.array(ClassifiedElementResultSchema).default([]),
+  compoundClassifications: z.array(CompoundClassificationSchema).default([]),
+  patternClassifications: z.array(PatternClassificationSchema).default([]),
+  reviewItems: z.array(ClassificationReviewItemSchema).default([]),
+  conflicts: z.array(ClassificationConflictSchema).default([]),
+  overrides: z.array(ClassificationOverrideSchema).default([]),
+  statistics: ClassificationStatisticsSchema,
+  warnings: z.array(ClassificationWarningSchema).default([]),
+  ruleSetVersion: z.string().min(1),
+  ruleVersionsUsed: z.array(z.string()).default([]),
+  classificationEngineVersion: z.string().min(1),
+  report: ClassificationReportSchema.optional(),
+  createdAt: z.string().datetime(),
+  status: ClassificationStatusSchema
+});
+
+export const ClassificationStatusRecordSchema = z.object({
+  id: StableIdSchema,
+  classificationId: StableIdSchema,
+  normalizationId: StableIdSchema,
+  captureId: StableIdSchema,
+  status: ClassificationStatusSchema,
+  startedAt: z.string().datetime(),
+  completedAt: z.string().datetime().optional(),
+  warningCount: z.number().int().nonnegative().default(0),
+  errorMessage: z.string().optional()
+});
+
 export const FigmaScanModeSchema = z.enum([
   "FULL_FILE",
   "SELECTED_PAGES",
@@ -1819,6 +2296,23 @@ export type NormalizedUIRegion = z.infer<typeof NormalizedUIRegionSchema>;
 export type RepeatedStructure = z.infer<typeof RepeatedStructureSchema>;
 export type StructuralWarning = z.infer<typeof StructuralWarningSchema>;
 export type StructuralAnalysisReport = z.infer<typeof StructuralAnalysisReportSchema>;
+export type UIClassificationRequest = z.infer<typeof UIClassificationRequestSchema>;
+export type ClassificationOptions = z.infer<typeof ClassificationOptionsSchema>;
+export type UIClassificationResult = z.infer<typeof UIClassificationResultSchema>;
+export type ClassifiedElementResult = z.infer<typeof ClassifiedElementResultSchema>;
+export type ClassificationCandidate = z.infer<typeof ClassificationCandidateSchema>;
+export type ClassificationRuleDefinition = z.infer<typeof ClassificationRuleDefinitionSchema>;
+export type ClassificationEvidence = z.infer<typeof ClassificationEvidenceSchema>;
+export type CompoundClassification = z.infer<typeof CompoundClassificationSchema>;
+export type PatternClassification = z.infer<typeof PatternClassificationSchema>;
+export type ClassificationReviewItem = z.infer<typeof ClassificationReviewItemSchema>;
+export type ClassificationConflict = z.infer<typeof ClassificationConflictSchema>;
+export type ClassificationOverride = z.infer<typeof ClassificationOverrideSchema>;
+export type ClassificationStatistics = z.infer<typeof ClassificationStatisticsSchema>;
+export type ClassificationReport = z.infer<typeof ClassificationReportSchema>;
+export type ClassificationStatusRecord = z.infer<typeof ClassificationStatusRecordSchema>;
+export type UIClassificationCategory = z.infer<typeof UIClassificationCategorySchema>;
+export type UIClassificationGroup = z.infer<typeof UIClassificationGroupSchema>;
 export type FigmaCatalogScanRequest = z.infer<typeof FigmaCatalogScanRequestSchema>;
 export type FigmaCatalogScanResult = z.infer<typeof FigmaCatalogScanResultSchema>;
 export type FigmaCatalogAuditSummary = z.infer<typeof FigmaCatalogAuditSummarySchema>;

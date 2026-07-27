@@ -74,7 +74,7 @@ describe("foundation integration flow", () => {
 
     const matchResult = await new FixtureComponentMatchingService().match(
       fixtures.matchRequest,
-      classifiedResult.value,
+      normalizedResult.value,
       catalogResult.value
     );
     expect(matchResult.ok).toBe(true);
@@ -95,7 +95,7 @@ describe("foundation integration flow", () => {
     await decisionRepository.save(governanceResult.value.decision);
 
     const reconstructionResult = await new FixtureReconstructionPlanningService().plan(
-      classifiedResult.value,
+      normalizedResult.value,
       matchResult.value,
       governanceResult.value.decision
     );
@@ -107,7 +107,7 @@ describe("foundation integration flow", () => {
     await reconstructionRepository.save(reconstructionResult.value);
 
     const validationResult = await new FixtureValidationService().validate(
-      classifiedResult.value,
+      normalizedResult.value,
       reconstructionResult.value
     );
     expect(validationResult.ok).toBe(true);

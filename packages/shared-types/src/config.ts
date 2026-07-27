@@ -45,6 +45,17 @@ export const AppConfigSchema = z.object({
     detectPageRegions: z.boolean().default(true),
     preserveRawEvidence: z.boolean().default(true)
   }),
+  classification: z.object({
+    minimumConfidence: z.number().min(0).max(1).default(0.45),
+    maximumCandidatesPerElement: z.number().int().positive().default(3),
+    reviewThreshold: z.number().min(0).max(1).default(0.65),
+    includeAlternativeCandidates: z.boolean().default(true),
+    enableCompoundDetection: z.boolean().default(true),
+    enableRepeatedPatternContext: z.boolean().default(true),
+    enableHeuristicRules: z.boolean().default(true),
+    enableAIReview: z.boolean().default(false),
+    unknownCategoryPolicy: z.enum(["ALLOW_UNKNOWN", "REQUIRE_REVIEW"]).default("REQUIRE_REVIEW")
+  }),
   figma: z.object({
     apiBaseUrl: z.url().default("https://api.figma.com"),
     accessToken: z.string().optional(),
@@ -146,6 +157,33 @@ export const parseConfig = (
       preserveRawEvidence: env.NORMALIZATION_PRESERVE_RAW_EVIDENCE
         ? booleanFromEnv.parse(env.NORMALIZATION_PRESERVE_RAW_EVIDENCE)
         : undefined
+    },
+    classification: {
+      minimumConfidence: env.CLASSIFICATION_MINIMUM_CONFIDENCE
+        ? Number(env.CLASSIFICATION_MINIMUM_CONFIDENCE)
+        : undefined,
+      maximumCandidatesPerElement: env.CLASSIFICATION_MAX_CANDIDATES_PER_ELEMENT
+        ? Number(env.CLASSIFICATION_MAX_CANDIDATES_PER_ELEMENT)
+        : undefined,
+      reviewThreshold: env.CLASSIFICATION_REVIEW_THRESHOLD
+        ? Number(env.CLASSIFICATION_REVIEW_THRESHOLD)
+        : undefined,
+      includeAlternativeCandidates: env.CLASSIFICATION_INCLUDE_ALTERNATIVE_CANDIDATES
+        ? booleanFromEnv.parse(env.CLASSIFICATION_INCLUDE_ALTERNATIVE_CANDIDATES)
+        : undefined,
+      enableCompoundDetection: env.CLASSIFICATION_ENABLE_COMPOUND_DETECTION
+        ? booleanFromEnv.parse(env.CLASSIFICATION_ENABLE_COMPOUND_DETECTION)
+        : undefined,
+      enableRepeatedPatternContext: env.CLASSIFICATION_ENABLE_REPEATED_PATTERN_CONTEXT
+        ? booleanFromEnv.parse(env.CLASSIFICATION_ENABLE_REPEATED_PATTERN_CONTEXT)
+        : undefined,
+      enableHeuristicRules: env.CLASSIFICATION_ENABLE_HEURISTIC_RULES
+        ? booleanFromEnv.parse(env.CLASSIFICATION_ENABLE_HEURISTIC_RULES)
+        : undefined,
+      enableAIReview: env.CLASSIFICATION_ENABLE_AI_REVIEW
+        ? booleanFromEnv.parse(env.CLASSIFICATION_ENABLE_AI_REVIEW)
+        : undefined,
+      unknownCategoryPolicy: env.CLASSIFICATION_UNKNOWN_CATEGORY_POLICY
     },
     figma: {
       apiBaseUrl: env.FIGMA_API_BASE_URL,

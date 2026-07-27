@@ -1,5 +1,9 @@
 import {
   type ComponentMatch,
+  type ClassificationOverride,
+  type ClassificationStatusRecord,
+  type UIClassificationRequest,
+  type UIClassificationResult,
   type FigmaCatalogAuditSummary,
   type FigmaCatalogScanRequest,
   type FigmaCatalogScanResult,
@@ -47,6 +51,30 @@ export interface NormalizedPageRepository {
   save(page: NormalizedUIPage): Promise<void>;
   getById(id: string): Promise<NormalizedUIPage | undefined>;
   getByCaptureId(captureId: string): Promise<NormalizedUIPage | undefined>;
+}
+
+export interface ClassificationRequestRepository {
+  save(request: UIClassificationRequest): Promise<void>;
+  getById(id: string): Promise<UIClassificationRequest | undefined>;
+}
+
+export interface ClassificationStatusRepository {
+  save(status: ClassificationStatusRecord): Promise<void>;
+  getById(id: string): Promise<ClassificationStatusRecord | undefined>;
+  getByClassificationId(classificationId: string): Promise<ClassificationStatusRecord | undefined>;
+}
+
+export interface ClassificationResultRepository {
+  save(result: UIClassificationResult): Promise<void>;
+  getById(id: string): Promise<UIClassificationResult | undefined>;
+  getByNormalizationId(normalizationId: string): Promise<UIClassificationResult | undefined>;
+  list(): Promise<UIClassificationResult[]>;
+}
+
+export interface ClassificationOverrideRepository {
+  save(override: ClassificationOverride): Promise<void>;
+  getById(id: string): Promise<ClassificationOverride | undefined>;
+  listByClassificationId(classificationId: string): Promise<ClassificationOverride[]>;
 }
 
 export interface FigmaCatalogRepository {
@@ -198,6 +226,90 @@ export class InMemoryNormalizedPageRepository implements NormalizedPageRepositor
     const all = await this.store.list();
 
     return all.find((record) => record.captureId === captureId);
+  }
+}
+
+export class InMemoryClassificationRequestRepository
+  implements ClassificationRequestRepository
+{
+  private readonly store = new InMemoryStore<UIClassificationRequest>();
+
+  public async save(request: UIClassificationRequest): Promise<void> {
+    await this.store.save(request);
+  }
+
+  public async getById(id: string): Promise<UIClassificationRequest | undefined> {
+    return this.store.getById(id);
+  }
+}
+
+export class InMemoryClassificationStatusRepository
+  implements ClassificationStatusRepository
+{
+  private readonly store = new InMemoryStore<ClassificationStatusRecord>();
+
+  public async save(status: ClassificationStatusRecord): Promise<void> {
+    await this.store.save(status);
+  }
+
+  public async getById(id: string): Promise<ClassificationStatusRecord | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByClassificationId(
+    classificationId: string
+  ): Promise<ClassificationStatusRecord | undefined> {
+    const all = await this.store.list();
+
+    return all.find((record) => record.classificationId === classificationId);
+  }
+}
+
+export class InMemoryClassificationResultRepository
+  implements ClassificationResultRepository
+{
+  private readonly store = new InMemoryStore<UIClassificationResult>();
+
+  public async save(result: UIClassificationResult): Promise<void> {
+    await this.store.save(result);
+  }
+
+  public async getById(id: string): Promise<UIClassificationResult | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByNormalizationId(
+    normalizationId: string
+  ): Promise<UIClassificationResult | undefined> {
+    const all = await this.store.list();
+
+    return all.find((record) => record.normalizationId === normalizationId);
+  }
+
+  public async list(): Promise<UIClassificationResult[]> {
+    return this.store.list();
+  }
+}
+
+export class InMemoryClassificationOverrideRepository
+  implements ClassificationOverrideRepository
+{
+  private readonly records = new Map<string, ClassificationOverride>();
+
+  public async save(override: ClassificationOverride): Promise<void> {
+    this.records.set(override.overrideId, override);
+  }
+
+  public async getById(id: string): Promise<ClassificationOverride | undefined> {
+    return this.records.get(id);
+  }
+
+  public async listByClassificationId(
+    classificationId: string
+  ): Promise<ClassificationOverride[]> {
+    const all = [...this.records.values()];
+
+    return all.filter((record) => record.classificationId === classificationId);
   }
 }
 

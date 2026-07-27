@@ -11,6 +11,9 @@ import {
 } from "@wyndrom/figma-catalog";
 import {
   InMemoryCaptureRepository,
+  InMemoryClassificationRequestRepository,
+  InMemoryClassificationResultRepository,
+  InMemoryClassificationStatusRepository,
   InMemoryFigmaCatalogAuditRepository,
   InMemoryComponentMatchRepository,
   InMemoryFigmaCatalogRepository,
@@ -114,7 +117,7 @@ const runFixtureDemo = async (): Promise<void> => {
   const matchRequest = ComponentMatchRequestSchema.parse(fixtures.matchRequest);
   const matchResult = await matchingService.match(
     matchRequest,
-    classifiedResult.value,
+    normalizedResult.value,
     scanResult.value.catalog
   );
 
@@ -133,7 +136,7 @@ const runFixtureDemo = async (): Promise<void> => {
   await decisionRepository.save(governanceResult.value.decision);
 
   const reconstructionResult = await reconstructionService.plan(
-    classifiedResult.value,
+    normalizedResult.value,
     matchResult.value,
     governanceResult.value.decision
   );
@@ -145,7 +148,7 @@ const runFixtureDemo = async (): Promise<void> => {
   await reconstructionRepository.save(reconstructionResult.value);
 
   const validationResult = await validationService.validate(
-    classifiedResult.value,
+    normalizedResult.value,
     reconstructionResult.value
   );
 
@@ -169,6 +172,7 @@ const runFixtureDemo = async (): Promise<void> => {
       resultStatus: "success"
     },
     {
+      classificationStatus: classifiedResult.value.status,
       matchStatus: matchResult.value.status,
       scanStatus: scanResult.value.scanResult.status,
       reconstructionStatus: reconstructionResult.value.status,
@@ -182,6 +186,7 @@ const runFixtureDemo = async (): Promise<void> => {
         projectId: fixtures.project.id,
         productContextId: fixtures.productContext.id,
         captureId: captureResult.value.id,
+        classificationId: classifiedResult.value.id,
         catalogId: scanResult.value.catalog.id,
         auditId: scanResult.value.audit.id,
         matchId: matchResult.value.id,
@@ -399,6 +404,116 @@ const runNormalizationDemo = async (): Promise<void> => {
   );
 };
 
+const runClassificationDemo = async (): Promise<void> => {
+  const config = parseConfig(process.env);
+  const logger = new ConsoleLogger({
+    redactProductionText: config.logging.redactProductionText,
+    sensitiveQueryParams: config.security.sensitiveQueryParams
+  });
+  const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
+  const captureService = new FixtureBrowserCaptureService({
+    artifactStorage
+  });
+  const normalizationService = new FixtureUINormalizationService();
+  const classificationRepositories = {
+    requests: new InMemoryClassificationRequestRepository(),
+    statuses: new InMemoryClassificationStatusRepository(),
+    results: new InMemoryClassificationResultRepository()
+  };
+  const classificationService = new RuleBasedFixtureClassificationService(
+    classificationRepositories
+  );
+  const fixtures = createFoundationFixtureBundle();
+  const captureResult = await captureService.capture({
+    ...fixtures.captureRequest,
+    targetUrl: "https://fleet.example.com/fixtures/form"
+  });
+
+  if (!captureResult.ok) {
+    throw captureResult.error;
+  }
+
+  const normalizedResult = await normalizationService.normalize(
+    captureResult.value,
+    fixtures.productContext
+  );
+
+  if (!normalizedResult.ok) {
+    throw normalizedResult.error;
+  }
+
+  const classificationResult = await classificationService.classify(
+    normalizedResult.value,
+    {
+      minimumConfidence: config.classification.minimumConfidence,
+      maximumCandidatesPerElement: config.classification.maximumCandidatesPerElement,
+      reviewThreshold: config.classification.reviewThreshold,
+      includeAlternativeCandidates: config.classification.includeAlternativeCandidates,
+      enableCompoundDetection: config.classification.enableCompoundDetection,
+      enableRepeatedPatternContext: config.classification.enableRepeatedPatternContext,
+      enableHeuristicRules: config.classification.enableHeuristicRules,
+      enableAIReview: config.classification.enableAIReview,
+      unknownCategoryPolicy: config.classification.unknownCategoryPolicy
+    }
+  );
+
+  if (!classificationResult.ok) {
+    throw classificationResult.error;
+  }
+
+  const status = await classificationService.getStatus(classificationResult.value.id);
+  const buttons = await classificationService.queryByCategory(
+    classificationResult.value.id,
+    "BUTTON"
+  );
+  const reviewRequired = await classificationService.queryReviewRequired(
+    classificationResult.value.id
+  );
+
+  logger.info(
+    "Production classification fixture flow completed.",
+    {
+      ...(fixtures.captureRequest.correlationId
+        ? { correlationId: fixtures.captureRequest.correlationId }
+        : {}),
+      captureId: captureResult.value.id,
+      workflowStage: classificationResult.value.status,
+      operation: "fixture-classification",
+      resultStatus: "success"
+    },
+    {
+      classifiedElementCount: classificationResult.value.elementClassifications.length,
+      compoundCount: classificationResult.value.compoundClassifications.length,
+      reviewItemCount: classificationResult.value.reviewItems.length
+    }
+  );
+
+  console.log(
+    JSON.stringify(
+      {
+        classificationId: classificationResult.value.id,
+        status: status?.status ?? classificationResult.value.status,
+        categories: classificationResult.value.elementClassifications.map((item) => ({
+          elementId: item.elementId,
+          category: item.category,
+          confidence: item.confidenceLevel
+        })),
+        buttonMatches: buttons.map((item) => item.elementId),
+        reviewRequired: reviewRequired.map((item) => item.elementId),
+        report: classificationResult.value.report
+          ? {
+              classified: classificationResult.value.report.coverage.classifiedElements,
+              compounds: classificationResult.value.report.coverage.compoundComponents,
+              highConfidence: classificationResult.value.report.confidence.highConfidenceCount
+            }
+          : null
+      },
+      null,
+      2
+    )
+  );
+};
+
 if (process.argv.includes("--fixture")) {
   runFixtureDemo().catch((error: unknown) => {
     console.error(error);
@@ -422,6 +537,13 @@ if (process.argv.includes("--capture")) {
 
 if (process.argv.includes("--normalize")) {
   runNormalizationDemo().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (process.argv.includes("--classify")) {
+  runClassificationDemo().catch((error: unknown) => {
     console.error(error);
     process.exitCode = 1;
   });

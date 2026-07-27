@@ -15,7 +15,8 @@
     "demo:foundation": "node --import tsx apps/analyzer/src/index.ts --fixture",
     "demo:figma-scan": "node --import tsx apps/analyzer/src/index.ts --figma-scan",
     "demo:capture": "node --import tsx apps/analyzer/src/index.ts --capture",
-    "demo:normalize": "node --import tsx apps/analyzer/src/index.ts --normalize"
+    "demo:normalize": "node --import tsx apps/analyzer/src/index.ts --normalize",
+    "demo:classify": "node --import tsx apps/analyzer/src/index.ts --classify"
   },
   "devDependencies": {
     "@eslint/js": "^9.31.0",
