@@ -6,9 +6,14 @@ import type { DashboardSnapshot, RealModePreflightReport } from "../../lib/analy
 import {
   AnalysisRequestManager,
   canRunAnalysis,
+  filterComponentMatchResults,
   filterClassifiedUiElements,
   filterCapturedUiElements,
   getCapturedUiElementById,
+  getComponentMatchForCapturedElement,
+  getComponentMatchForClassification,
+  getComponentMatchResults,
+  getComponentMatchTypeOptions,
   formatDuration,
   formatPercentage,
   getBlockingChecks,
@@ -20,6 +25,7 @@ import {
   getEnvironmentLabel,
   getPreflightStatusLabel,
   getResultHeadline,
+  getSelectedComponentMatchResult,
   getSelectedClassifiedUiElement,
   getSelectedCapturedUiElement,
   getStageViewModels,
@@ -28,6 +34,7 @@ import {
   stringifyRawResponse,
   type AnalysisUiError,
   type ClassificationConfidenceFilter,
+  type ComponentMatchTypeFilter,
   type CapturedUiVisibilityFilter,
   type WorkspaceMode
 } from "../../lib/analysis-interface";
@@ -65,6 +72,16 @@ const formatCapturedUiElementTypeLabel = (value: string): string =>
 const formatCapturedUiFlagLabel = (value: boolean): string =>
   value ? "Yes" : "No";
 
+const formatMatchTypeLabel = (
+  value: "EXACT" | "STRUCTURAL" | "PARTIAL" | "NEAR" | "NO_MATCH"
+): string => {
+  if (value === "NO_MATCH") {
+    return "No match";
+  }
+
+  return `${value[0]}${value.slice(1).toLowerCase()}`;
+};
+
 const formatConfidenceLabel = (
   confidenceLabel: "High" | "Medium" | "Low" | "Unknown",
   confidence?: number
@@ -90,6 +107,12 @@ export default function AnalysisWorkspace(props: {
   initialClassificationConfidence?: ClassificationConfidenceFilter;
   initialClassificationReviewRequiredOnly?: boolean;
   initialSelectedClassificationId?: string | null;
+  initialComponentMatchSearchQuery?: string;
+  initialComponentMatchType?: ComponentMatchTypeFilter;
+  initialComponentMatchConfidence?: ClassificationConfidenceFilter;
+  initialComponentMatchReviewRequiredOnly?: boolean;
+  initialComponentMatchHasSuggestionOnly?: boolean;
+  initialSelectedComponentMatchId?: string | null;
 }) {
   const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
 
@@ -145,6 +168,24 @@ export default function AnalysisWorkspace(props: {
   const [selectedClassificationId, setSelectedClassificationId] = useState<
     string | null
   >(props.initialSelectedClassificationId ?? null);
+  const [componentMatchSearchQuery, setComponentMatchSearchQuery] = useState(
+    props.initialComponentMatchSearchQuery ?? ""
+  );
+  const [componentMatchType, setComponentMatchType] =
+    useState<ComponentMatchTypeFilter>(
+      props.initialComponentMatchType ?? "all"
+    );
+  const [componentMatchConfidence, setComponentMatchConfidence] =
+    useState<ClassificationConfidenceFilter>(
+      props.initialComponentMatchConfidence ?? "all"
+    );
+  const [componentMatchReviewRequiredOnly, setComponentMatchReviewRequiredOnly] =
+    useState(props.initialComponentMatchReviewRequiredOnly ?? false);
+  const [componentMatchHasSuggestionOnly, setComponentMatchHasSuggestionOnly] =
+    useState(props.initialComponentMatchHasSuggestionOnly ?? false);
+  const [selectedComponentMatchId, setSelectedComponentMatchId] = useState<
+    string | null
+  >(props.initialSelectedComponentMatchId ?? null);
 
   useEffect(() => {
     if (!isRunning) {
@@ -269,6 +310,9 @@ export default function AnalysisWorkspace(props: {
         setSelectedClassificationId(
           result.snapshot.classifiedUiElements?.[0]?.id ?? null
         );
+        setSelectedComponentMatchId(
+          result.snapshot.componentMatchResults?.[0]?.id ?? null
+        );
         return;
       }
 
@@ -302,10 +346,13 @@ export default function AnalysisWorkspace(props: {
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
   const capturedUiElements = getCapturedUiElements(snapshot);
   const classifiedUiElements = getClassifiedUiElements(snapshot);
+  const componentMatchResults = getComponentMatchResults(snapshot);
   const capturedUiElementTypeOptions =
     getCapturedUiElementTypeOptions(capturedUiElements);
   const classificationPrimaryTypeOptions =
     getClassificationPrimaryTypeOptions(classifiedUiElements);
+  const componentMatchTypeOptions =
+    getComponentMatchTypeOptions(componentMatchResults);
   const filteredCapturedUiElements = filterCapturedUiElements(
     capturedUiElements,
     {
@@ -325,6 +372,18 @@ export default function AnalysisWorkspace(props: {
       reviewRequiredOnly: classificationReviewRequiredOnly
     }
   );
+  const filteredComponentMatchResults = filterComponentMatchResults(
+    componentMatchResults,
+    capturedUiElements,
+    classifiedUiElements,
+    {
+      searchQuery: componentMatchSearchQuery,
+      matchType: componentMatchType,
+      confidence: componentMatchConfidence,
+      reviewRequiredOnly: componentMatchReviewRequiredOnly,
+      hasSuggestionOnly: componentMatchHasSuggestionOnly
+    }
+  );
   const selectedCapturedUiElement = getSelectedCapturedUiElement(
     filteredCapturedUiElements,
     selectedCapturedUiElementId
@@ -341,6 +400,26 @@ export default function AnalysisWorkspace(props: {
     classifiedUiElements,
     selectedCapturedUiElement?.id ?? null
   );
+  const selectedComponentMatch = getSelectedComponentMatchResult(
+    filteredComponentMatchResults,
+    selectedComponentMatchId
+  );
+  const selectedComponentMatchCapturedElement = getCapturedUiElementById(
+    capturedUiElements,
+    selectedComponentMatch?.capturedElementId ?? null
+  );
+  const selectedComponentMatchClassification = getSelectedClassifiedUiElement(
+    classifiedUiElements,
+    selectedComponentMatch?.classificationId ?? null
+  );
+  const selectedCapturedElementComponentMatch = getComponentMatchForCapturedElement(
+    componentMatchResults,
+    selectedCapturedUiElement?.id ?? null
+  );
+  const selectedClassificationComponentMatch = getComponentMatchForClassification(
+    componentMatchResults,
+    selectedClassification?.id ?? null
+  );
 
   useEffect(() => {
     if (selectedCapturedUiElement?.id !== selectedCapturedUiElementId) {
@@ -353,6 +432,12 @@ export default function AnalysisWorkspace(props: {
       setSelectedClassificationId(selectedClassification?.id ?? null);
     }
   }, [selectedClassification?.id, selectedClassificationId]);
+
+  useEffect(() => {
+    if (selectedComponentMatch?.id !== selectedComponentMatchId) {
+      setSelectedComponentMatchId(selectedComponentMatch?.id ?? null);
+    }
+  }, [selectedComponentMatch?.id, selectedComponentMatchId]);
 
   function handleViewClassificationFromCaptured(): void {
     if (!selectedCapturedElementClassification) {
@@ -378,6 +463,68 @@ export default function AnalysisWorkspace(props: {
     setCapturedUiInteractiveOnly(false);
     setSelectedCapturedUiElementId(selectedClassificationCapturedElement.id);
     setSelectedTab("captured-ui");
+  }
+
+  function handleViewComponentMatchFromCaptured(): void {
+    if (!selectedCapturedElementComponentMatch) {
+      return;
+    }
+
+    setComponentMatchSearchQuery("");
+    setComponentMatchType("all");
+    setComponentMatchConfidence("all");
+    setComponentMatchReviewRequiredOnly(false);
+    setComponentMatchHasSuggestionOnly(false);
+    setSelectedComponentMatchId(selectedCapturedElementComponentMatch.id);
+    setSelectedTab("component-matches");
+  }
+
+  function handleViewComponentMatchFromClassification(): void {
+    if (!selectedClassificationComponentMatch) {
+      return;
+    }
+
+    setComponentMatchSearchQuery("");
+    setComponentMatchType("all");
+    setComponentMatchConfidence("all");
+    setComponentMatchReviewRequiredOnly(false);
+    setComponentMatchHasSuggestionOnly(false);
+    setSelectedComponentMatchId(selectedClassificationComponentMatch.id);
+    setSelectedTab("component-matches");
+  }
+
+  function handleViewCapturedElementFromMatch(): void {
+    if (!selectedComponentMatchCapturedElement) {
+      return;
+    }
+
+    setCapturedUiSearchQuery("");
+    setCapturedUiElementType("");
+    setCapturedUiVisibility("all");
+    setCapturedUiInteractiveOnly(false);
+    setSelectedCapturedUiElementId(selectedComponentMatchCapturedElement.id);
+    setSelectedTab("captured-ui");
+  }
+
+  function handleViewClassificationFromMatch(): void {
+    if (!selectedComponentMatchClassification) {
+      return;
+    }
+
+    setClassificationSearchQuery("");
+    setClassificationPrimaryType("");
+    setClassificationConfidence("all");
+    setClassificationReviewRequiredOnly(false);
+    setSelectedClassificationId(selectedComponentMatchClassification.id);
+    setSelectedTab("classification");
+  }
+
+  function handleViewDesignSystemGapFromMatch(): void {
+    if (!selectedComponentMatch?.designSystemGapId) {
+      return;
+    }
+
+    setSelectedTab("design-system-gaps");
   }
 
   return (
@@ -998,6 +1145,15 @@ export default function AnalysisWorkspace(props: {
                                           View classification
                                         </button>
                                       ) : null}
+                                      {selectedCapturedElementComponentMatch ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewComponentMatchFromCaptured}
+                                        >
+                                          View component match
+                                        </button>
+                                      ) : null}
                                     </div>
                                   </div>
 
@@ -1367,6 +1523,17 @@ export default function AnalysisWorkspace(props: {
                                           View captured element
                                         </button>
                                       ) : null}
+                                      {selectedClassificationComponentMatch ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={
+                                            handleViewComponentMatchFromClassification
+                                          }
+                                        >
+                                          View component match
+                                        </button>
+                                      ) : null}
                                     </div>
                                   </div>
 
@@ -1524,16 +1691,461 @@ export default function AnalysisWorkspace(props: {
                   <>
                     <h3 className={styles.tabTitle}>Component Matches</h3>
                     <p className={styles.tabText}>
-                      Match classifications, confidence scores, and reasoning are not yet available in the
-                      web-safe snapshot returned by the current API.
+                      Explore the safe production-to-Figma matching results linked to
+                      captured UI evidence and classifications.
                     </p>
-                    <div className={styles.emptyState}>
-                      <h4 className={styles.emptyTitle}>No match table was returned.</h4>
-                      <p className={styles.emptyCopy}>
-                        When the API exposes match rows, this section will show production evidence,
-                        suggested Figma components, and review requirements.
-                      </p>
-                    </div>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the component matches explorer.
+                        </p>
+                      </div>
+                    ) : !snapshot.componentMatchResults ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Detailed component matches are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response only includes the summary metrics, so the
+                          explorer stays in its backward-compatible empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={componentMatchSearchQuery}
+                              onChange={(event) =>
+                                setComponentMatchSearchQuery(event.target.value)
+                              }
+                              placeholder="Search element, classification, component, or action"
+                              className={styles.capturedUiInput}
+                              aria-label="Search component matches"
+                            />
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Match type</span>
+                            <select
+                              value={componentMatchType}
+                              onChange={(event) =>
+                                setComponentMatchType(
+                                  event.target.value as ComponentMatchTypeFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter component matches by match type"
+                            >
+                              <option value="all">All match types</option>
+                              {componentMatchTypeOptions.map((type) => (
+                                <option key={type} value={type.toLowerCase()}>
+                                  {formatMatchTypeLabel(type)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Confidence</span>
+                            <select
+                              value={componentMatchConfidence}
+                              onChange={(event) =>
+                                setComponentMatchConfidence(
+                                  event.target.value as ClassificationConfidenceFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter component matches by confidence"
+                            >
+                              <option value="all">All confidence levels</option>
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                              <option value="unknown">Unknown</option>
+                            </select>
+                          </label>
+
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Match flags</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={componentMatchReviewRequiredOnly}
+                                onChange={(event) =>
+                                  setComponentMatchReviewRequiredOnly(
+                                    event.target.checked
+                                  )
+                                }
+                                aria-label="Show only review-required component matches"
+                              />
+                              Review required only
+                            </span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={componentMatchHasSuggestionOnly}
+                                onChange={(event) =>
+                                  setComponentMatchHasSuggestionOnly(
+                                    event.target.checked
+                                  )
+                                }
+                                aria-label="Show only component matches with suggestions"
+                              />
+                              Has suggestion only
+                            </span>
+                          </label>
+                        </div>
+
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Total matches: {componentMatchResults.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Filtered: {filteredComponentMatchResults.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Exact: Reuse existing component
+                          </span>
+                          <span className={styles.tag}>
+                            Structural: Reuse with close structure
+                          </span>
+                          <span className={styles.tag}>
+                            Partial: Compose or adapt
+                          </span>
+                          <span className={styles.tag}>
+                            Near: Human review needed
+                          </span>
+                          <span className={styles.tag}>
+                            No match: Gap or new candidate needed
+                          </span>
+                        </div>
+
+                        {filteredComponentMatchResults.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredComponentMatchResults.map((matchResult) => {
+                                const linkedCapturedElement = getCapturedUiElementById(
+                                  capturedUiElements,
+                                  matchResult.capturedElementId
+                                );
+
+                                return (
+                                  <button
+                                    type="button"
+                                    key={matchResult.id}
+                                    className={`${styles.capturedUiCard} ${
+                                      selectedComponentMatch?.id === matchResult.id
+                                        ? styles.capturedUiCardSelected
+                                        : ""
+                                    }`}
+                                    onClick={() =>
+                                      setSelectedComponentMatchId(matchResult.id)
+                                    }
+                                    aria-pressed={
+                                      selectedComponentMatch?.id === matchResult.id
+                                    }
+                                    aria-label={`Select component match ${matchResult.sourceOrder}`}
+                                  >
+                                    <div className={styles.capturedUiCardHeader}>
+                                      <div>
+                                        <h4 className={styles.detailTitle}>
+                                          {linkedCapturedElement?.textPreview ??
+                                            formatCapturedUiElementTypeLabel(
+                                              matchResult.productionElementType
+                                            )}
+                                        </h4>
+                                        <p className={styles.detailCopy}>
+                                          Classified as{" "}
+                                          <strong>{matchResult.classifiedType}</strong>
+                                        </p>
+                                      </div>
+                                      <span
+                                        className={`${styles.statusChip} ${
+                                          matchResult.matchType === "EXACT"
+                                            ? styles.statusCompleted
+                                            : matchResult.matchType === "STRUCTURAL"
+                                              ? styles.statusRunning
+                                              : matchResult.matchType === "PARTIAL"
+                                                ? styles.statusPartiallyCompleted
+                                                : matchResult.matchType === "NEAR"
+                                                  ? styles.statusWarning
+                                                  : styles.statusFailed
+                                        }`}
+                                      >
+                                        {formatMatchTypeLabel(matchResult.matchType)}
+                                      </span>
+                                    </div>
+
+                                    <div className={styles.capturedUiMeta}>
+                                      <span>
+                                        Suggested component:{" "}
+                                        {matchResult.suggestedComponentName ??
+                                          "No suggestion"}
+                                      </span>
+                                      <span>
+                                        Confidence:{" "}
+                                        {formatConfidenceLabel(
+                                          matchResult.confidenceLabel,
+                                          matchResult.confidence
+                                        )}
+                                      </span>
+                                      <span>
+                                        Review required:{" "}
+                                        {formatCapturedUiFlagLabel(
+                                          matchResult.reviewRequired
+                                        )}
+                                      </span>
+                                      <span>Source order: {matchResult.sourceOrder}</span>
+                                    </div>
+
+                                    <p className={styles.capturedUiPreview}>
+                                      {matchResult.reasoningSummary ??
+                                        "No safe reasoning summary available."}
+                                    </p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected component match details"
+                            >
+                              {selectedComponentMatch ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Component match details
+                                    </h4>
+                                    <div className={styles.inlineActionRow}>
+                                      <span className={styles.tag}>
+                                        #{selectedComponentMatch.sourceOrder}
+                                      </span>
+                                      {selectedComponentMatchCapturedElement ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewCapturedElementFromMatch}
+                                        >
+                                          View captured element
+                                        </button>
+                                      ) : null}
+                                      {selectedComponentMatchClassification ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewClassificationFromMatch}
+                                        >
+                                          View classification
+                                        </button>
+                                      ) : null}
+                                      {selectedComponentMatch.designSystemGapId ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewDesignSystemGapFromMatch}
+                                        >
+                                          View Design System gap
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </div>
+
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Match ID</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked captured element
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.capturedElementId}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked classification
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.classificationId}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Production element type
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiElementTypeLabel(
+                                          selectedComponentMatch.productionElementType
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Classified type
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.classifiedType}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Suggested Figma component
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.suggestedComponentName ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Component-set name
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.suggestedComponentSetName ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Match type</span>
+                                      <p className={styles.definitionValue}>
+                                        {formatMatchTypeLabel(
+                                          selectedComponentMatch.matchType
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Confidence</span>
+                                      <p className={styles.definitionValue}>
+                                        {formatConfidenceLabel(
+                                          selectedComponentMatch.confidenceLabel,
+                                          selectedComponentMatch.confidence
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Match status
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.matchStatus}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Review required
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiFlagLabel(
+                                          selectedComponentMatch.reviewRequired
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe reasoning summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.reasoningSummary ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Matched properties
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.matchedProperties.length > 0
+                                          ? selectedComponentMatch.matchedProperties.join(", ")
+                                          : "No matched properties returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Mismatched properties
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.mismatchedProperties.length >
+                                        0
+                                          ? selectedComponentMatch.mismatchedProperties.join(
+                                              ", "
+                                            )
+                                          : "No mismatched properties returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Alternative components
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.alternativeComponents.length >
+                                        0
+                                          ? selectedComponentMatch.alternativeComponents.join(
+                                              ", "
+                                            )
+                                          : "No alternatives returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Recommended action
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.recommendedAction ??
+                                          "No recommendation returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked Design System gap
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.designSystemGapId ??
+                                          "Not linked"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Source order
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentMatch.sourceOrder}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No component match selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a match result to inspect its safe details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No component matches match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more match results.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
                 ) : null}
 

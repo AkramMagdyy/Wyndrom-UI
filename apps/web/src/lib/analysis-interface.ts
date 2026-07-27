@@ -1,4 +1,5 @@
 import type {
+  ComponentMatchResultSnapshot,
   ClassifiedUiElementSnapshot,
   CapturedUiElementSnapshot,
   DashboardSnapshot,
@@ -39,6 +40,13 @@ export type ClassificationConfidenceFilter =
   | "medium"
   | "low"
   | "unknown";
+export type ComponentMatchTypeFilter =
+  | "all"
+  | "exact"
+  | "structural"
+  | "partial"
+  | "near"
+  | "no_match";
 
 export interface CapturedUiExplorerFilters {
   searchQuery: string;
@@ -54,8 +62,17 @@ export interface ClassificationExplorerFilters {
   reviewRequiredOnly: boolean;
 }
 
+export interface ComponentMatchExplorerFilters {
+  searchQuery: string;
+  matchType: ComponentMatchTypeFilter;
+  confidence: ClassificationConfidenceFilter;
+  reviewRequiredOnly: boolean;
+  hasSuggestionOnly: boolean;
+}
+
 type CapturedUiElement = CapturedUiElementSnapshot;
 type ClassifiedUiElement = ClassifiedUiElementSnapshot;
+type ComponentMatchResult = ComponentMatchResultSnapshot;
 
 export interface AnalysisRunSuccess {
   ok: true;
@@ -468,6 +485,130 @@ export const getClassificationForCapturedElement = (
 
   return (
     elements.find((element) => element.capturedElementId === capturedElementId) ??
+    null
+  );
+};
+
+export const getComponentMatchResults = (
+  snapshot: DashboardSnapshot | null
+): ComponentMatchResult[] => snapshot?.componentMatchResults ?? [];
+
+export const getComponentMatchTypeOptions = (
+  elements: ComponentMatchResult[]
+): ComponentMatchResult["matchType"][] =>
+  Array.from(new Set(elements.map((element) => element.matchType))).sort();
+
+export const filterComponentMatchResults = (
+  elements: ComponentMatchResult[],
+  capturedElements: CapturedUiElement[],
+  classifiedElements: ClassifiedUiElement[],
+  filters: ComponentMatchExplorerFilters
+): ComponentMatchResult[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+  const capturedElementById = new Map(
+    capturedElements.map((element) => [element.id, element] as const)
+  );
+  const classificationById = new Map(
+    classifiedElements.map((element) => [element.id, element] as const)
+  );
+
+  return elements.filter((element) => {
+    if (
+      filters.matchType !== "all" &&
+      element.matchType.toLowerCase() !== filters.matchType
+    ) {
+      return false;
+    }
+
+    if (
+      filters.confidence !== "all" &&
+      element.confidenceLabel.toLowerCase() !== filters.confidence
+    ) {
+      return false;
+    }
+
+    if (filters.reviewRequiredOnly && !element.reviewRequired) {
+      return false;
+    }
+
+    if (filters.hasSuggestionOnly && !element.suggestedComponentId) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    const linkedCapturedElement = capturedElementById.get(element.capturedElementId);
+    const linkedClassification = classificationById.get(element.classificationId);
+    const searchableText = [
+      element.id,
+      element.productionElementType,
+      element.classifiedType,
+      element.suggestedComponentName,
+      element.suggestedComponentSetName,
+      element.matchType,
+      element.confidenceLabel,
+      element.reasoningSummary,
+      element.recommendedAction,
+      element.designSystemGapId,
+      ...element.matchedProperties,
+      ...element.mismatchedProperties,
+      ...element.alternativeComponents,
+      linkedCapturedElement?.textPreview,
+      linkedCapturedElement?.selector,
+      linkedClassification?.primaryType
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase();
+
+    return searchableText.includes(normalizedQuery);
+  });
+};
+
+export const getSelectedComponentMatchResult = (
+  elements: ComponentMatchResult[],
+  selectedMatchId: string | null
+): ComponentMatchResult | null => {
+  if (elements.length === 0) {
+    return null;
+  }
+
+  if (selectedMatchId) {
+    const matched = elements.find((element) => element.id === selectedMatchId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return elements[0] ?? null;
+};
+
+export const getComponentMatchForCapturedElement = (
+  elements: ComponentMatchResult[],
+  capturedElementId: string | null
+): ComponentMatchResult | null => {
+  if (!capturedElementId) {
+    return null;
+  }
+
+  return (
+    elements.find((element) => element.capturedElementId === capturedElementId) ??
+    null
+  );
+};
+
+export const getComponentMatchForClassification = (
+  elements: ComponentMatchResult[],
+  classificationId: string | null
+): ComponentMatchResult | null => {
+  if (!classificationId) {
+    return null;
+  }
+
+  return (
+    elements.find((element) => element.classificationId === classificationId) ??
     null
   );
 };

@@ -4,6 +4,7 @@ import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analysis-workspace/src/index.js";
 import type {
+  ComponentMatch,
   ProductionPageCapture,
   UIClassificationResult
 } from "../../../../dist/packages/shared-types/src/index.js";
@@ -73,6 +74,7 @@ export interface DashboardSnapshot {
   }>;
   capturedUiElements?: CapturedUiElementSnapshot[];
   classifiedUiElements?: ClassifiedUiElementSnapshot[];
+  componentMatchResults?: ComponentMatchResultSnapshot[];
   summary: {
     capturedElements: number;
     classifiedElements: number;
@@ -118,6 +120,29 @@ export interface ClassifiedUiElementSnapshot {
   reasoningSummary?: string;
   evidence: string[];
   alternativeTypes: string[];
+  sourceOrder: number;
+}
+
+export interface ComponentMatchResultSnapshot {
+  id: string;
+  capturedElementId: string;
+  classificationId: string;
+  productionElementType: string;
+  classifiedType: string;
+  suggestedComponentId?: string;
+  suggestedComponentName?: string;
+  suggestedComponentSetName?: string;
+  matchType: "EXACT" | "STRUCTURAL" | "PARTIAL" | "NEAR" | "NO_MATCH";
+  confidence?: number;
+  confidenceLabel: "High" | "Medium" | "Low" | "Unknown";
+  reviewRequired: boolean;
+  matchStatus: string;
+  reasoningSummary?: string;
+  matchedProperties: string[];
+  mismatchedProperties: string[];
+  alternativeComponents: string[];
+  recommendedAction?: string;
+  designSystemGapId?: string;
   sourceOrder: number;
 }
 
@@ -171,6 +196,8 @@ const MAX_ATTRIBUTE_SUMMARY_ITEMS = 6;
 const MAX_REASONING_SUMMARY_LENGTH = 140;
 const MAX_CLASSIFICATION_EVIDENCE_ITEMS = 3;
 const MAX_CLASSIFICATION_ALTERNATIVES = 3;
+const MAX_MATCH_PROPERTY_ITEMS = 4;
+const MAX_ALTERNATIVE_COMPONENTS = 3;
 const SENSITIVE_ATTRIBUTE_NAME_PATTERN =
   /(auth|authorization|cookie|csrf|password|secret|session|token|value)/i;
 
@@ -227,6 +254,18 @@ const toTitleCase = (value: string): string =>
     .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`)
     .join(" ");
 
+const sanitizeSafeLabel = (
+  value: string | undefined,
+  maximumLength = MAX_TEXT_PREVIEW_LENGTH
+): string | undefined =>
+  normalizeBoundedText(
+    value
+      ?.replace(EMAIL_PATTERN, "[redacted email]")
+      .replace(PHONE_PATTERN, "[redacted phone]")
+      .replace(IDENTIFIER_PATTERN, "[redacted identifier]"),
+    maximumLength
+  );
+
 const getConfidenceLabel = (
   value: UIClassificationResult["elementClassifications"][number]["confidenceLevel"]
 ): ClassifiedUiElementSnapshot["confidenceLabel"] => {
@@ -277,6 +316,95 @@ const getPrimaryClassificationType = (
   }
 
   return toTitleCase(classification.category);
+};
+
+const getMatchConfidenceLabel = (
+  value: ComponentMatch["elementMatches"][number]["bestCandidate"] extends infer T
+    ? T extends { score: { confidenceLevel: infer U } }
+      ? U
+      : "UNKNOWN"
+    : "UNKNOWN"
+): ComponentMatchResultSnapshot["confidenceLabel"] => {
+  if (value === "HIGH") {
+    return "High";
+  }
+
+  if (value === "MEDIUM") {
+    return "Medium";
+  }
+
+  if (value === "LOW") {
+    return "Low";
+  }
+
+  return "Unknown";
+};
+
+const getMatchType = (
+  status: ComponentMatch["elementMatches"][number]["status"]
+): ComponentMatchResultSnapshot["matchType"] => {
+  if (status === "EXACT_MATCH") {
+    return "EXACT";
+  }
+
+  if (status === "STRUCTURAL_MATCH") {
+    return "STRUCTURAL";
+  }
+
+  if (status === "PARTIAL_MATCH") {
+    return "PARTIAL";
+  }
+
+  if (status === "NEAR_MATCH" || status === "REQUIRES_HUMAN_REVIEW") {
+    return "NEAR";
+  }
+
+  return "NO_MATCH";
+};
+
+const getRecommendedActionLabel = (
+  recommendation: ComponentMatch["elementMatches"][number]["adaptationRecommendations"][number] | undefined,
+  hasSuggestedComponent: boolean,
+  reviewRequired: boolean
+): string | undefined => {
+  if (!recommendation) {
+    if (reviewRequired) {
+      return "Human review required";
+    }
+
+    if (hasSuggestedComponent) {
+      return "Reuse existing component";
+    }
+
+    return undefined;
+  }
+
+  switch (recommendation.type) {
+    case "USE_EXISTING_VARIANT":
+    case "APPLY_EXISTING_VARIABLE_MODE":
+      return "Reuse component with variant";
+    case "CHANGE_COMPONENT_PROPERTIES":
+    case "APPLY_VARIABLE_OVERRIDES":
+    case "ADD_VARIABLE_MODE":
+      return "Reuse existing component";
+    case "COMPOSE_FROM_EXISTING_COMPONENTS":
+      return "Compose existing components";
+    case "ADD_COMPONENT_VARIANT":
+      return "Add a new variant";
+    case "CREATE_PRODUCT_EXTENSION":
+      return "Review legacy production pattern";
+    case "CREATE_CANDIDATE_COMPONENT":
+      return "Create candidate Design System component";
+    case "NORMALIZE_TO_EXISTING_DESIGN_SYSTEM":
+      return "Reuse existing component";
+    case "PRESERVE_PRODUCTION_DIFFERENCE":
+    case "REQUIRES_DESIGN_REVIEW":
+      return "Human review required";
+    default:
+      return recommendation.reviewRequired
+        ? "Human review required"
+        : "Reuse existing component";
+  }
 };
 
 const getCapturedElementRole = (element: {
@@ -488,6 +616,113 @@ const projectClassifiedUiElements = (
         MAX_CLASSIFICATION_EVIDENCE_ITEMS
       ),
       alternativeTypes,
+      sourceOrder: linkedCapturedElement?.sourceOrder ?? index + 1
+    };
+  });
+};
+
+const projectComponentMatchResults = (
+  match: Pick<ComponentMatch, "status" | "elementMatches" | "designSystemGaps">,
+  capturedElements: CapturedUiElementSnapshot[],
+  classifiedElements: ClassifiedUiElementSnapshot[]
+): ComponentMatchResultSnapshot[] => {
+  const capturedElementById = new Map(
+    capturedElements.map((element) => [element.id, element] as const)
+  );
+  const classificationById = new Map(
+    classifiedElements.map((classification) => [classification.id, classification] as const)
+  );
+
+  return match.elementMatches.map((item, index) => {
+    const capturedElementId =
+      item.sourceElementIds.find((elementId) => capturedElementById.has(elementId)) ??
+      item.sourceElementIds[0] ??
+      item.productionElementId;
+    const linkedCapturedElement = capturedElementById.get(capturedElementId);
+    const linkedClassification = classificationById.get(item.classificationElementId);
+    const bestCandidate = item.bestCandidate;
+    const suggestedComponentId = bestCandidate?.candidate.figmaComponentId;
+    const suggestedComponentName = sanitizeSafeLabel(
+      suggestedComponentId ? toTitleCase(suggestedComponentId) : undefined
+    );
+    const suggestedComponentSetName = sanitizeSafeLabel(
+      bestCandidate?.candidate.figmaComponentSetId
+        ? toTitleCase(bestCandidate.candidate.figmaComponentSetId)
+        : undefined
+    );
+    const boundedReasoningSummary = sanitizeSafeLabel(
+      bestCandidate?.positiveEvidence[0]?.detail ??
+        bestCandidate?.negativeEvidence[0]?.detail ??
+        bestCandidate?.contradictoryEvidence[0]?.detail,
+      MAX_REASONING_SUMMARY_LENGTH
+    );
+    const matchedProperties = Array.from(
+      new Set(
+        (bestCandidate?.candidate.supportedProperties ?? [])
+          .map((value) => sanitizeSafeLabel(value))
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_MATCH_PROPERTY_ITEMS);
+    const mismatchedProperties = Array.from(
+      new Set(
+        [
+          ...(bestCandidate?.candidate.missingProperties ?? []),
+          ...(bestCandidate?.candidate.extraProperties ?? []),
+          ...(bestCandidate?.differences.map((difference) => difference.field) ?? [])
+        ]
+          .map((value) => sanitizeSafeLabel(value))
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_MATCH_PROPERTY_ITEMS);
+    const alternativeComponents = Array.from(
+      new Set(
+        item.alternativeCandidates
+          .map((candidate) =>
+            sanitizeSafeLabel(toTitleCase(candidate.candidate.figmaComponentId))
+          )
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_ALTERNATIVE_COMPONENTS);
+    const linkedGap = match.designSystemGaps.find((gap) =>
+      gap.productionElementIds.includes(item.productionElementId)
+    );
+    const confidence =
+      bestCandidate && Number.isFinite(bestCandidate.score.overall)
+        ? bestCandidate.score.overall
+        : undefined;
+    const recommendedAction = getRecommendedActionLabel(
+      item.adaptationRecommendations[0],
+      Boolean(suggestedComponentId),
+      item.reviewRequired
+    );
+
+    return {
+      id: item.id,
+      capturedElementId,
+      classificationId: item.classificationElementId,
+      productionElementType:
+        linkedCapturedElement?.elementType ??
+        linkedCapturedElement?.tagName ??
+        "Unknown",
+      classifiedType: linkedClassification?.primaryType ?? "Unknown",
+      ...(suggestedComponentId ? { suggestedComponentId } : {}),
+      ...(suggestedComponentName ? { suggestedComponentName } : {}),
+      ...(suggestedComponentSetName ? { suggestedComponentSetName } : {}),
+      matchType: getMatchType(item.status),
+      ...(typeof confidence === "number" ? { confidence } : {}),
+      confidenceLabel: getMatchConfidenceLabel(
+        bestCandidate?.score.confidenceLevel ?? "UNKNOWN"
+      ),
+      reviewRequired: item.reviewRequired,
+      matchStatus: item.status,
+      ...(boundedReasoningSummary
+        ? { reasoningSummary: boundedReasoningSummary }
+        : {}),
+      matchedProperties,
+      mismatchedProperties,
+      alternativeComponents,
+      ...(recommendedAction ? { recommendedAction } : {}),
+      ...(linkedGap ? { designSystemGapId: linkedGap.id } : {}),
       sourceOrder: linkedCapturedElement?.sourceOrder ?? index + 1
     };
   });
@@ -709,6 +944,14 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
     result.classification && capturedUiElements
       ? projectClassifiedUiElements(result.classification, capturedUiElements)
       : undefined;
+  const componentMatchResults =
+    result.match && capturedUiElements && classifiedUiElements
+      ? projectComponentMatchResults(
+          result.match,
+          capturedUiElements,
+          classifiedUiElements
+        )
+      : undefined;
 
   return {
     runId: result.run.id,
@@ -727,6 +970,7 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
     })),
     ...(capturedUiElements ? { capturedUiElements } : {}),
     ...(classifiedUiElements ? { classifiedUiElements } : {}),
+    ...(componentMatchResults ? { componentMatchResults } : {}),
     summary: {
       capturedElements: result.report.summary.captureCoverage.capturedElementCount,
       classifiedElements:
