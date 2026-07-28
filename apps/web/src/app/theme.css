@@ -1,11 +1,11 @@
 :root {
-  --bg: #f3f0ea;
-  --surface: rgba(255, 255, 252, 0.76);
-  --surface-strong: #fffefb;
+  --bg: #f5f3ef;
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-strong: #fffefd;
   --ink: #17191f;
-  --muted: #5d6472;
-  --line: rgba(23, 25, 31, 0.1);
-  --line-strong: rgba(23, 25, 31, 0.16);
+  --muted: #606877;
+  --line: rgba(23, 25, 31, 0.08);
+  --line-strong: rgba(23, 25, 31, 0.14);
   --accent: #3d67c6;
   --accent-deep: #25479a;
   --accent-soft: rgba(61, 103, 198, 0.12);
@@ -13,23 +13,20 @@
   --success: #2f7a53;
   --warning: #9d7220;
   --danger: #b34a32;
-  --shadow: 0 24px 72px rgba(20, 25, 39, 0.1);
-  --shadow-soft: 0 12px 28px rgba(20, 25, 39, 0.08);
-  --page-background:
-    radial-gradient(circle at top left, rgba(61, 103, 198, 0.12), transparent 28rem),
-    radial-gradient(circle at bottom right, rgba(82, 118, 92, 0.12), transparent 30rem),
-    linear-gradient(180deg, #f7f5f1 0%, #efebe4 100%);
+  --shadow: 0 24px 60px rgba(18, 23, 34, 0.08);
+  --shadow-soft: 0 10px 24px rgba(18, 23, 34, 0.06);
+  --page-background: #f6f4f0;
   color-scheme: light;
 }
 
 :root[data-appearance="dark"] {
-  --bg: #101318;
-  --surface: rgba(20, 24, 31, 0.82);
-  --surface-strong: #171c24;
+  --bg: #12161d;
+  --surface: rgba(21, 26, 34, 0.84);
+  --surface-strong: #161c25;
   --ink: #f3f5fb;
-  --muted: #a1adbf;
-  --line: rgba(243, 245, 251, 0.11);
-  --line-strong: rgba(243, 245, 251, 0.18);
+  --muted: #9ca8bc;
+  --line: rgba(243, 245, 251, 0.09);
+  --line-strong: rgba(243, 245, 251, 0.15);
   --accent: #86a7ff;
   --accent-deep: #c9d7ff;
   --accent-soft: rgba(134, 167, 255, 0.18);
@@ -37,24 +34,21 @@
   --success: #72c594;
   --warning: #d8ac58;
   --danger: #ef8f72;
-  --shadow: 0 28px 72px rgba(0, 0, 0, 0.32);
-  --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.24);
-  --page-background:
-    radial-gradient(circle at top left, rgba(134, 167, 255, 0.14), transparent 24rem),
-    radial-gradient(circle at bottom right, rgba(73, 124, 94, 0.16), transparent 28rem),
-    linear-gradient(180deg, #0c1016 0%, #111722 100%);
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  --shadow-soft: 0 10px 24px rgba(0, 0, 0, 0.2);
+  --page-background: #10151c;
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-appearance]) {
-    --bg: #101318;
-    --surface: rgba(20, 24, 31, 0.82);
-    --surface-strong: #171c24;
+    --bg: #12161d;
+    --surface: rgba(21, 26, 34, 0.84);
+    --surface-strong: #161c25;
     --ink: #f3f5fb;
-    --muted: #a1adbf;
-    --line: rgba(243, 245, 251, 0.11);
-    --line-strong: rgba(243, 245, 251, 0.18);
+    --muted: #9ca8bc;
+    --line: rgba(243, 245, 251, 0.09);
+    --line-strong: rgba(243, 245, 251, 0.15);
     --accent: #86a7ff;
     --accent-deep: #c9d7ff;
     --accent-soft: rgba(134, 167, 255, 0.18);
@@ -62,12 +56,9 @@
     --success: #72c594;
     --warning: #d8ac58;
     --danger: #ef8f72;
-    --shadow: 0 28px 72px rgba(0, 0, 0, 0.32);
-    --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.24);
-    --page-background:
-      radial-gradient(circle at top left, rgba(134, 167, 255, 0.14), transparent 24rem),
-      radial-gradient(circle at bottom right, rgba(73, 124, 94, 0.16), transparent 28rem),
-      linear-gradient(180deg, #0c1016 0%, #111722 100%);
+    --shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+    --shadow-soft: 0 10px 24px rgba(0, 0, 0, 0.2);
+    --page-background: #10151c;
     color-scheme: dark;
   }
 }

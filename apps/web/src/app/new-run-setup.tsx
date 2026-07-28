@@ -17,8 +17,6 @@ import {
   canSubmitRunSetup,
   clearRunSetupDraft,
   createRunSetupDraft,
-  getRunSetupActionStatus,
-  maskFigmaFileKey,
   parseFigmaDesignLink,
   readRunSetupDraft,
   validateProductionUrl,
@@ -26,39 +24,6 @@ import {
   type RunSetupAction
 } from "../lib/run-setup";
 import styles from "./new-run-setup.module.css";
-
-const ACTIONS: Array<{
-  id: RunSetupAction;
-  title: string;
-  description: string;
-}> = [
-  {
-    id: "ANALYZE",
-    title: "Analyze & Audit",
-    description: "Use the connected Production page and Figma source in one analysis workflow."
-  },
-  {
-    id: "RECONSTRUCT",
-    title: "Reconstruct",
-    description: "Create an editable reconstruction flow from the same connected sources."
-  },
-  {
-    id: "COMPARE_SYNC",
-    title: "Compare & Sync",
-    description: "Compare Production and Figma drift in a dedicated sync workflow."
-  }
-];
-
-const getStatusClassName = (action: RunSetupAction): string => {
-  switch (action) {
-    case "ANALYZE":
-      return styles.statusAvailable ?? "";
-    case "RECONSTRUCT":
-      return styles.statusComing ?? "";
-    case "COMPARE_SYNC":
-      return styles.statusPlanned ?? "";
-  }
-};
 
 const applyAppearance = (appearance: Appearance): void => {
   if (typeof document === "undefined") {
@@ -82,18 +47,30 @@ function AppearanceToggle(props: {
   onToggle: () => void;
 }) {
   const nextAppearance = props.appearance === "dark" ? "light" : "dark";
+  const isDark = props.appearance === "dark";
 
   return (
     <button
       type="button"
       className={styles.appearanceToggle}
       onClick={props.onToggle}
-      aria-pressed={props.appearance === "dark"}
+      aria-pressed={isDark}
       aria-label={`Switch to ${nextAppearance} appearance`}
     >
-      <span className={styles.appearanceLabel}>Appearance</span>
-      <span className={styles.appearanceValue}>
-        {props.appearance === "dark" ? "Dark" : "Light"}
+      <span className={styles.srOnly}>
+        {isDark ? "Dark appearance active" : "Light appearance active"}
+      </span>
+      <span className={styles.appearanceIcon} aria-hidden="true">
+        {isDark ? (
+          <svg viewBox="0 0 24 24" focusable="false">
+            <path d="M12.2 3.2a1 1 0 0 0-1.1 1.4 7.7 7.7 0 0 1-1 7.7 7.8 7.8 0 0 1-6.8 3.1 1 1 0 0 0-.9 1.6 10.3 10.3 0 1 0 9.8-13.8Z" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 24 24" focusable="false">
+            <circle cx="12" cy="12" r="4.5" />
+            <path d="M12 1.8v2.4M12 19.8v2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M1.8 12h2.4M19.8 12h2.4M4.8 19.2l1.7-1.7M17.5 6.5l1.7-1.7" />
+          </svg>
+        )}
       </span>
     </button>
   );
@@ -102,15 +79,13 @@ function AppearanceToggle(props: {
 function SourceInput(props: {
   id: string;
   label: string;
-  hint: string;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
   onBlur: () => void;
   error: string | null;
-  success: string | null;
 }) {
-  const descriptionId = props.error ? `${props.id}-error` : `${props.id}-hint`;
+  const descriptionId = props.error ? `${props.id}-error` : undefined;
 
   return (
     <div className={styles.field}>
@@ -129,16 +104,10 @@ function SourceInput(props: {
         aria-invalid={props.error ? "true" : "false"}
         aria-describedby={descriptionId}
       />
-      <p id={`${props.id}-hint`} className={styles.hint}>
-        {props.hint}
-      </p>
       {props.error ? (
         <p id={`${props.id}-error`} className={styles.error} role="alert">
           {props.error}
         </p>
-      ) : null}
-      {!props.error && props.success ? (
-        <p className={styles.validity}>{props.success}</p>
       ) : null}
     </div>
   );
@@ -225,13 +194,9 @@ export default function NewRunSetup(props?: {
     productionUrlTouched && !productionUrlResult.ok && productionUrlResult.error.includes("Production URL")
       ? productionUrlResult.error
       : null;
-  const productionUrlSuccess =
-    productionUrlTouched && productionUrlResult.ok ? "Production URL looks valid." : null;
 
   const figmaLinkResult = useMemo(() => parseFigmaDesignLink(figmaLink), [figmaLink]);
   const figmaLinkError = figmaLinkTouched && !figmaLinkResult.ok ? figmaLinkResult.error : null;
-  const figmaLinkSuccess =
-    figmaLinkTouched && figmaLinkResult.ok ? "Figma Design System link is ready." : null;
 
   const draftResult = useMemo(
     () =>
@@ -254,25 +219,6 @@ export default function NewRunSetup(props?: {
     productionUrl,
     figmaLink
   });
-  const shouldRevealActions = productionUrlResult.ok && figmaLinkResult.ok;
-
-  const reviewHost =
-    draftResult.ok
-      ? new URL(draftResult.value.productionUrl).host
-      : "—";
-  const reviewFigmaLabel =
-    draftResult.ok
-      ? draftResult.value.figmaFileLabel ?? "Figma design system"
-      : "—";
-
-  const handleActionSelect = (action: RunSetupAction): void => {
-    const status = getRunSetupActionStatus(action);
-    if (!status.available) {
-      return;
-    }
-
-    setSelectedAction(action);
-  };
 
   const handleAppearanceToggle = (): void => {
     if (typeof window === "undefined") {
@@ -308,110 +254,26 @@ export default function NewRunSetup(props?: {
           <AppearanceToggle appearance={appearance} onToggle={handleAppearanceToggle} />
         </header>
 
-        <section className={styles.stage} aria-labelledby="sources-heading">
-          <div className={styles.intro}>
-            <p className={styles.kicker}>Source-first workflow</p>
-            <h1 id="sources-heading" className={styles.title}>
-              Connect your interface
-            </h1>
-            <p className={styles.lede}>
-              Bring your Production UI and Figma Design System into one workflow.
-            </p>
-          </div>
-
+        <section className={styles.stage} aria-label="Run setup">
           <div className={styles.sourceStack}>
             <SourceInput
               id="production-url"
               label="Production URL"
-              hint="The implemented page you want Wyndrom to work with."
-              placeholder="https://app.example.com"
+              placeholder="Paste your Production page URL"
               value={productionUrl}
               onChange={setProductionUrl}
               onBlur={() => setProductionUrlTouched(true)}
               error={productionUrlError}
-              success={productionUrlSuccess}
             />
             <SourceInput
               id="figma-link"
               label="Figma Design System"
-              hint="The Design System Wyndrom should use as its source of truth."
-              placeholder="https://www.figma.com/design/..."
+              placeholder="Paste your Figma Design System link"
               value={figmaLink}
               onChange={setFigmaLink}
               onBlur={() => setFigmaLinkTouched(true)}
               error={figmaLinkError}
-              success={figmaLinkSuccess}
             />
-          </div>
-
-          <div
-            className={`${styles.continueArea} ${shouldRevealActions ? styles.continueAreaReady : ""}`}
-          >
-            {shouldRevealActions ? (
-              <section className={styles.actionPanel} aria-labelledby="action-heading">
-                <div className={styles.actionPanelHeader}>
-                  <div>
-                    <p className={styles.actionEyebrow}>Available action</p>
-                    <h2 id="action-heading" className={styles.actionHeading}>
-                      Choose how to start
-                    </h2>
-                  </div>
-                  <p className={styles.actionNote}>Analyze is live now. Other workflows stay visible as planned follow-ups.</p>
-                </div>
-                <div className={styles.actionGrid}>
-                  {ACTIONS.map((action) => {
-                    const status = getRunSetupActionStatus(action.id);
-                    const selected = selectedAction === action.id && status.available;
-                    return (
-                      <button
-                        key={action.id}
-                        type="button"
-                        className={`${styles.actionCard} ${selected ? styles.actionSelected : ""}`}
-                        onClick={() => handleActionSelect(action.id)}
-                        aria-pressed={selected}
-                        aria-disabled={status.available ? "false" : "true"}
-                        disabled={!status.available}
-                      >
-                        <div className={styles.actionHeader}>
-                          <div>
-                            <h3 className={styles.actionTitle}>{action.title}</h3>
-                            <p className={styles.actionDescription}>{action.description}</p>
-                          </div>
-                          <span
-                            className={`${styles.statusPill} ${getStatusClassName(action.id)}`}
-                          >
-                            {status.statusLabel}
-                          </span>
-                        </div>
-                        {status.disabledReason ? (
-                          <p className={styles.metaText}>{status.disabledReason}</p>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className={styles.summaryRow}>
-                  <div className={styles.summaryItem}>
-                    <span className={styles.summaryLabel}>Production</span>
-                    <p className={styles.summaryValue}>{reviewHost}</p>
-                  </div>
-                  <div className={styles.summaryItem}>
-                    <span className={styles.summaryLabel}>Figma source</span>
-                    <p className={styles.summaryValue}>{reviewFigmaLabel}</p>
-                  </div>
-                  <div className={styles.summaryItem}>
-                    <span className={styles.summaryLabel}>File reference</span>
-                    <p className={styles.summaryValue}>
-                      {draftResult.ok ? maskFigmaFileKey(draftResult.value.figmaFileKey) : "—"}
-                    </p>
-                  </div>
-                </div>
-              </section>
-            ) : (
-              <p className={styles.pendingCopy}>
-                Add both sources to unlock Analyze &amp; Audit. Future actions will appear here as secondary options.
-              </p>
-            )}
 
             {validationIssues.length > 0 ? (
               <div className={styles.validationList}>
@@ -432,9 +294,6 @@ export default function NewRunSetup(props?: {
               >
                 {isNavigating ? "Opening analysis…" : "Continue"}
               </button>
-              <a className={styles.ghostButton} href="/analysis">
-                Open analysis workspace
-              </a>
             </div>
 
             <div className={styles.liveRegion} aria-live="polite">

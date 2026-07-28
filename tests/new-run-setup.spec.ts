@@ -157,28 +157,37 @@ describe("new run setup UI", () => {
     vi.clearAllMocks();
   });
 
-  it("renders the new-run interface on the root route", () => {
+  it("renders the ultra-minimal root interface on the root route", () => {
     const markup = renderToStaticMarkup(HomePage());
 
     expect(markup).toContain("Wyndrom UI");
-    expect(markup).toContain("Connect your interface");
-    expect(markup).toContain("Bring your Production UI and Figma Design System into one workflow.");
-    expect(markup).toContain("Appearance");
-  });
-
-  it("renders the centered source fields and keeps secondary actions hidden before the sources are valid", () => {
-    const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
-
     expect(markup).toContain("Production URL");
     expect(markup).toContain("Figma Design System");
     expect(markup).toContain("Continue");
-    expect(markup).toContain("Add both sources to unlock Analyze &amp; Audit.");
-    expect(markup).not.toContain("Choose how to start");
-    expect(markup).not.toContain("Reconstruct");
-    expect(markup).not.toContain("Compare &amp; Sync");
   });
 
-  it("reveals the action selector when both sources are valid and keeps future actions disabled", () => {
+  it("removes the previous hero, workflow copy, and secondary actions from the initial screen", () => {
+    const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
+
+    expect(markup).not.toContain("Source-first workflow");
+    expect(markup).not.toContain("Connect your interface");
+    expect(markup).not.toContain(
+      "Bring your Production UI and Figma Design System into one workflow."
+    );
+    expect(markup).not.toContain("Open analysis workspace");
+    expect(markup).not.toContain("Analyze &amp; Audit");
+  });
+
+  it("keeps helper text hidden in the default state", () => {
+    const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
+
+    expect(markup).not.toContain("The implemented page you want Wyndrom to work with.");
+    expect(markup).not.toContain(
+      "The Design System Wyndrom should use as its source of truth."
+    );
+  });
+
+  it("shows only one primary Continue action even when both sources are valid", () => {
     const markup = renderToStaticMarkup(
       React.createElement(NewRunSetup, {
         initialProductionUrl: "https://app.example.com/login",
@@ -187,14 +196,11 @@ describe("new run setup UI", () => {
       })
     );
 
-    expect(markup).toContain("Choose how to start");
-    expect(markup).toContain("Analyze &amp; Audit");
-    expect(markup).toContain("Available");
-    expect(markup).toContain("Reconstruct");
-    expect(markup).toContain("Coming next");
-    expect(markup).toContain("Compare &amp; Sync");
-    expect(markup).toContain("Planned");
-    expect(markup).toContain("disabled");
+    expect(markup).toContain("Continue");
+    expect(markup).not.toContain("Choose how to start");
+    expect(markup).not.toContain("Reconstruct");
+    expect(markup).not.toContain("Compare &amp; Sync");
+    expect(markup).not.toContain('href="/analysis"');
   });
 
   it("keeps Continue disabled until the configuration is valid", () => {
@@ -210,6 +216,7 @@ describe("new run setup UI", () => {
     expect(invalidMarkup).toMatch(/Continue<\/button>/);
     expect(invalidMarkup).toMatch(/disabled=""/);
     expect(validMarkup).toMatch(/Continue<\/button>/);
+    expect(validMarkup).not.toMatch(/disabled=""/);
   });
 
   it("restores the setup summary in the Analysis Workspace and selects Real Beta for setup-based runs", () => {
@@ -229,7 +236,7 @@ describe("new run setup UI", () => {
     expect(markup).toContain(draft.productionUrl);
   });
 
-  it("keeps the server-side navigation contract unchanged", () => {
+  it("keeps the server-side setup contract unchanged and does not expose secrets", () => {
     const markup = renderToStaticMarkup(
       React.createElement(NewRunSetup, {
         initialProductionUrl: "https://app.example.com/login",
@@ -238,8 +245,8 @@ describe("new run setup UI", () => {
       })
     );
 
-    expect(markup).toContain('href="/analysis"');
     expect(markup).not.toContain("FIGMA_ACCESS_TOKEN");
+    expect(buildAnalysisSetupUrl()).toBe("/analysis?action=ANALYZE&source=setup");
   });
 });
 
@@ -255,12 +262,17 @@ describe("new run setup styling safeguards", () => {
   it("keeps narrow viewport rules for the centered source-first layout", () => {
     expect(stylesheet).toContain("@media (max-width: 640px)");
     expect(stylesheet).toContain("width: 100%;");
-    expect(stylesheet).toContain("align-content: start;");
+    expect(stylesheet).toContain("min-height: 3.9rem;");
   });
 
   it("respects reduced motion preferences in the redesign", () => {
     expect(stylesheet).toContain("@media (prefers-reduced-motion: reduce)");
     expect(stylesheet).toContain("transition: none;");
-    expect(stylesheet).toContain("animation: none;");
+  });
+
+  it("keeps the ultra-minimal single-button layout and compact theme control", () => {
+    expect(stylesheet).toContain("width: 2.75rem;");
+    expect(stylesheet).toContain("width: 100%;");
+    expect(stylesheet).not.toContain("@keyframes action-reveal");
   });
 });
