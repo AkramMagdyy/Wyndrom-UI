@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -13,6 +13,7 @@ import {
   type Appearance
 } from "../lib/appearance";
 import AnimatedDesignPatternBackground from "./animated-design-pattern-background";
+import SourceConnectionScene from "./source-connection-scene";
 import WyndromLogo from "./wyndrom-logo";
 import {
   buildAnalysisSetupUrl,
@@ -77,6 +78,7 @@ function SourceInput(props: {
   value: string;
   onChange: (value: string) => void;
   onBlur: () => void;
+  onFocus: () => void;
   error: string | null;
 }) {
   const descriptionId = props.error ? `${props.id}-error` : undefined;
@@ -94,6 +96,7 @@ function SourceInput(props: {
         placeholder={props.placeholder}
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
+        onFocus={props.onFocus}
         onBlur={props.onBlur}
         aria-invalid={props.error ? "true" : "false"}
         aria-describedby={descriptionId}
@@ -122,7 +125,16 @@ export default function NewRunSetup(props?: {
   const [appearance, setAppearance] = useState<Appearance>("light");
   const [productionUrlTouched, setProductionUrlTouched] = useState(false);
   const [figmaLinkTouched, setFigmaLinkTouched] = useState(false);
+  const [productionFocused, setProductionFocused] = useState(false);
+  const [figmaFocused, setFigmaFocused] = useState(false);
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
+  const [sceneReady, setSceneReady] = useState(false);
+  const [productionPulseKey, setProductionPulseKey] = useState(0);
+  const [figmaPulseKey, setFigmaPulseKey] = useState(0);
+  const [confirmationPulseKey, setConfirmationPulseKey] = useState(0);
+  const previousProductionValidRef = useRef(false);
+  const previousFigmaValidRef = useRef(false);
+  const previousBothValidRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -179,6 +191,26 @@ export default function NewRunSetup(props?: {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia(APPEARANCE_MEDIA_QUERY);
+    if (mediaQuery.matches && !readStoredAppearance(window.localStorage)) {
+      setSceneReady(true);
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setSceneReady(true);
+    }, 60);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, []);
+
   const productionUrlResult = useMemo(
     () => validateProductionUrl(productionUrl),
     [productionUrl]
@@ -191,6 +223,36 @@ export default function NewRunSetup(props?: {
 
   const figmaLinkResult = useMemo(() => parseFigmaDesignLink(figmaLink), [figmaLink]);
   const figmaLinkError = figmaLinkTouched && !figmaLinkResult.ok ? figmaLinkResult.error : null;
+  const productionValid = productionUrlResult.ok;
+  const figmaValid = figmaLinkResult.ok;
+  const bothValid = productionValid && figmaValid;
+
+  useEffect(() => {
+    const previousValue = previousProductionValidRef.current;
+    if (!previousValue && productionValid) {
+      setProductionPulseKey((value) => value + 1);
+    }
+
+    previousProductionValidRef.current = productionValid;
+  }, [productionValid]);
+
+  useEffect(() => {
+    const previousValue = previousFigmaValidRef.current;
+    if (!previousValue && figmaValid) {
+      setFigmaPulseKey((value) => value + 1);
+    }
+
+    previousFigmaValidRef.current = figmaValid;
+  }, [figmaValid]);
+
+  useEffect(() => {
+    const previousValue = previousBothValidRef.current;
+    if (!previousValue && bothValid) {
+      setConfirmationPulseKey((value) => value + 1);
+    }
+
+    previousBothValidRef.current = bothValid;
+  }, [bothValid]);
 
   const draftResult = useMemo(
     () =>
@@ -253,6 +315,17 @@ export default function NewRunSetup(props?: {
         </header>
 
         <section className={styles.stage} aria-label="Run setup">
+          <SourceConnectionScene
+            appearance={appearance}
+            productionValid={productionValid}
+            figmaValid={figmaValid}
+            productionFocused={productionFocused}
+            figmaFocused={figmaFocused}
+            productionPulseKey={productionPulseKey}
+            figmaPulseKey={figmaPulseKey}
+            confirmationPulseKey={confirmationPulseKey}
+            sceneReady={sceneReady}
+          />
           <div className={styles.formFrame}>
             <div className={styles.formHalo} aria-hidden="true" />
             <div className={styles.sourceStack}>
@@ -263,7 +336,14 @@ export default function NewRunSetup(props?: {
                 placeholder="Paste your Production page URL"
                 value={productionUrl}
                 onChange={setProductionUrl}
-                onBlur={() => setProductionUrlTouched(true)}
+                onFocus={() => {
+                  setProductionFocused(true);
+                  setFigmaFocused(false);
+                }}
+                onBlur={() => {
+                  setProductionUrlTouched(true);
+                  setProductionFocused(false);
+                }}
                 error={productionUrlError}
               />
               <SourceInput
@@ -272,7 +352,14 @@ export default function NewRunSetup(props?: {
                 placeholder="Paste your Figma Design System link"
                 value={figmaLink}
                 onChange={setFigmaLink}
-                onBlur={() => setFigmaLinkTouched(true)}
+                onFocus={() => {
+                  setFigmaFocused(true);
+                  setProductionFocused(false);
+                }}
+                onBlur={() => {
+                  setFigmaLinkTouched(true);
+                  setFigmaFocused(false);
+                }}
                 error={figmaLinkError}
               />
 

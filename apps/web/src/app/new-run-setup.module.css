@@ -120,6 +120,7 @@
   display: grid;
   align-content: center;
   justify-items: center;
+  gap: 22px;
   min-height: 0;
 }
 
@@ -299,6 +300,10 @@
     min-height: calc(100vh - 44px);
   }
 
+  .stage {
+    gap: 16px;
+  }
+
   .formFrame {
     width: min(100%, 780px);
   }
@@ -316,6 +321,10 @@
   .shell {
     min-height: calc(100vh - 32px);
     gap: 18px;
+  }
+
+  .stage {
+    gap: 12px;
   }
 
   .brand {

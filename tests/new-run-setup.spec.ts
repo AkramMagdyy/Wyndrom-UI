@@ -195,6 +195,15 @@ describe("new run setup UI", () => {
     expect(analysisMarkup).not.toContain('data-design-background="animated-pattern"');
   });
 
+  it("renders the cinematic Wyndrom core and source network on the root page", () => {
+    const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
+
+    expect(markup).toContain('data-wyndrom-core="agent"');
+    expect(markup).toContain('data-source-network="cinematic"');
+    expect(markup).toContain('data-source-endpoint="production"');
+    expect(markup).toContain('data-source-endpoint="figma"');
+  });
+
   it("keeps helper text hidden in the default state", () => {
     const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
 
@@ -218,6 +227,9 @@ describe("new run setup UI", () => {
     expect(markup).not.toContain("Reconstruct");
     expect(markup).not.toContain("Compare &amp; Sync");
     expect(markup).not.toContain('href="/analysis"');
+    expect(markup).toContain('data-connection-state="connected"');
+    expect(markup).toContain('data-production-valid="true"');
+    expect(markup).toContain('data-figma-valid="true"');
   });
 
   it("keeps Continue disabled until the configuration is valid", () => {
@@ -305,5 +317,20 @@ describe("new run setup styling safeguards", () => {
     expect(backgroundStylesheet).toContain("pointer-events: none;");
     expect(backgroundStylesheet).toContain("@media (prefers-reduced-motion: reduce)");
     expect(backgroundStylesheet).toContain("animation: none;");
+  });
+
+  it("keeps the cinematic source scene decorative and reduced-motion safe", () => {
+    const sceneStylesheet = readFileSync(
+      resolve(
+        process.cwd(),
+        "apps/web/src/app/source-connection-scene.module.css"
+      ),
+      "utf8"
+    );
+
+    expect(sceneStylesheet).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(sceneStylesheet).toContain("animation: none !important;");
+    expect(sceneStylesheet).toContain("@media (max-width: 640px)");
+    expect(sceneStylesheet).toContain("display: none;");
   });
 });
