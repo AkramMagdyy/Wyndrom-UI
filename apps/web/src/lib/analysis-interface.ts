@@ -8,6 +8,7 @@ import type {
   ReviewQueueItemSnapshot,
   RealModePreflightReport
 } from "./analysis-dashboard";
+import type { RunSetupDraft } from "./run-setup";
 
 export type WorkspaceMode = "fixture" | "real";
 
@@ -150,6 +151,11 @@ export interface AnalysisRunFailure {
   error: AnalysisUiError;
   rawResponse?: string;
   durationMs: number;
+}
+
+export interface RealModeRuntimeOverrides {
+  productionUrl: string;
+  figmaFileKey: string;
 }
 
 export type AnalysisRunResult = AnalysisRunSuccess | AnalysisRunFailure;
@@ -1015,6 +1021,42 @@ export const isDashboardSnapshot = (value: unknown): value is DashboardSnapshot 
 export const stringifyRawResponse = (value: unknown): string =>
   JSON.stringify(value, null, 2);
 
+export const buildRealModeRequestPath = (
+  basePath: "/api/analysis/preflight" | "/api/analysis/real",
+  runtimeOverrides?: RealModeRuntimeOverrides | null
+): string => {
+  if (!runtimeOverrides) {
+    return basePath;
+  }
+
+  const params = new URLSearchParams({
+    productionUrl: runtimeOverrides.productionUrl,
+    figmaFileKey: runtimeOverrides.figmaFileKey
+  });
+
+  return `${basePath}?${params.toString()}`;
+};
+
+export const getAnalysisSourceSummary = (
+  draft: RunSetupDraft | null
+): {
+  actionLabel: string;
+  productionUrlLabel: string;
+  figmaSourceLabel: string;
+  configurationSourceLabel: string;
+} | null => {
+  if (!draft) {
+    return null;
+  }
+
+  return {
+    actionLabel: "Analyze & Audit",
+    productionUrlLabel: draft.productionUrl,
+    figmaSourceLabel: draft.figmaFileLabel ?? draft.figmaLink,
+    configurationSourceLabel: "Run setup"
+  };
+};
+
 export const createSafeErrorFromHttp = (
   status: number,
   payload: unknown
@@ -1122,6 +1164,7 @@ export class AnalysisRequestManager {
   public async run(input: {
     mode: WorkspaceMode;
     timeoutMs: number;
+    runtimeOverrides?: RealModeRuntimeOverrides | null;
   }): Promise<AnalysisRunResult> {
     if (this.inFlight) {
       return {
@@ -1145,7 +1188,9 @@ export class AnalysisRequestManager {
 
     try {
       const response = await this.fetchImpl(
-        input.mode === "fixture" ? "/api/analysis/fixture" : "/api/analysis/real",
+        input.mode === "fixture"
+          ? "/api/analysis/fixture"
+          : buildRealModeRequestPath("/api/analysis/real", input.runtimeOverrides),
         {
           method: "GET",
           signal: controller.signal,

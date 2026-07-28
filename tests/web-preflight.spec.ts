@@ -163,4 +163,40 @@ describe("web preflight Figma access", () => {
     expect(resolvedInput.productId).not.toBe("product_localhostweb");
     expect(resolvedInput.productionUrl).not.toBe("http://127.0.0.1:4017");
   });
+
+  it("prefers validated runtime overrides over environment fallbacks", async () => {
+    process.env.WYNDROM_TEST_PROJECT_ID = "project_env";
+    process.env.WYNDROM_TEST_PRODUCT_ID = "product_env";
+    process.env.WYNDROM_TEST_PRODUCTION_URL = "https://env.example.com";
+    process.env.WYNDROM_TEST_FIGMA_FILE_KEY = "EnvFileKey123";
+    process.env.FIGMA_ACCESS_TOKEN = "top-secret-token";
+    process.env.ANALYSIS_ALLOW_REAL_MODE = "true";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+
+        if (url === "https://runtime.example.com/dashboard") {
+          return createJsonResponse(200, {});
+        }
+
+        if (url === "https://api.figma.com/v1/files/RuntimeFileKey123?depth=1") {
+          return createJsonResponse(200, { name: "Runtime design system" });
+        }
+
+        throw new Error(`Unexpected request: ${url}`);
+      })
+    );
+
+    const report = await getRealModePreflightReport({
+      productionUrl: "https://runtime.example.com/dashboard",
+      figmaFileKey: "RuntimeFileKey123"
+    });
+
+    expect(report.resolvedInput.productionUrl).toBe(
+      "https://runtime.example.com/dashboard"
+    );
+    expect(report.resolvedInput.figmaFileKey).toBe("RuntimeFileKey123");
+  });
 });

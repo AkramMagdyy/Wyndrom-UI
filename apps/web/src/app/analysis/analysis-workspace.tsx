@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { DashboardSnapshot, RealModePreflightReport } from "../../lib/analysis-dashboard";
 import {
   AnalysisRequestManager,
+  buildRealModeRequestPath,
   canRunAnalysis,
   filterDesignSystemGapItems,
   filterComponentMatchResults,
@@ -32,6 +33,7 @@ import {
   getPreflightStatusLabel,
   getReviewQueueItems,
   getResultHeadline,
+  getAnalysisSourceSummary,
   getSelectedReviewQueueItem,
   getSelectedComponentMatchResult,
   getSelectedClassifiedUiElement,
@@ -52,6 +54,10 @@ import {
   type ReviewQueueTypeFilter,
   type WorkspaceMode
 } from "../../lib/analysis-interface";
+import {
+  readRunSetupDraft,
+  type RunSetupDraft
+} from "../../lib/run-setup";
 import styles from "./analysis-workspace.module.css";
 
 type ResultTab =
@@ -146,6 +152,7 @@ export default function AnalysisWorkspace(props: {
   initialDesignSystemGapLegacyOnly?: boolean;
   initialDesignSystemGapHasCandidateOnly?: boolean;
   initialSelectedDesignSystemGapId?: string | null;
+  initialRunSetupDraft?: RunSetupDraft | null;
 }) {
   const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
 
@@ -153,7 +160,12 @@ export default function AnalysisWorkspace(props: {
     requestManagerRef.current = new AnalysisRequestManager(window.fetch.bind(window));
   }
 
-  const [mode, setMode] = useState<WorkspaceMode>("fixture");
+  const [mode, setMode] = useState<WorkspaceMode>(
+    props.initialRunSetupDraft ? "real" : "fixture"
+  );
+  const [setupDraft, setSetupDraft] = useState<RunSetupDraft | null>(
+    props.initialRunSetupDraft ?? null
+  );
   const [selectedTab, setSelectedTab] = useState<ResultTab>(
     props.initialSelectedTab ?? "overview"
   );
@@ -170,6 +182,7 @@ export default function AnalysisWorkspace(props: {
   const [uiError, setUiError] = useState<AnalysisUiError | null>(null);
   const [showRawResponse, setShowRawResponse] = useState(false);
   const [runModeLabel, setRunModeLabel] = useState<WorkspaceMode>("fixture");
+  const [setupDraftMessage, setSetupDraftMessage] = useState<string | null>(null);
   const [capturedUiSearchQuery, setCapturedUiSearchQuery] = useState(
     props.initialCapturedUiSearchQuery ?? ""
   );
@@ -281,6 +294,37 @@ export default function AnalysisWorkspace(props: {
     };
   }, [isRunning]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const source = searchParams.get("source");
+    const action = searchParams.get("action");
+
+    if (source !== "setup" || action !== "ANALYZE") {
+      return;
+    }
+
+    const restored = readRunSetupDraft(window.sessionStorage);
+
+    if (!restored.ok) {
+      setSetupDraft(null);
+      setMode("fixture");
+      setSetupDraftMessage(restored.error);
+      return;
+    }
+
+    if (!restored.value) {
+      return;
+    }
+
+    setSetupDraft(restored.value);
+    setMode("real");
+    setSetupDraftMessage("Run setup restored from session draft.");
+  }, []);
+
   const runDisabled = !canRunAnalysis({
     mode,
     isRunning,
@@ -288,6 +332,13 @@ export default function AnalysisWorkspace(props: {
   });
 
   const headline = getResultHeadline(snapshot, uiError);
+  const sourceSummary = getAnalysisSourceSummary(setupDraft);
+  const runtimeOverrides = setupDraft
+    ? {
+        productionUrl: setupDraft.productionUrl,
+        figmaFileKey: setupDraft.figmaFileKey
+      }
+    : null;
   const stageViewModels = getStageViewModels({
     mode: runModeLabel,
     elapsedMs,
@@ -304,12 +355,15 @@ export default function AnalysisWorkspace(props: {
     setUiError(null);
 
     try {
-      const response = await fetch("/api/analysis/preflight", {
-        method: "GET",
-        headers: {
-          Accept: "application/json"
+      const response = await fetch(
+        buildRealModeRequestPath("/api/analysis/preflight", runtimeOverrides),
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json"
+          }
         }
-      });
+      );
       const text = await response.text();
 
       if (!text.trim()) {
@@ -340,6 +394,14 @@ export default function AnalysisWorkspace(props: {
       setPreflightLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (mode !== "real" || !setupDraft || preflightLoading || preflight) {
+      return;
+    }
+
+    void handleCheckPreflight();
+  }, [mode, preflight, preflightLoading, setupDraft]);
 
   async function handleRunAnalysis(): Promise<void> {
     if (isRunning) {
@@ -375,7 +437,8 @@ export default function AnalysisWorkspace(props: {
     try {
       const result = await manager.run({
         mode,
-        timeoutMs: mode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS
+        timeoutMs: mode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS,
+        runtimeOverrides
       });
 
       setElapsedMs(result.durationMs);
@@ -879,6 +942,50 @@ export default function AnalysisWorkspace(props: {
           </div>
         </section>
 
+        {sourceSummary ? (
+          <section className={styles.card} aria-labelledby="source-summary-heading">
+            <div className={styles.sourceSummaryHeader}>
+              <div>
+                <h2 id="source-summary-heading" className={styles.sectionTitle}>
+                  Source summary
+                </h2>
+                <p className={styles.sectionIntro}>
+                  This workspace was opened from the new run setup flow. Real Beta
+                  uses the restored session draft until you switch back to Fixture.
+                </p>
+              </div>
+              <a className={styles.editLink} href="/">
+                Edit setup
+              </a>
+            </div>
+            <div className={styles.definitionGrid}>
+              <div className={styles.definitionItem}>
+                <span className={styles.definitionLabel}>Selected action</span>
+                <p className={styles.definitionValue}>{sourceSummary.actionLabel}</p>
+              </div>
+              <div className={styles.definitionItem}>
+                <span className={styles.definitionLabel}>Configuration source</span>
+                <p className={styles.definitionValue}>
+                  {sourceSummary.configurationSourceLabel}
+                </p>
+              </div>
+              <div className={styles.definitionItem}>
+                <span className={styles.definitionLabel}>Production URL</span>
+                <p className={styles.definitionValue}>
+                  {sourceSummary.productionUrlLabel}
+                </p>
+              </div>
+              <div className={styles.definitionItem}>
+                <span className={styles.definitionLabel}>Figma source</span>
+                <p className={styles.definitionValue}>{sourceSummary.figmaSourceLabel}</p>
+              </div>
+            </div>
+            {setupDraftMessage ? (
+              <p className={styles.helpText}>{setupDraftMessage}</p>
+            ) : null}
+          </section>
+        ) : null}
+
         <div className={styles.grid}>
           <div className={styles.stack}>
             <section className={styles.card} aria-labelledby="setup-heading">
@@ -926,7 +1033,9 @@ export default function AnalysisWorkspace(props: {
                   <span className={styles.definitionLabel}>Production URL</span>
                   <p className={styles.definitionValue}>
                     {mode === "real"
-                      ? (preflight?.resolvedInput.productionUrl ?? "Read from safe preflight response")
+                      ? (runtimeOverrides?.productionUrl ??
+                        preflight?.resolvedInput.productionUrl ??
+                        "Read from safe preflight response")
                       : "Fixture-controlled analysis target"}
                   </p>
                 </div>
@@ -934,10 +1043,27 @@ export default function AnalysisWorkspace(props: {
                   <span className={styles.definitionLabel}>Figma source</span>
                   <p className={styles.definitionValue}>
                     {mode === "real"
-                      ? preflight?.checks.find((check) => check.name === "Figma source access")
-                        ? "Configured via safe preflight checks"
-                        : "Check preflight to confirm source access"
+                      ? sourceSummary?.figmaSourceLabel ??
+                        (preflight?.checks.find((check) => check.name === "Figma source access")
+                          ? "Configured via safe preflight checks"
+                          : "Check preflight to confirm source access")
                       : "Fixture catalog source"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Configuration source</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? sourceSummary?.configurationSourceLabel ?? "Environment fallback"
+                      : "Fixture workspace"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Selected action</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? sourceSummary?.actionLabel ?? "Analyze & Audit"
+                      : "Fixture analysis"}
                   </p>
                 </div>
                 <div className={styles.definitionItem}>

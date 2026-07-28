@@ -9,6 +9,7 @@ import type {
   ProductionPageCapture,
   UIClassificationResult
 } from "../../../../dist/packages/shared-types/src/index.js";
+import { validateFigmaFileKey, validateProductionUrl } from "./run-setup";
 
 const isServerlessRuntime = (
   env: Record<string, string | undefined>
@@ -1824,7 +1825,11 @@ const buildRealModePreflightReport = async (
   const resolvedEnv = getResolvedConfigEnv(input.productionUrl);
   const config = parseConfig(resolvedEnv);
   const checks: PreflightCheck[] = [];
-  const parsedProductionUrl = tryParseUrl(input.productionUrl);
+  const validatedProductionUrl = validateProductionUrl(input.productionUrl);
+  const validatedFigmaFileKey = validateFigmaFileKey(input.figmaFileKey);
+  const parsedProductionUrl = validatedProductionUrl.ok
+    ? tryParseUrl(validatedProductionUrl.value.url)
+    : null;
 
   checks.push({
     name: "Real mode enabled",
@@ -1835,7 +1840,7 @@ const buildRealModePreflightReport = async (
   });
 
   try {
-    if (!parsedProductionUrl) {
+    if (!validatedProductionUrl.ok || !parsedProductionUrl) {
       throw new Error("invalid-url");
     }
 
@@ -1849,7 +1854,9 @@ const buildRealModePreflightReport = async (
       name: "Production URL",
       status: "fail",
       detail: input.productionUrl
-        ? "The configured production URL is invalid."
+        ? validatedProductionUrl.ok
+          ? "The configured production URL is invalid."
+          : validatedProductionUrl.error
         : "WYNDROM_TEST_PRODUCTION_URL is missing from the local environment."
     });
   }
@@ -1926,17 +1933,19 @@ const buildRealModePreflightReport = async (
 
   checks.push({
     name: "Figma file key configured",
-    status: input.figmaFileKey ? "pass" : "fail",
-    detail: input.figmaFileKey
+    status: validatedFigmaFileKey.ok ? "pass" : "fail",
+    detail: validatedFigmaFileKey.ok
       ? "A Figma file key is configured."
+      : input.figmaFileKey
+        ? validatedFigmaFileKey.error
       : "WYNDROM_TEST_FIGMA_FILE_KEY is missing from the local environment."
   });
 
-  if (config.figma.accessToken && input.figmaFileKey) {
+  if (config.figma.accessToken && validatedFigmaFileKey.ok) {
     checks.push(
       await validateFigmaSourceAccess({
         apiBaseUrl: config.figma.apiBaseUrl,
-        fileKey: input.figmaFileKey,
+        fileKey: validatedFigmaFileKey.value,
         accessToken: config.figma.accessToken
       })
     );

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AnalysisRequestManager,
+  buildRealModeRequestPath,
   canRunAnalysis,
   formatPercentage,
   getResultHeadline,
@@ -164,6 +165,17 @@ describe("analysis interface helpers", () => {
       })
     ).toBe(true);
   });
+
+  it("builds real-mode request paths with runtime overrides when provided", () => {
+    expect(
+      buildRealModeRequestPath("/api/analysis/preflight", {
+        productionUrl: "https://app.example.com/dashboard?tab=settings",
+        figmaFileKey: "AbC123xyz987654"
+      })
+    ).toBe(
+      "/api/analysis/preflight?productionUrl=https%3A%2F%2Fapp.example.com%2Fdashboard%3Ftab%3Dsettings&figmaFileKey=AbC123xyz987654"
+    );
+  });
 });
 
 describe("AnalysisRequestManager", () => {
@@ -197,6 +209,35 @@ describe("AnalysisRequestManager", () => {
 
     expect(result.snapshot.summary.capturedElements).toBe(24);
     expect(result.snapshot.stageStatuses[0]?.status).toBe("COMPLETED");
+  });
+
+  it("passes runtime overrides to the real analysis endpoint", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL | Request) =>
+      new Response(JSON.stringify(createSnapshot()), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json"
+        }
+      })
+    );
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+
+    const result = await manager.run({
+      mode: "real",
+      timeoutMs: 1000,
+      runtimeOverrides: {
+        productionUrl: "https://app.example.com/dashboard?tab=settings",
+        figmaFileKey: "AbC123xyz987654"
+      }
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/analysis/real?productionUrl=https%3A%2F%2Fapp.example.com%2Fdashboard%3Ftab%3Dsettings&figmaFileKey=AbC123xyz987654",
+      expect.objectContaining({
+        method: "GET"
+      })
+    );
   });
 
   it("works with browser-compatible timer invocation and does not get stuck after success", async () => {
