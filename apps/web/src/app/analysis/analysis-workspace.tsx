@@ -40,7 +40,9 @@ import {
   type ComponentMatchTypeFilter,
   type CapturedUiVisibilityFilter,
   type ReviewQueuePriorityFilter,
+  type ReviewQueueSeverityFilter,
   type ReviewQueueStatusFilter,
+  type ReviewQueueTypeFilter,
   type WorkspaceMode
 } from "../../lib/analysis-interface";
 import styles from "./analysis-workspace.module.css";
@@ -76,6 +78,9 @@ const formatCapturedUiElementTypeLabel = (value: string): string =>
 
 const formatCapturedUiFlagLabel = (value: boolean): string =>
   value ? "Yes" : "No";
+
+const formatReviewQueueHeadline = (classifiedType: string): string =>
+  `${classifiedType} requires review`;
 
 const formatMatchTypeLabel = (
   value: "EXACT" | "STRUCTURAL" | "PARTIAL" | "NEAR" | "NO_MATCH"
@@ -119,8 +124,11 @@ export default function AnalysisWorkspace(props: {
   initialComponentMatchHasSuggestionOnly?: boolean;
   initialSelectedComponentMatchId?: string | null;
   initialReviewQueueSearchQuery?: string;
+  initialReviewQueueType?: ReviewQueueTypeFilter;
   initialReviewQueuePriority?: ReviewQueuePriorityFilter;
+  initialReviewQueueSeverity?: ReviewQueueSeverityFilter;
   initialReviewQueueStatus?: ReviewQueueStatusFilter;
+  initialReviewQueueBlockingOnly?: boolean;
   initialReviewQueueLinkedGapOnly?: boolean;
   initialSelectedReviewQueueItemId?: string | null;
 }) {
@@ -199,10 +207,17 @@ export default function AnalysisWorkspace(props: {
   const [reviewQueueSearchQuery, setReviewQueueSearchQuery] = useState(
     props.initialReviewQueueSearchQuery ?? ""
   );
+  const [reviewQueueType, setReviewQueueType] =
+    useState<ReviewQueueTypeFilter>(props.initialReviewQueueType ?? "all");
   const [reviewQueuePriority, setReviewQueuePriority] =
     useState<ReviewQueuePriorityFilter>(props.initialReviewQueuePriority ?? "all");
+  const [reviewQueueSeverity, setReviewQueueSeverity] =
+    useState<ReviewQueueSeverityFilter>(props.initialReviewQueueSeverity ?? "all");
   const [reviewQueueStatus, setReviewQueueStatus] = useState<ReviewQueueStatusFilter>(
     props.initialReviewQueueStatus ?? "all"
+  );
+  const [reviewQueueBlockingOnly, setReviewQueueBlockingOnly] = useState(
+    props.initialReviewQueueBlockingOnly ?? false
   );
   const [reviewQueueLinkedGapOnly, setReviewQueueLinkedGapOnly] = useState(
     props.initialReviewQueueLinkedGapOnly ?? false
@@ -419,8 +434,11 @@ export default function AnalysisWorkspace(props: {
     componentMatchResults,
     {
       searchQuery: reviewQueueSearchQuery,
+      reviewType: reviewQueueType,
       priority: reviewQueuePriority,
+      severity: reviewQueueSeverity,
       status: reviewQueueStatus,
+      blockingOnly: reviewQueueBlockingOnly,
       linkedGapOnly: reviewQueueLinkedGapOnly
     }
   );
@@ -2301,6 +2319,36 @@ export default function AnalysisWorkspace(props: {
                           </label>
 
                           <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Review type</span>
+                            <select
+                              value={reviewQueueType}
+                              onChange={(event) =>
+                                setReviewQueueType(
+                                  event.target.value as ReviewQueueTypeFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter review queue by review type"
+                            >
+                              <option value="all">All review types</option>
+                              <option value="missing_component">Missing component</option>
+                              <option value="candidate_gap_review">
+                                Candidate gap review
+                              </option>
+                              <option value="recommendation_confirmation">
+                                Recommendation confirmation
+                              </option>
+                              <option value="candidate_selection">
+                                Candidate selection
+                              </option>
+                              <option value="property_alignment">
+                                Property alignment
+                              </option>
+                              <option value="design_review">Design review</option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
                             <span className={styles.definitionLabel}>Priority</span>
                             <select
                               value={reviewQueuePriority}
@@ -2313,6 +2361,26 @@ export default function AnalysisWorkspace(props: {
                               aria-label="Filter review queue by priority"
                             >
                               <option value="all">All priorities</option>
+                              <option value="critical">Critical</option>
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Severity</span>
+                            <select
+                              value={reviewQueueSeverity}
+                              onChange={(event) =>
+                                setReviewQueueSeverity(
+                                  event.target.value as ReviewQueueSeverityFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter review queue by severity"
+                            >
+                              <option value="all">All severities</option>
                               <option value="critical">Critical</option>
                               <option value="high">High</option>
                               <option value="medium">Medium</option>
@@ -2346,6 +2414,17 @@ export default function AnalysisWorkspace(props: {
                             <span className={styles.checkboxLabel}>
                               <input
                                 type="checkbox"
+                                checked={reviewQueueBlockingOnly}
+                                onChange={(event) =>
+                                  setReviewQueueBlockingOnly(event.target.checked)
+                                }
+                                aria-label="Show only blocking review queue items"
+                              />
+                              Blocking only
+                            </span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
                                 checked={reviewQueueLinkedGapOnly}
                                 onChange={(event) =>
                                   setReviewQueueLinkedGapOnly(event.target.checked)
@@ -2365,12 +2444,14 @@ export default function AnalysisWorkspace(props: {
                             Filtered: {filteredReviewQueueItems.length}
                           </span>
                           <span className={styles.tag}>
-                            Pending review: needs human confirmation
+                            Pending human review: needs confirmation
                           </span>
                         </div>
 
                         {filteredReviewQueueItems.length > 0 ? (
-                          <div className={styles.capturedUiExplorerGrid}>
+                          <div
+                            className={`${styles.capturedUiExplorerGrid} ${styles.reviewQueueExplorerGrid}`}
+                          >
                             <div className={styles.capturedUiList}>
                               {filteredReviewQueueItems.map((item) => (
                                 <button
@@ -2394,7 +2475,8 @@ export default function AnalysisWorkspace(props: {
                                           )}
                                       </h4>
                                       <p className={styles.detailCopy}>
-                                        {item.classifiedType} needing{" "}
+                                        {formatReviewQueueHeadline(item.classifiedType)}{" "}
+                                        ·{" "}
                                         <strong>{item.statusLabel}</strong>
                                       </p>
                                     </div>
@@ -2412,7 +2494,12 @@ export default function AnalysisWorkspace(props: {
                                   </div>
 
                                   <div className={styles.capturedUiMeta}>
+                                    <span>Review type: {item.reviewType}</span>
+                                    <span>Severity: {item.severity}</span>
                                     <span>Status: {item.statusLabel}</span>
+                                    <span>
+                                      Blocking: {formatCapturedUiFlagLabel(item.blocking)}
+                                    </span>
                                     <span>
                                       Suggested component:{" "}
                                       {item.suggestedComponentName ?? "No suggestion"}
@@ -2432,7 +2519,7 @@ export default function AnalysisWorkspace(props: {
                             </div>
 
                             <aside
-                              className={styles.capturedUiDetailsPanel}
+                              className={`${styles.capturedUiDetailsPanel} ${styles.reviewQueueDetailsPanel}`}
                               aria-label="Selected review queue item details"
                             >
                               {selectedReviewQueueItem ? (
@@ -2510,15 +2597,39 @@ export default function AnalysisWorkspace(props: {
                                       </p>
                                     </div>
                                     <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Review type
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.reviewType}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
                                       <span className={styles.definitionLabel}>Priority</span>
                                       <p className={styles.definitionValue}>
                                         {selectedReviewQueueItem.priority}
                                       </p>
                                     </div>
                                     <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Severity</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.severity}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
                                       <span className={styles.definitionLabel}>Status</span>
                                       <p className={styles.definitionValue}>
                                         {selectedReviewQueueItem.statusLabel}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Blocking state
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.blocking
+                                          ? "Blocking review item"
+                                          : "Non-blocking review item"}
                                       </p>
                                     </div>
                                     <div className={styles.definitionItem}>
@@ -2550,6 +2661,15 @@ export default function AnalysisWorkspace(props: {
                                     </div>
                                     <div className={styles.definitionItem}>
                                       <span className={styles.definitionLabel}>
+                                        Recommended action
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.recommendedAction ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
                                         Safe reason summary
                                       </span>
                                       <p className={styles.definitionValue}>
@@ -2562,6 +2682,14 @@ export default function AnalysisWorkspace(props: {
                                       </span>
                                       <p className={styles.definitionValue}>
                                         {selectedReviewQueueItem.impactSummary}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Decision options
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.decisionOptions.join(", ")}
                                       </p>
                                     </div>
                                     <div className={styles.definitionItem}>

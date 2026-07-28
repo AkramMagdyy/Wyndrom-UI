@@ -1,4 +1,5 @@
 import React from "react";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -72,8 +73,11 @@ describe("review queue explorer", () => {
       snapshot.componentMatchResults ?? [],
       {
         searchQuery: "human confirmation",
+        reviewType: "all",
         priority: "all",
+        severity: "all",
         status: "all",
+        blockingOnly: false,
         linkedGapOnly: false
       }
     );
@@ -92,8 +96,11 @@ describe("review queue explorer", () => {
       snapshot.componentMatchResults ?? [],
       {
         searchQuery: "",
+        reviewType: "all",
         priority: "high",
+        severity: "all",
         status: "all",
+        blockingOnly: false,
         linkedGapOnly: false
       }
     );
@@ -114,14 +121,85 @@ describe("review queue explorer", () => {
       snapshot.componentMatchResults ?? [],
       {
         searchQuery: "",
+        reviewType: "all",
         priority: "all",
+        severity: "all",
         status: "approved",
+        blockingOnly: false,
         linkedGapOnly: false
       }
     );
 
     expect(filtered).toHaveLength(1);
     expect(filtered[0]?.status).toBe("APPROVED");
+  });
+
+  it("filters review queue items by review type", async () => {
+    const snapshot = await getFixtureSnapshot();
+    const filtered = filterReviewQueueItems(
+      snapshot.reviewQueueItems ?? [],
+      snapshot.capturedUiElements ?? [],
+      snapshot.classifiedUiElements ?? [],
+      snapshot.componentMatchResults ?? [],
+      {
+        searchQuery: "",
+        reviewType: "recommendation_confirmation",
+        priority: "all",
+        severity: "all",
+        status: "all",
+        blockingOnly: false,
+        linkedGapOnly: false
+      }
+    );
+
+    expect(filtered.length).toBeGreaterThan(0);
+    expect(filtered.every((item) => item.reviewType === "Recommendation confirmation")).toBe(
+      true
+    );
+  });
+
+  it("filters review queue items by severity", async () => {
+    const snapshot = await getFixtureSnapshot();
+    const filtered = filterReviewQueueItems(
+      snapshot.reviewQueueItems ?? [],
+      snapshot.capturedUiElements ?? [],
+      snapshot.classifiedUiElements ?? [],
+      snapshot.componentMatchResults ?? [],
+      {
+        searchQuery: "",
+        reviewType: "all",
+        priority: "all",
+        severity: "high",
+        status: "all",
+        blockingOnly: false,
+        linkedGapOnly: false
+      }
+    );
+
+    expect(filtered.length).toBeGreaterThan(0);
+    expect(filtered.every((item) => item.severity === "High")).toBe(true);
+  });
+
+  it("filters review queue items by blocking state", async () => {
+    const snapshot = await getFixtureSnapshot();
+    const filtered = filterReviewQueueItems(
+      snapshot.reviewQueueItems ?? [],
+      snapshot.capturedUiElements ?? [],
+      snapshot.classifiedUiElements ?? [],
+      snapshot.componentMatchResults ?? [],
+      {
+        searchQuery: "",
+        reviewType: "all",
+        priority: "all",
+        severity: "all",
+        status: "all",
+        blockingOnly: true,
+        linkedGapOnly: false
+      }
+    );
+
+    expect(filtered.length).toBeGreaterThan(0);
+    expect(filtered.every((item) => item.blocking)).toBe(true);
   });
 
   it("filters review queue items by linked gap state", async () => {
@@ -133,8 +211,11 @@ describe("review queue explorer", () => {
       snapshot.componentMatchResults ?? [],
       {
         searchQuery: "",
+        reviewType: "all",
         priority: "all",
+        severity: "all",
         status: "all",
+        blockingOnly: false,
         linkedGapOnly: true
       }
     );
@@ -157,6 +238,9 @@ describe("review queue explorer", () => {
     expect(markup).toContain("Total review items: 5");
     expect(markup).toContain("Search review queue items");
     expect(markup).toContain("Review item details");
+    expect(markup).toContain("Filter review queue by review type");
+    expect(markup).toContain("Filter review queue by severity");
+    expect(markup).toContain("Show only blocking review queue items");
   });
 
   it("shows selected review details and requested navigation links", async () => {
@@ -176,10 +260,28 @@ describe("review queue explorer", () => {
     expect(markup).toContain("Safe impact summary");
     expect(markup).toContain("Evidence summary");
     expect(markup).toContain("Candidate components");
+    expect(markup).toContain("Review type");
+    expect(markup).toContain("Severity");
+    expect(markup).toContain("Blocking state");
+    expect(markup).toContain("Recommended action");
+    expect(markup).toContain("Decision options");
     expect(markup).toContain("View captured element");
     expect(markup).toContain("View classification");
     expect(markup).toContain("View component match");
     expect(markup).toContain("View Design System gap");
+  });
+
+  it("uses readable review labels instead of awkward generated phrasing", async () => {
+    const snapshot = await getFixtureSnapshot();
+    const markup = await renderWorkspace({
+      nodeEnv: "production",
+      initialSnapshot: snapshot,
+      initialSelectedTab: "review-queue"
+    });
+
+    expect(markup).toContain("requires review");
+    expect(markup).toContain("Pending human review");
+    expect(markup).not.toContain("needing Pending review");
   });
 
   it("keeps linked captured, classification, and component match records resolvable", async () => {
@@ -216,6 +318,19 @@ describe("review queue explorer", () => {
     });
 
     expect(markup).toContain("No review items match the current filters.");
+  });
+
+  it("keeps long technical values wrapped safely in the details layout styles", () => {
+    const stylesheet = readFileSync(
+      "/Users/afaqy/Documents/Wyndrom UI/apps/web/src/app/analysis/analysis-workspace.module.css",
+      "utf8"
+    );
+
+    expect(stylesheet).toContain("overflow-wrap: anywhere;");
+    expect(stylesheet).toContain(".reviewQueueDetailsPanel");
+    expect(stylesheet).toContain("max-width: none;");
+    expect(stylesheet).toContain(".reviewQueueExplorerGrid");
+    expect(stylesheet).toContain("min-width: 0;");
   });
 
   it("keeps the backward-compatible empty state for older responses without review queue details", async () => {

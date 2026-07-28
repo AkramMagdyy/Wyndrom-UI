@@ -49,6 +49,14 @@ export type ComponentMatchTypeFilter =
   | "near"
   | "no_match";
 export type ReviewQueuePriorityFilter = "all" | "low" | "medium" | "high" | "critical";
+export type ReviewQueueTypeFilter =
+  | "all"
+  | "missing_component"
+  | "candidate_gap_review"
+  | "recommendation_confirmation"
+  | "candidate_selection"
+  | "property_alignment"
+  | "design_review";
 export type ReviewQueueStatusFilter =
   | "all"
   | "pending"
@@ -56,6 +64,12 @@ export type ReviewQueueStatusFilter =
   | "changed"
   | "rejected"
   | "deferred";
+export type ReviewQueueSeverityFilter =
+  | "all"
+  | "low"
+  | "medium"
+  | "high"
+  | "critical";
 
 export interface CapturedUiExplorerFilters {
   searchQuery: string;
@@ -81,8 +95,11 @@ export interface ComponentMatchExplorerFilters {
 
 export interface ReviewQueueExplorerFilters {
   searchQuery: string;
+  reviewType: ReviewQueueTypeFilter;
   priority: ReviewQueuePriorityFilter;
+  severity: ReviewQueueSeverityFilter;
   status: ReviewQueueStatusFilter;
+  blockingOnly: boolean;
   linkedGapOnly: boolean;
 }
 
@@ -142,6 +159,23 @@ const ESTIMATED_STAGE_STEP_MS: Record<WorkspaceMode, number> = {
 
 const normalizeSearchText = (value: string): string =>
   value.trim().toLowerCase();
+
+const getReviewTypeFilterValue = (value: string): ReviewQueueTypeFilter => {
+  switch (normalizeSearchText(value).replace(/\s+/g, "_")) {
+    case "missing_component":
+      return "missing_component";
+    case "candidate_gap_review":
+      return "candidate_gap_review";
+    case "recommendation_confirmation":
+      return "recommendation_confirmation";
+    case "candidate_selection":
+      return "candidate_selection";
+    case "property_alignment":
+      return "property_alignment";
+    default:
+      return "design_review";
+  }
+};
 
 export const getEnvironmentLabel = (nodeEnv: string | undefined): string => {
   if (nodeEnv === "production") {
@@ -651,13 +685,31 @@ export const filterReviewQueueItems = (
 
   return items.filter((item) => {
     if (
+      filters.reviewType !== "all" &&
+      getReviewTypeFilterValue(item.reviewType) !== filters.reviewType
+    ) {
+      return false;
+    }
+
+    if (
       filters.priority !== "all" &&
       item.priority.toLowerCase() !== filters.priority
     ) {
       return false;
     }
 
+    if (
+      filters.severity !== "all" &&
+      item.severity.toLowerCase() !== filters.severity
+    ) {
+      return false;
+    }
+
     if (filters.status !== "all" && item.status.toLowerCase() !== filters.status) {
+      return false;
+    }
+
+    if (filters.blockingOnly && !item.blocking) {
       return false;
     }
 
@@ -679,16 +731,21 @@ export const filterReviewQueueItems = (
       item.productionElementType,
       item.classifiedType,
       item.textPreview,
+      item.reviewType,
       item.suggestedComponentName,
       item.priority,
+      item.severity,
       item.status,
       item.statusLabel,
+      item.blocking ? "blocking" : "non-blocking",
       item.reasonSummary,
       item.impactSummary,
       item.recommendedComponentName,
+      item.recommendedAction,
       item.designSystemGapId,
       ...item.evidenceSummary,
       ...item.candidateComponents,
+      ...item.decisionOptions,
       linkedCapturedElement?.selector,
       linkedClassification?.primaryType,
       linkedComponentMatch?.suggestedComponentName

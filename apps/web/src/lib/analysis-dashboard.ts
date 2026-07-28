@@ -157,7 +157,10 @@ export interface ReviewQueueItemSnapshot {
   classifiedType: string;
   textPreview?: string;
   suggestedComponentName?: string;
+  reviewType: string;
   priority: "Low" | "Medium" | "High" | "Critical";
+  severity: "Low" | "Medium" | "High" | "Critical";
+  blocking: boolean;
   status: "PENDING" | "APPROVED" | "CHANGED" | "REJECTED" | "DEFERRED";
   statusLabel: string;
   reasonSummary: string;
@@ -165,6 +168,8 @@ export interface ReviewQueueItemSnapshot {
   evidenceSummary: string[];
   candidateComponents: string[];
   recommendedComponentName?: string;
+  recommendedAction?: string;
+  decisionOptions: string[];
   sourceOrder: number;
 }
 
@@ -440,17 +445,163 @@ const getReviewStatusLabel = (
 ): string => {
   switch (value) {
     case "PENDING":
-      return "Pending review";
+      return "Pending human review";
     case "APPROVED":
       return "Approved";
     case "CHANGED":
-      return "Changed";
+      return "Needs changes";
     case "REJECTED":
       return "Rejected";
     case "DEFERRED":
       return "Deferred";
     default:
-      return "Pending review";
+      return "Pending human review";
+  }
+};
+
+const getReviewTypeLabel = (input: {
+  reason: string;
+  candidateComponents: string[];
+  linkedGapType?: string;
+}): string => {
+  const normalizedReason = input.reason.toLowerCase();
+
+  if (input.linkedGapType === "MISSING_COMPONENT") {
+    return "Missing component";
+  }
+
+  if (normalizedReason.includes("minimum matching threshold")) {
+    return input.candidateComponents.length > 0
+      ? "Candidate gap review"
+      : "Missing component";
+  }
+
+  if (normalizedReason.includes("human confirmation")) {
+    return "Recommendation confirmation";
+  }
+
+  if (normalizedReason.includes("too close")) {
+    return "Candidate selection";
+  }
+
+  if (input.linkedGapType === "MISSING_PROPERTY") {
+    return "Property alignment";
+  }
+
+  return "Design review";
+};
+
+const getReviewSeverityLabel = (input: {
+  priority: ReviewQueueItemSnapshot["priority"];
+  linkedGapSeverity?: string;
+  linkedGapType?: string;
+}): ReviewQueueItemSnapshot["severity"] => {
+  if (input.priority === "Critical" || input.linkedGapSeverity === "CRITICAL") {
+    return "Critical";
+  }
+
+  if (
+    input.priority === "High" ||
+    input.linkedGapType === "MISSING_COMPONENT" ||
+    input.linkedGapSeverity === "HIGH"
+  ) {
+    return "High";
+  }
+
+  if (input.priority === "Low" || input.linkedGapSeverity === "LOW") {
+    return "Low";
+  }
+
+  return "Medium";
+};
+
+const isBlockingReviewItem = (input: {
+  priority: ReviewQueueItemSnapshot["priority"];
+  status: ReviewQueueItemSnapshot["status"];
+}): boolean =>
+  input.status === "PENDING" &&
+  (input.priority === "Critical" || input.priority === "High");
+
+const getReviewRecommendedAction = (input: {
+  reviewType: string;
+  linkedComponentMatchAction?: string;
+  linkedGapAction?: string;
+  suggestedComponentName?: string;
+  recommendedComponentName?: string;
+}): string | undefined => {
+  const linkedAction = sanitizeSafeLabel(
+    input.linkedComponentMatchAction ?? input.linkedGapAction,
+    MAX_REASONING_SUMMARY_LENGTH
+  );
+
+  if (linkedAction) {
+    return linkedAction;
+  }
+
+  switch (input.reviewType) {
+    case "Missing component":
+      return "Create or extend a design-system component before implementation.";
+    case "Candidate gap review":
+      return "Review the closest candidate component and decide whether to extend it.";
+    case "Recommendation confirmation":
+      return input.recommendedComponentName || input.suggestedComponentName
+        ? "Confirm the recommended component before downstream reuse."
+        : "Confirm the suggested component before downstream reuse.";
+    case "Candidate selection":
+      return "Choose one candidate component before design-system alignment continues.";
+    case "Property alignment":
+      return "Confirm which existing component properties should be added or remapped.";
+    default:
+      return "Complete a focused design review before accepting the match.";
+  }
+};
+
+const getReviewDecisionOptions = (input: {
+  reviewType: string;
+  recommendedComponentName?: string;
+  candidateComponents: string[];
+}): string[] => {
+  switch (input.reviewType) {
+    case "Missing component":
+      return [
+        "Create a new component",
+        "Extend an existing component",
+        "Defer to design-system review"
+      ];
+    case "Candidate gap review":
+      return [
+        "Approve the closest candidate",
+        "Request a component extension",
+        "Defer to design-system review"
+      ];
+    case "Recommendation confirmation":
+      return [
+        input.recommendedComponentName
+          ? `Approve ${input.recommendedComponentName}`
+          : "Approve the recommended component",
+        "Choose a different component",
+        "Defer to design-system review"
+      ];
+    case "Candidate selection":
+      return [
+        input.candidateComponents[0]
+          ? `Select ${input.candidateComponents[0]}`
+          : "Select the best candidate",
+        "Choose an alternative candidate",
+        "Defer to design-system review"
+      ];
+    case "Property alignment":
+      return [
+        "Approve the property mapping",
+        "Request additional properties",
+        "Defer to design-system review"
+      ];
+    default:
+      return [
+        "Approve the recommendation",
+        "Request design changes",
+        "Defer to design-system review"
+      ];
   }
 };
 
@@ -835,6 +986,35 @@ const projectReviewQueueItems = (
           .filter((value): value is string => Boolean(value))
       )
     ).slice(0, MAX_REVIEW_CANDIDATE_COMPONENTS);
+    const priority = getReviewPriorityLabel(
+      toTitleCase(item.priority) as ReviewQueueItemSnapshot["priority"]
+    );
+    const reviewType = getReviewTypeLabel({
+      reason: item.reason,
+      candidateComponents,
+      ...(linkedGap?.type ? { linkedGapType: linkedGap.type } : {})
+    });
+    const severity = getReviewSeverityLabel({
+      priority,
+      ...(linkedGap?.severity ? { linkedGapSeverity: linkedGap.severity } : {}),
+      ...(linkedGap?.type ? { linkedGapType: linkedGap.type } : {})
+    });
+    const recommendedAction = getReviewRecommendedAction({
+      reviewType,
+      ...(linkedComponentMatch?.recommendedAction
+        ? { linkedComponentMatchAction: linkedComponentMatch.recommendedAction }
+        : {}),
+      ...(linkedGap?.recommendedAction
+        ? { linkedGapAction: linkedGap.recommendedAction }
+        : {}),
+      ...(suggestedComponentName ? { suggestedComponentName } : {}),
+      ...(recommendedComponentName ? { recommendedComponentName } : {})
+    });
+    const decisionOptions = getReviewDecisionOptions({
+      reviewType,
+      ...(recommendedComponentName ? { recommendedComponentName } : {}),
+      candidateComponents
+    });
 
     return {
       id: item.reviewId,
@@ -851,7 +1031,13 @@ const projectReviewQueueItems = (
         ? { textPreview: linkedCapturedElement.textPreview }
         : {}),
       ...(suggestedComponentName ? { suggestedComponentName } : {}),
-      priority: getReviewPriorityLabel(toTitleCase(item.priority) as ReviewQueueItemSnapshot["priority"]),
+      reviewType,
+      priority,
+      severity,
+      blocking: isBlockingReviewItem({
+        priority,
+        status: item.status
+      }),
       status: item.status,
       statusLabel: getReviewStatusLabel(item.status),
       reasonSummary:
@@ -863,6 +1049,8 @@ const projectReviewQueueItems = (
       evidenceSummary,
       candidateComponents,
       ...(recommendedComponentName ? { recommendedComponentName } : {}),
+      ...(recommendedAction ? { recommendedAction } : {}),
+      decisionOptions,
       sourceOrder: linkedCapturedElement?.sourceOrder ?? index + 1
     };
   });
