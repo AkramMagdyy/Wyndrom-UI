@@ -76,6 +76,7 @@ export interface DashboardSnapshot {
   classifiedUiElements?: ClassifiedUiElementSnapshot[];
   componentMatchResults?: ComponentMatchResultSnapshot[];
   reviewQueueItems?: ReviewQueueItemSnapshot[];
+  designSystemGapItems?: DesignSystemGapItemSnapshot[];
   summary: {
     capturedElements: number;
     classifiedElements: number;
@@ -170,6 +171,29 @@ export interface ReviewQueueItemSnapshot {
   recommendedComponentName?: string;
   recommendedAction?: string;
   decisionOptions: string[];
+  sourceOrder: number;
+}
+
+export interface DesignSystemGapItemSnapshot {
+  id: string;
+  capturedElementId: string;
+  classificationId: string;
+  componentMatchId: string;
+  reviewItemId?: string;
+  gapType: string;
+  title: string;
+  description: string;
+  severity: "Low" | "Medium" | "High" | "Critical";
+  priority: "Low" | "Medium" | "High" | "Critical";
+  gapStatus: string;
+  recommendedAction: string;
+  candidateComponentName?: string;
+  candidateVariantName?: string;
+  compositionSuggestion?: string;
+  legacyPattern: boolean;
+  impactSummary: string;
+  evidenceSummary: string[];
+  affectedProperties: string[];
   sourceOrder: number;
 }
 
@@ -603,6 +627,275 @@ const getReviewDecisionOptions = (input: {
         "Defer to design-system review"
       ];
   }
+};
+
+const getDesignSystemGapTypeLabel = (value: string): string => {
+  switch (value) {
+    case "MISSING_COMPONENT":
+      return "Missing component";
+    case "MISSING_VARIANT":
+      return "Missing variant";
+    case "MISSING_PROPERTY":
+      return "Missing property";
+    case "MISSING_PRODUCT_EXTENSION":
+      return "Candidate component decision";
+    case "MISSING_STATE":
+      return "Unsupported interaction pattern";
+    case "MISSING_VARIABLE":
+    case "MISSING_VARIABLE_MODE":
+      return "Missing token";
+    case "ACCESSIBILITY_GAP":
+      return "Accessibility gap";
+    case "LEGACY_PRODUCTION_PATTERN":
+      return "Legacy production pattern";
+    default:
+      return toTitleCase(value).replace(/\s+/g, " ");
+  }
+};
+
+const getDesignSystemGapTitle = (input: {
+  gapType: string;
+  classifiedType: string;
+  candidateComponentName?: string;
+}): string => {
+  switch (input.gapType) {
+    case "Missing component":
+      return `Missing component for ${input.classifiedType}`;
+    case "Missing variant":
+      return `Missing variant for ${input.classifiedType}`;
+    case "Missing property":
+      return input.candidateComponentName
+        ? `${input.candidateComponentName} needs additional properties`
+        : `Missing property for ${input.classifiedType}`;
+    case "Candidate component decision":
+      return `Candidate component decision for ${input.classifiedType}`;
+    default:
+      return `${input.gapType} for ${input.classifiedType}`;
+  }
+};
+
+const getGapStatusLabel = (input: {
+  reviewStatus?: ReviewQueueItemSnapshot["status"];
+  reviewRequired: boolean;
+}): string => {
+  switch (input.reviewStatus) {
+    case "APPROVED":
+      return "Approved";
+    case "CHANGED":
+      return "Needs changes";
+    case "REJECTED":
+      return "Rejected";
+    case "DEFERRED":
+      return "Deferred";
+    case "PENDING":
+      return "Open";
+    default:
+      return input.reviewRequired ? "Open" : "Resolved";
+  }
+};
+
+const getGapPriorityLabel = (input: {
+  reviewPriority?: ReviewQueueItemSnapshot["priority"];
+  severity: DesignSystemGapItemSnapshot["severity"];
+}): DesignSystemGapItemSnapshot["priority"] =>
+  input.reviewPriority ??
+  (input.severity === "Critical" || input.severity === "High"
+    ? "High"
+    : input.severity === "Low"
+      ? "Low"
+      : "Medium");
+
+const getGapRecommendedActionLabel = (input: {
+  gapType: string;
+  rawRecommendedAction?: string;
+  adaptationType?: string;
+  affectedProperties: string[];
+  hasCandidateComponent: boolean;
+  hasAlternativeCandidates: boolean;
+}): string => {
+  if (input.adaptationType === "COMPOSE_FROM_EXISTING_COMPONENTS") {
+    return "Compose existing components";
+  }
+
+  if (
+    input.adaptationType === "REQUIRES_DESIGN_REVIEW" &&
+    input.hasAlternativeCandidates
+  ) {
+    return "Human Design System review required";
+  }
+
+  if (
+    input.adaptationType === "CHANGE_COMPONENT_PROPERTIES" ||
+    input.affectedProperties.includes("state") ||
+    input.affectedProperties.includes("review")
+  ) {
+    return "Add a new component variant";
+  }
+
+  if (input.gapType === "Missing component") {
+    return "Create candidate Design System component";
+  }
+
+  if (input.hasCandidateComponent) {
+    return "Extend an existing component";
+  }
+
+  return (
+    sanitizeSafeLabel(input.rawRecommendedAction, MAX_REASONING_SUMMARY_LENGTH) ??
+    "Human Design System review required"
+  );
+};
+
+const getGapCandidateVariantName = (affectedProperties: string[]): string | undefined => {
+  if (affectedProperties.includes("review")) {
+    return "Review state variant";
+  }
+
+  if (affectedProperties.includes("state")) {
+    return "State variant";
+  }
+
+  return undefined;
+};
+
+const getGapCompositionSuggestion = (adaptationType?: string): string | undefined =>
+  adaptationType === "COMPOSE_FROM_EXISTING_COMPONENTS"
+    ? "Compose existing components"
+    : undefined;
+
+const projectDesignSystemGapItems = (
+  match: Pick<ComponentMatch, "designSystemGaps" | "elementMatches" | "reviewItems">,
+  capturedElements: CapturedUiElementSnapshot[],
+  classifiedElements: ClassifiedUiElementSnapshot[],
+  componentMatchResults: ComponentMatchResultSnapshot[],
+  reviewQueueItems: ReviewQueueItemSnapshot[]
+): DesignSystemGapItemSnapshot[] => {
+  const capturedElementById = new Map(
+    capturedElements.map((element) => [element.id, element] as const)
+  );
+  const classificationById = new Map(
+    classifiedElements.map((classification) => [classification.id, classification] as const)
+  );
+  const componentMatchByProductionElementId = new Map(
+    match.elementMatches.map((item) => [item.productionElementId, item] as const)
+  );
+  const reviewItemByProductionElementId = new Map(
+    match.reviewItems.map((item) => [item.productionElementIds[0] ?? "", item] as const)
+  );
+
+  return match.designSystemGaps.map((gap, index) => {
+    const productionElementId = gap.productionElementIds[0] ?? "";
+    const linkedRawMatch = componentMatchByProductionElementId.get(productionElementId);
+    const linkedReviewItem = reviewItemByProductionElementId.get(productionElementId);
+    const capturedElementId =
+      linkedRawMatch?.sourceElementIds.find((elementId) => capturedElementById.has(elementId)) ??
+      linkedRawMatch?.sourceElementIds[0] ??
+      "";
+    const classificationId = linkedRawMatch?.classificationElementId ?? "";
+    const linkedClassification = classificationById.get(classificationId);
+    const linkedComponentMatch =
+      linkedRawMatch && capturedElementId
+        ? componentMatchResults.find(
+            (item) =>
+              item.capturedElementId === capturedElementId &&
+              item.classificationId === classificationId
+          )
+        : undefined;
+    const linkedReviewQueueItem = linkedReviewItem
+      ? reviewQueueItems.find((item) => item.id === linkedReviewItem.reviewId)
+      : undefined;
+    const candidateComponentName = sanitizeSafeLabel(
+      linkedReviewQueueItem?.recommendedComponentName ??
+        linkedComponentMatch?.suggestedComponentName ??
+        (gap.relatedFigmaComponentIds[0]
+          ? toTitleCase(gap.relatedFigmaComponentIds[0])
+          : undefined)
+    );
+    const affectedProperties = Array.from(
+      new Set(
+        [
+          ...(linkedRawMatch?.adaptationRecommendations[0]?.requiredProperties ?? []),
+          ...(linkedRawMatch?.bestCandidate?.candidate.missingProperties ?? []),
+          ...(linkedRawMatch?.bestCandidate?.differences.map((item) => item.field) ?? [])
+        ]
+          .map((value) => sanitizeSafeLabel(value))
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_MATCH_PROPERTY_ITEMS);
+    const gapType = getDesignSystemGapTypeLabel(gap.type);
+    const candidateVariantName = getGapCandidateVariantName(
+      affectedProperties.map((value) => value.toLowerCase())
+    );
+    const compositionSuggestion = getGapCompositionSuggestion(
+      linkedRawMatch?.adaptationRecommendations[0]?.type
+    );
+    const evidenceSummary = Array.from(
+      new Set(
+        gap.evidence
+          .map((entry) => sanitizeSafeLabel(entry.detail, MAX_REASONING_SUMMARY_LENGTH))
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_REVIEW_EVIDENCE_ITEMS);
+    const severity = toTitleCase(gap.severity) as DesignSystemGapItemSnapshot["severity"];
+    const priority = getGapPriorityLabel({
+      ...(linkedReviewQueueItem?.priority
+        ? { reviewPriority: linkedReviewQueueItem.priority }
+        : {}),
+      severity
+    });
+    const recommendedAction = getGapRecommendedActionLabel({
+      gapType,
+      ...(gap.recommendedAction ? { rawRecommendedAction: gap.recommendedAction } : {}),
+      ...(linkedRawMatch?.adaptationRecommendations[0]?.type
+        ? { adaptationType: linkedRawMatch.adaptationRecommendations[0].type }
+        : {}),
+      affectedProperties: affectedProperties.map((value) => value.toLowerCase()),
+      hasCandidateComponent: Boolean(candidateComponentName),
+      hasAlternativeCandidates:
+        (linkedRawMatch?.alternativeCandidates.length ?? 0) > 1
+    });
+    const impactSummary =
+      sanitizeSafeLabel(
+        linkedReviewQueueItem?.impactSummary ?? gap.recommendedAction,
+        MAX_REASONING_SUMMARY_LENGTH
+      ) ?? "Impact not available";
+    const legacyPattern =
+      linkedRawMatch?.status === "LEGACY_PRODUCTION_PATTERN";
+
+    return {
+      id: gap.id,
+      capturedElementId,
+      classificationId,
+      componentMatchId: linkedComponentMatch?.id ?? "",
+      ...(linkedReviewQueueItem ? { reviewItemId: linkedReviewQueueItem.id } : {}),
+      gapType,
+      title: getDesignSystemGapTitle({
+        gapType,
+        classifiedType: linkedClassification?.primaryType ?? "Unknown",
+        ...(candidateComponentName ? { candidateComponentName } : {})
+      }),
+      description:
+        sanitizeSafeLabel(gap.description, MAX_REASONING_SUMMARY_LENGTH) ??
+        "Description not available",
+      severity,
+      priority,
+      gapStatus: getGapStatusLabel({
+        ...(linkedReviewQueueItem?.status
+          ? { reviewStatus: linkedReviewQueueItem.status }
+          : {}),
+        reviewRequired: gap.reviewRequired
+      }),
+      recommendedAction,
+      ...(candidateComponentName ? { candidateComponentName } : {}),
+      ...(candidateVariantName ? { candidateVariantName } : {}),
+      ...(compositionSuggestion ? { compositionSuggestion } : {}),
+      legacyPattern,
+      impactSummary,
+      evidenceSummary,
+      affectedProperties,
+      sourceOrder: capturedElementById.get(capturedElementId)?.sourceOrder ?? index + 1
+    };
+  });
 };
 
 const getCapturedElementRole = (element: {
@@ -1289,6 +1582,20 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
           componentMatchResults
         )
       : undefined;
+  const designSystemGapItems =
+    result.match &&
+    capturedUiElements &&
+    classifiedUiElements &&
+    componentMatchResults &&
+    reviewQueueItems
+      ? projectDesignSystemGapItems(
+          result.match,
+          capturedUiElements,
+          classifiedUiElements,
+          componentMatchResults,
+          reviewQueueItems
+        )
+      : undefined;
 
   return {
     runId: result.run.id,
@@ -1309,6 +1616,7 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
     ...(classifiedUiElements ? { classifiedUiElements } : {}),
     ...(componentMatchResults ? { componentMatchResults } : {}),
     ...(reviewQueueItems ? { reviewQueueItems } : {}),
+    ...(designSystemGapItems ? { designSystemGapItems } : {}),
     summary: {
       capturedElements: result.report.summary.captureCoverage.capturedElementCount,
       classifiedElements:

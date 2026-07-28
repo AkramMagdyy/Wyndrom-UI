@@ -6,11 +6,15 @@ import type { DashboardSnapshot, RealModePreflightReport } from "../../lib/analy
 import {
   AnalysisRequestManager,
   canRunAnalysis,
+  filterDesignSystemGapItems,
   filterComponentMatchResults,
   filterClassifiedUiElements,
   filterCapturedUiElements,
   filterReviewQueueItems,
   getCapturedUiElementById,
+  getDesignSystemGapForCapturedElement,
+  getDesignSystemGapForClassification,
+  getDesignSystemGapItems,
   getComponentMatchForCapturedElement,
   getComponentMatchForClassification,
   getComponentMatchResults,
@@ -24,6 +28,7 @@ import {
   getCapturedUiElementTypeOptions,
   getCapturedUiElements,
   getEnvironmentLabel,
+  getSelectedDesignSystemGapItem,
   getPreflightStatusLabel,
   getReviewQueueItems,
   getResultHeadline,
@@ -39,6 +44,8 @@ import {
   type ClassificationConfidenceFilter,
   type ComponentMatchTypeFilter,
   type CapturedUiVisibilityFilter,
+  type DesignSystemGapStatusFilter,
+  type DesignSystemGapTypeFilter,
   type ReviewQueuePriorityFilter,
   type ReviewQueueSeverityFilter,
   type ReviewQueueStatusFilter,
@@ -131,6 +138,14 @@ export default function AnalysisWorkspace(props: {
   initialReviewQueueBlockingOnly?: boolean;
   initialReviewQueueLinkedGapOnly?: boolean;
   initialSelectedReviewQueueItemId?: string | null;
+  initialDesignSystemGapSearchQuery?: string;
+  initialDesignSystemGapType?: DesignSystemGapTypeFilter;
+  initialDesignSystemGapSeverity?: ReviewQueueSeverityFilter;
+  initialDesignSystemGapPriority?: ReviewQueuePriorityFilter;
+  initialDesignSystemGapStatus?: DesignSystemGapStatusFilter;
+  initialDesignSystemGapLegacyOnly?: boolean;
+  initialDesignSystemGapHasCandidateOnly?: boolean;
+  initialSelectedDesignSystemGapId?: string | null;
 }) {
   const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
 
@@ -225,6 +240,31 @@ export default function AnalysisWorkspace(props: {
   const [selectedReviewQueueItemId, setSelectedReviewQueueItemId] = useState<
     string | null
   >(props.initialSelectedReviewQueueItemId ?? null);
+  const [designSystemGapSearchQuery, setDesignSystemGapSearchQuery] = useState(
+    props.initialDesignSystemGapSearchQuery ?? ""
+  );
+  const [designSystemGapType, setDesignSystemGapType] =
+    useState<DesignSystemGapTypeFilter>(props.initialDesignSystemGapType ?? "all");
+  const [designSystemGapSeverity, setDesignSystemGapSeverity] =
+    useState<ReviewQueueSeverityFilter>(
+      props.initialDesignSystemGapSeverity ?? "all"
+    );
+  const [designSystemGapPriority, setDesignSystemGapPriority] =
+    useState<ReviewQueuePriorityFilter>(
+      props.initialDesignSystemGapPriority ?? "all"
+    );
+  const [designSystemGapStatus, setDesignSystemGapStatus] =
+    useState<DesignSystemGapStatusFilter>(
+      props.initialDesignSystemGapStatus ?? "all"
+    );
+  const [designSystemGapLegacyOnly, setDesignSystemGapLegacyOnly] = useState(
+    props.initialDesignSystemGapLegacyOnly ?? false
+  );
+  const [designSystemGapHasCandidateOnly, setDesignSystemGapHasCandidateOnly] =
+    useState(props.initialDesignSystemGapHasCandidateOnly ?? false);
+  const [selectedDesignSystemGapId, setSelectedDesignSystemGapId] = useState<
+    string | null
+  >(props.initialSelectedDesignSystemGapId ?? null);
 
   useEffect(() => {
     if (!isRunning) {
@@ -355,6 +395,9 @@ export default function AnalysisWorkspace(props: {
         setSelectedReviewQueueItemId(
           result.snapshot.reviewQueueItems?.[0]?.id ?? null
         );
+        setSelectedDesignSystemGapId(
+          result.snapshot.designSystemGapItems?.[0]?.id ?? null
+        );
         return;
       }
 
@@ -390,6 +433,7 @@ export default function AnalysisWorkspace(props: {
   const classifiedUiElements = getClassifiedUiElements(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
   const reviewQueueItems = getReviewQueueItems(snapshot);
+  const designSystemGapItems = getDesignSystemGapItems(snapshot);
   const capturedUiElementTypeOptions =
     getCapturedUiElementTypeOptions(capturedUiElements);
   const classificationPrimaryTypeOptions =
@@ -442,6 +486,22 @@ export default function AnalysisWorkspace(props: {
       linkedGapOnly: reviewQueueLinkedGapOnly
     }
   );
+  const filteredDesignSystemGapItems = filterDesignSystemGapItems(
+    designSystemGapItems,
+    capturedUiElements,
+    classifiedUiElements,
+    componentMatchResults,
+    reviewQueueItems,
+    {
+      searchQuery: designSystemGapSearchQuery,
+      gapType: designSystemGapType,
+      severity: designSystemGapSeverity,
+      priority: designSystemGapPriority,
+      status: designSystemGapStatus,
+      legacyOnly: designSystemGapLegacyOnly,
+      hasCandidateOnly: designSystemGapHasCandidateOnly
+    }
+  );
   const selectedCapturedUiElement = getSelectedCapturedUiElement(
     filteredCapturedUiElements,
     selectedCapturedUiElementId
@@ -474,8 +534,16 @@ export default function AnalysisWorkspace(props: {
     componentMatchResults,
     selectedCapturedUiElement?.id ?? null
   );
+  const selectedCapturedElementGap = getDesignSystemGapForCapturedElement(
+    designSystemGapItems,
+    selectedCapturedUiElement?.id ?? null
+  );
   const selectedClassificationComponentMatch = getComponentMatchForClassification(
     componentMatchResults,
+    selectedClassification?.id ?? null
+  );
+  const selectedClassificationGap = getDesignSystemGapForClassification(
+    designSystemGapItems,
     selectedClassification?.id ?? null
   );
   const selectedReviewQueueItem = getSelectedReviewQueueItem(
@@ -493,6 +561,26 @@ export default function AnalysisWorkspace(props: {
   const selectedReviewComponentMatch = getSelectedComponentMatchResult(
     componentMatchResults,
     selectedReviewQueueItem?.componentMatchId ?? null
+  );
+  const selectedDesignSystemGap = getSelectedDesignSystemGapItem(
+    filteredDesignSystemGapItems,
+    selectedDesignSystemGapId
+  );
+  const selectedGapCapturedElement = getCapturedUiElementById(
+    capturedUiElements,
+    selectedDesignSystemGap?.capturedElementId ?? null
+  );
+  const selectedGapClassification = getSelectedClassifiedUiElement(
+    classifiedUiElements,
+    selectedDesignSystemGap?.classificationId ?? null
+  );
+  const selectedGapComponentMatch = getSelectedComponentMatchResult(
+    componentMatchResults,
+    selectedDesignSystemGap?.componentMatchId ?? null
+  );
+  const selectedGapReviewQueueItem = getSelectedReviewQueueItem(
+    reviewQueueItems,
+    selectedDesignSystemGap?.reviewItemId ?? null
   );
 
   useEffect(() => {
@@ -518,6 +606,12 @@ export default function AnalysisWorkspace(props: {
       setSelectedReviewQueueItemId(selectedReviewQueueItem?.id ?? null);
     }
   }, [selectedReviewQueueItem?.id, selectedReviewQueueItemId]);
+
+  useEffect(() => {
+    if (selectedDesignSystemGap?.id !== selectedDesignSystemGapId) {
+      setSelectedDesignSystemGapId(selectedDesignSystemGap?.id ?? null);
+    }
+  }, [selectedDesignSystemGap?.id, selectedDesignSystemGapId]);
 
   function handleViewClassificationFromCaptured(): void {
     if (!selectedCapturedElementClassification) {
@@ -559,6 +653,22 @@ export default function AnalysisWorkspace(props: {
     setSelectedTab("component-matches");
   }
 
+  function handleViewDesignSystemGapFromCaptured(): void {
+    if (!selectedCapturedElementGap) {
+      return;
+    }
+
+    setDesignSystemGapSearchQuery("");
+    setDesignSystemGapType("all");
+    setDesignSystemGapSeverity("all");
+    setDesignSystemGapPriority("all");
+    setDesignSystemGapStatus("all");
+    setDesignSystemGapLegacyOnly(false);
+    setDesignSystemGapHasCandidateOnly(false);
+    setSelectedDesignSystemGapId(selectedCapturedElementGap.id);
+    setSelectedTab("design-system-gaps");
+  }
+
   function handleViewComponentMatchFromClassification(): void {
     if (!selectedClassificationComponentMatch) {
       return;
@@ -571,6 +681,22 @@ export default function AnalysisWorkspace(props: {
     setComponentMatchHasSuggestionOnly(false);
     setSelectedComponentMatchId(selectedClassificationComponentMatch.id);
     setSelectedTab("component-matches");
+  }
+
+  function handleViewDesignSystemGapFromClassification(): void {
+    if (!selectedClassificationGap) {
+      return;
+    }
+
+    setDesignSystemGapSearchQuery("");
+    setDesignSystemGapType("all");
+    setDesignSystemGapSeverity("all");
+    setDesignSystemGapPriority("all");
+    setDesignSystemGapStatus("all");
+    setDesignSystemGapLegacyOnly(false);
+    setDesignSystemGapHasCandidateOnly(false);
+    setSelectedDesignSystemGapId(selectedClassificationGap.id);
+    setSelectedTab("design-system-gaps");
   }
 
   function handleViewCapturedElementFromMatch(): void {
@@ -604,6 +730,14 @@ export default function AnalysisWorkspace(props: {
       return;
     }
 
+    setDesignSystemGapSearchQuery("");
+    setDesignSystemGapType("all");
+    setDesignSystemGapSeverity("all");
+    setDesignSystemGapPriority("all");
+    setDesignSystemGapStatus("all");
+    setDesignSystemGapLegacyOnly(false);
+    setDesignSystemGapHasCandidateOnly(false);
+    setSelectedDesignSystemGapId(selectedComponentMatch.designSystemGapId);
     setSelectedTab("design-system-gaps");
   }
 
@@ -652,7 +786,71 @@ export default function AnalysisWorkspace(props: {
       return;
     }
 
+    setDesignSystemGapSearchQuery("");
+    setDesignSystemGapType("all");
+    setDesignSystemGapSeverity("all");
+    setDesignSystemGapPriority("all");
+    setDesignSystemGapStatus("all");
+    setDesignSystemGapLegacyOnly(false);
+    setDesignSystemGapHasCandidateOnly(false);
+    setSelectedDesignSystemGapId(selectedReviewQueueItem.designSystemGapId);
     setSelectedTab("design-system-gaps");
+  }
+
+  function handleViewCapturedElementFromGap(): void {
+    if (!selectedGapCapturedElement) {
+      return;
+    }
+
+    setCapturedUiSearchQuery("");
+    setCapturedUiElementType("");
+    setCapturedUiVisibility("all");
+    setCapturedUiInteractiveOnly(false);
+    setSelectedCapturedUiElementId(selectedGapCapturedElement.id);
+    setSelectedTab("captured-ui");
+  }
+
+  function handleViewClassificationFromGap(): void {
+    if (!selectedGapClassification) {
+      return;
+    }
+
+    setClassificationSearchQuery("");
+    setClassificationPrimaryType("");
+    setClassificationConfidence("all");
+    setClassificationReviewRequiredOnly(false);
+    setSelectedClassificationId(selectedGapClassification.id);
+    setSelectedTab("classification");
+  }
+
+  function handleViewComponentMatchFromGap(): void {
+    if (!selectedGapComponentMatch) {
+      return;
+    }
+
+    setComponentMatchSearchQuery("");
+    setComponentMatchType("all");
+    setComponentMatchConfidence("all");
+    setComponentMatchReviewRequiredOnly(false);
+    setComponentMatchHasSuggestionOnly(false);
+    setSelectedComponentMatchId(selectedGapComponentMatch.id);
+    setSelectedTab("component-matches");
+  }
+
+  function handleViewReviewQueueFromGap(): void {
+    if (!selectedGapReviewQueueItem) {
+      return;
+    }
+
+    setReviewQueueSearchQuery("");
+    setReviewQueueType("all");
+    setReviewQueuePriority("all");
+    setReviewQueueSeverity("all");
+    setReviewQueueStatus("all");
+    setReviewQueueBlockingOnly(false);
+    setReviewQueueLinkedGapOnly(false);
+    setSelectedReviewQueueItemId(selectedGapReviewQueueItem.id);
+    setSelectedTab("review-queue");
   }
 
   return (
@@ -1282,6 +1480,15 @@ export default function AnalysisWorkspace(props: {
                                           View component match
                                         </button>
                                       ) : null}
+                                      {selectedCapturedElementGap ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewDesignSystemGapFromCaptured}
+                                        >
+                                          View Design System gap
+                                        </button>
+                                      ) : null}
                                     </div>
                                   </div>
 
@@ -1660,6 +1867,17 @@ export default function AnalysisWorkspace(props: {
                                           }
                                         >
                                           View component match
+                                        </button>
+                                      ) : null}
+                                      {selectedClassificationGap ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={
+                                            handleViewDesignSystemGapFromClassification
+                                          }
+                                        >
+                                          View Design System gap
                                         </button>
                                       ) : null}
                                     </div>
@@ -2790,16 +3008,498 @@ export default function AnalysisWorkspace(props: {
                   <>
                     <h3 className={styles.tabTitle}>Design System Gaps</h3>
                     <p className={styles.tabText}>
-                      The current API provides the gap count but not the full gap inventory.
+                      Explore the safe read-only design-system gaps linked to captured
+                      UI, classifications, component matches, and review decisions.
                     </p>
-                    <div className={styles.emptyState}>
-                      <h4 className={styles.emptyTitle}>Gap details are not exposed yet.</h4>
-                      <p className={styles.emptyCopy}>
-                        The current snapshot reports{" "}
-                        <strong>{getSummaryMetricValue(snapshot?.summary.designSystemGapCount)}</strong>{" "}
-                        gap items in total.
-                      </p>
-                    </div>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the Design System Gaps
+                          explorer.
+                        </p>
+                      </div>
+                    ) : !snapshot.designSystemGapItems ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Detailed gap records are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response only includes the summary count, so the
+                          explorer stays in its backward-compatible empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Total gaps: {designSystemGapItems.length}
+                          </span>
+                          <span className={styles.tag}>
+                            High severity:{" "}
+                            {
+                              designSystemGapItems.filter(
+                                (item) =>
+                                  item.severity === "High" ||
+                                  item.severity === "Critical"
+                              ).length
+                            }
+                          </span>
+                          <span className={styles.tag}>
+                            Open gaps:{" "}
+                            {
+                              designSystemGapItems.filter(
+                                (item) => item.gapStatus === "Open"
+                              ).length
+                            }
+                          </span>
+                          <span className={styles.tag}>
+                            Legacy patterns:{" "}
+                            {
+                              designSystemGapItems.filter((item) => item.legacyPattern)
+                                .length
+                            }
+                          </span>
+                        </div>
+
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={designSystemGapSearchQuery}
+                              onChange={(event) =>
+                                setDesignSystemGapSearchQuery(event.target.value)
+                              }
+                              placeholder="Search gap, candidate, recommendation, or linked record"
+                              className={styles.capturedUiInput}
+                              aria-label="Search design system gaps"
+                            />
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Gap type</span>
+                            <select
+                              value={designSystemGapType}
+                              onChange={(event) =>
+                                setDesignSystemGapType(
+                                  event.target.value as DesignSystemGapTypeFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter design system gaps by type"
+                            >
+                              <option value="all">All gap types</option>
+                              <option value="missing_component">Missing component</option>
+                              <option value="missing_property">Missing property</option>
+                              <option value="missing_variant">Missing variant</option>
+                              <option value="candidate_component_decision">
+                                Candidate component decision
+                              </option>
+                              <option value="missing_token">Missing token</option>
+                              <option value="unsupported_interaction_pattern">
+                                Unsupported interaction pattern
+                              </option>
+                              <option value="legacy_production_pattern">
+                                Legacy production pattern
+                              </option>
+                              <option value="accessibility_gap">
+                                Accessibility gap
+                              </option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Severity</span>
+                            <select
+                              value={designSystemGapSeverity}
+                              onChange={(event) =>
+                                setDesignSystemGapSeverity(
+                                  event.target.value as ReviewQueueSeverityFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter design system gaps by severity"
+                            >
+                              <option value="all">All severities</option>
+                              <option value="critical">Critical</option>
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Priority</span>
+                            <select
+                              value={designSystemGapPriority}
+                              onChange={(event) =>
+                                setDesignSystemGapPriority(
+                                  event.target.value as ReviewQueuePriorityFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter design system gaps by priority"
+                            >
+                              <option value="all">All priorities</option>
+                              <option value="critical">Critical</option>
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Status</span>
+                            <select
+                              value={designSystemGapStatus}
+                              onChange={(event) =>
+                                setDesignSystemGapStatus(
+                                  event.target.value as DesignSystemGapStatusFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter design system gaps by status"
+                            >
+                              <option value="all">All statuses</option>
+                              <option value="open">Open</option>
+                              <option value="approved">Approved</option>
+                              <option value="needs_changes">Needs changes</option>
+                              <option value="rejected">Rejected</option>
+                              <option value="deferred">Deferred</option>
+                              <option value="resolved">Resolved</option>
+                            </select>
+                          </label>
+
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Gap flags</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={designSystemGapLegacyOnly}
+                                onChange={(event) =>
+                                  setDesignSystemGapLegacyOnly(event.target.checked)
+                                }
+                                aria-label="Show only legacy design system gaps"
+                              />
+                              Legacy only
+                            </span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={designSystemGapHasCandidateOnly}
+                                onChange={(event) =>
+                                  setDesignSystemGapHasCandidateOnly(event.target.checked)
+                                }
+                                aria-label="Show only design system gaps with candidate components"
+                              />
+                              Has candidate
+                            </span>
+                          </label>
+                        </div>
+
+                        {filteredDesignSystemGapItems.length > 0 ? (
+                          <div
+                            className={`${styles.capturedUiExplorerGrid} ${styles.reviewQueueExplorerGrid}`}
+                          >
+                            <div className={styles.capturedUiList}>
+                              {filteredDesignSystemGapItems.map((gap) => {
+                                const linkedCapturedElement = getCapturedUiElementById(
+                                  capturedUiElements,
+                                  gap.capturedElementId
+                                );
+
+                                return (
+                                  <button
+                                    type="button"
+                                    key={gap.id}
+                                    className={`${styles.capturedUiCard} ${
+                                      selectedDesignSystemGap?.id === gap.id
+                                        ? styles.capturedUiCardSelected
+                                        : ""
+                                    }`}
+                                    onClick={() => setSelectedDesignSystemGapId(gap.id)}
+                                    aria-pressed={selectedDesignSystemGap?.id === gap.id}
+                                    aria-label={`Select design system gap ${gap.sourceOrder}`}
+                                  >
+                                    <div className={styles.capturedUiCardHeader}>
+                                      <div>
+                                        <h4 className={styles.detailTitle}>{gap.title}</h4>
+                                        <p className={styles.detailCopy}>
+                                          {linkedCapturedElement?.textPreview ??
+                                            "Linked production element available"}
+                                        </p>
+                                      </div>
+                                      <span
+                                        className={`${styles.statusChip} ${
+                                          gap.severity === "Critical" || gap.severity === "High"
+                                            ? styles.statusFailed
+                                            : gap.severity === "Medium"
+                                              ? styles.statusWarning
+                                              : styles.statusPartiallyCompleted
+                                        }`}
+                                      >
+                                        {gap.severity}
+                                      </span>
+                                    </div>
+
+                                    <div className={styles.capturedUiMeta}>
+                                      <span>Gap type: {gap.gapType}</span>
+                                      <span>Priority: {gap.priority}</span>
+                                      <span>Status: {gap.gapStatus}</span>
+                                      <span>
+                                        Candidate:{" "}
+                                        {gap.candidateComponentName ?? "No candidate proposed"}
+                                      </span>
+                                      <span>Source order: {gap.sourceOrder}</span>
+                                    </div>
+
+                                    <p className={styles.capturedUiPreview}>
+                                      {gap.recommendedAction}
+                                    </p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <aside
+                              className={`${styles.capturedUiDetailsPanel} ${styles.reviewQueueDetailsPanel}`}
+                              aria-label="Selected design system gap details"
+                            >
+                              {selectedDesignSystemGap ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Design System gap details
+                                    </h4>
+                                    <div className={styles.inlineActionRow}>
+                                      <span className={styles.tag}>
+                                        #{selectedDesignSystemGap.sourceOrder}
+                                      </span>
+                                      {selectedGapCapturedElement ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewCapturedElementFromGap}
+                                        >
+                                          View captured element
+                                        </button>
+                                      ) : null}
+                                      {selectedGapClassification ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewClassificationFromGap}
+                                        >
+                                          View classification
+                                        </button>
+                                      ) : null}
+                                      {selectedGapComponentMatch ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewComponentMatchFromGap}
+                                        >
+                                          View component match
+                                        </button>
+                                      ) : null}
+                                      {selectedGapReviewQueueItem ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewReviewQueueFromGap}
+                                        >
+                                          View review item
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </div>
+
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Gap ID</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Gap title</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.title}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Gap type</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.gapType}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Description</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.description}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Severity</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.severity}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Priority</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.priority}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Status</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.gapStatus}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Recommended action
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.recommendedAction}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Candidate component name
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.candidateComponentName ??
+                                          "No candidate proposed"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Candidate variant name
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.candidateVariantName ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Composition suggestion
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.compositionSuggestion ??
+                                          "No composition proposed"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Legacy pattern
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.legacyPattern ? "Yes" : "No"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Impact summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.impactSummary}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Evidence summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.evidenceSummary.length > 0
+                                          ? selectedDesignSystemGap.evidenceSummary.join(", ")
+                                          : "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Affected properties
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.affectedProperties.length > 0
+                                          ? selectedDesignSystemGap.affectedProperties.join(", ")
+                                          : "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked captured element
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.capturedElementId ||
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked classification
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.classificationId ||
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked component match
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.componentMatchId ||
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked review item
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.reviewItemId ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Source order
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemGap.sourceOrder}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No Design System gap selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a gap to inspect its safe details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No Design System gaps match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more gap
+                              records.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
                 ) : null}
 
