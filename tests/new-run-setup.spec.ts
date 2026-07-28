@@ -1,10 +1,19 @@
 import React from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import AnalysisWorkspace from "../apps/web/src/app/analysis/analysis-workspace";
 import HomePage from "../apps/web/src/app/page";
 import NewRunSetup from "../apps/web/src/app/new-run-setup";
+import {
+  APPEARANCE_STORAGE_KEY,
+  readStoredAppearance,
+  resolveAppearance,
+  toggleAppearance,
+  writeStoredAppearance
+} from "../apps/web/src/lib/appearance";
 import {
   RUN_SETUP_DRAFT_STORAGE_KEY,
   buildAnalysisSetupUrl,
@@ -115,6 +124,34 @@ describe("new run setup helpers", () => {
   });
 });
 
+describe("appearance helpers", () => {
+  it("uses the system preference when no explicit appearance has been stored", () => {
+    expect(
+      resolveAppearance({
+        storedAppearance: null,
+        prefersDark: true
+      })
+    ).toBe("dark");
+    expect(
+      resolveAppearance({
+        storedAppearance: null,
+        prefersDark: false
+      })
+    ).toBe("light");
+  });
+
+  it("persists only explicit light and dark choices", () => {
+    const storage = createStorage();
+
+    writeStoredAppearance(storage, "dark");
+
+    expect(storage.setItem).toHaveBeenCalledWith(APPEARANCE_STORAGE_KEY, "dark");
+    expect(readStoredAppearance(storage)).toBe("dark");
+    expect(toggleAppearance("dark")).toBe("light");
+    expect(toggleAppearance("light")).toBe("dark");
+  });
+});
+
 describe("new run setup UI", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -123,25 +160,44 @@ describe("new run setup UI", () => {
   it("renders the new-run interface on the root route", () => {
     const markup = renderToStaticMarkup(HomePage());
 
-    expect(markup).toContain("Set up a new run.");
-    expect(markup).toContain("Connect your sources");
-    expect(markup).toContain("What would you like Wyndrom to do?");
-    expect(markup).toContain("Review and start");
+    expect(markup).toContain("Wyndrom UI");
+    expect(markup).toContain("Connect your interface");
+    expect(markup).toContain("Bring your Production UI and Figma Design System into one workflow.");
+    expect(markup).toContain("Appearance");
   });
 
-  it("shows Analyze as available and keeps other actions visible but disabled", () => {
+  it("renders the centered source fields and keeps secondary actions hidden before the sources are valid", () => {
     const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
 
+    expect(markup).toContain("Production URL");
+    expect(markup).toContain("Figma Design System");
+    expect(markup).toContain("Continue");
+    expect(markup).toContain("Add both sources to unlock Analyze &amp; Audit.");
+    expect(markup).not.toContain("Choose how to start");
+    expect(markup).not.toContain("Reconstruct");
+    expect(markup).not.toContain("Compare &amp; Sync");
+  });
+
+  it("reveals the action selector when both sources are valid and keeps future actions disabled", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(NewRunSetup, {
+        initialProductionUrl: "https://app.example.com/login",
+        initialFigmaLink:
+          "https://www.figma.com/design/AbC123xyz987654/Product-Design-System"
+      })
+    );
+
+    expect(markup).toContain("Choose how to start");
     expect(markup).toContain("Analyze &amp; Audit");
     expect(markup).toContain("Available");
-    expect(markup).toContain("Reconstruct in Figma");
+    expect(markup).toContain("Reconstruct");
     expect(markup).toContain("Coming next");
     expect(markup).toContain("Compare &amp; Sync");
     expect(markup).toContain("Planned");
     expect(markup).toContain("disabled");
   });
 
-  it("keeps Start analysis disabled until the configuration is valid", () => {
+  it("keeps Continue disabled until the configuration is valid", () => {
     const invalidMarkup = renderToStaticMarkup(React.createElement(NewRunSetup));
     const validMarkup = renderToStaticMarkup(
       React.createElement(NewRunSetup, {
@@ -151,10 +207,9 @@ describe("new run setup UI", () => {
       })
     );
 
-    expect(invalidMarkup).toMatch(/Start analysis<\/button>/);
-    expect(invalidMarkup).toMatch(/Start analysis<\/button>/);
+    expect(invalidMarkup).toMatch(/Continue<\/button>/);
     expect(invalidMarkup).toMatch(/disabled=""/);
-    expect(validMarkup).toMatch(/Start analysis<\/button>/);
+    expect(validMarkup).toMatch(/Continue<\/button>/);
   });
 
   it("restores the setup summary in the Analysis Workspace and selects Real Beta for setup-based runs", () => {
@@ -172,5 +227,40 @@ describe("new run setup UI", () => {
     expect(markup).toContain("Real Beta");
     expect(markup).toContain("Analyze &amp; Audit");
     expect(markup).toContain(draft.productionUrl);
+  });
+
+  it("keeps the server-side navigation contract unchanged", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(NewRunSetup, {
+        initialProductionUrl: "https://app.example.com/login",
+        initialFigmaLink:
+          "https://www.figma.com/design/AbC123xyz987654/Product-Design-System"
+      })
+    );
+
+    expect(markup).toContain('href="/analysis"');
+    expect(markup).not.toContain("FIGMA_ACCESS_TOKEN");
+  });
+});
+
+describe("new run setup styling safeguards", () => {
+  const stylesheet = readFileSync(
+    resolve(
+      process.cwd(),
+      "apps/web/src/app/new-run-setup.module.css"
+    ),
+    "utf8"
+  );
+
+  it("keeps narrow viewport rules for the centered source-first layout", () => {
+    expect(stylesheet).toContain("@media (max-width: 640px)");
+    expect(stylesheet).toContain("width: 100%;");
+    expect(stylesheet).toContain("align-content: start;");
+  });
+
+  it("respects reduced motion preferences in the redesign", () => {
+    expect(stylesheet).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(stylesheet).toContain("transition: none;");
+    expect(stylesheet).toContain("animation: none;");
   });
 });
