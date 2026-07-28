@@ -74,6 +74,27 @@
   animation: pattern-drift-e 34s ease-in-out infinite;
 }
 
+.motifCursor {
+  top: 24%;
+  left: 28%;
+  width: 8.5rem;
+  animation: pattern-drift-f 38s ease-in-out infinite;
+}
+
+.motifCompass {
+  bottom: 12%;
+  right: 4%;
+  width: 12rem;
+  animation: pattern-drift-g 52s ease-in-out infinite;
+}
+
+.motifNodes {
+  top: 64%;
+  left: 18%;
+  width: 11rem;
+  animation: pattern-drift-h 44s ease-in-out infinite;
+}
+
 .ambientNorth,
 .ambientSouth {
   position: absolute;
@@ -122,20 +143,42 @@
   50% { transform: translate3d(6px, -4px, 0); opacity: var(--pattern-opacity); }
 }
 
+@keyframes pattern-drift-f {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(8px, -8px, 0) rotate(1.5deg); }
+}
+
+@keyframes pattern-drift-g {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(-6px, 8px, 0) rotate(-1.2deg); }
+}
+
+@keyframes pattern-drift-h {
+  0%, 100% { transform: translate3d(0, 0, 0); opacity: calc(var(--pattern-opacity) * 0.82); }
+  50% { transform: translate3d(10px, -6px, 0); opacity: calc(var(--pattern-opacity) * 1.05); }
+}
+
 @media (max-width: 820px) {
   .motifEast,
-  .motifSouth {
+  .motifSouth,
+  .motifCompass {
     width: 12rem;
   }
 
   .motifNorth,
-  .motifWest {
+  .motifWest,
+  .motifNodes {
     width: 11rem;
   }
 
   .motifSwatches {
     right: 10%;
     width: 8rem;
+  }
+
+  .motifCursor {
+    left: 22%;
+    width: 7.5rem;
   }
 }
 
@@ -165,6 +208,11 @@
   }
 
   .motifSwatches {
+    display: none;
+  }
+
+  .motifCursor,
+  .motifNodes {
     display: none;
   }
 }

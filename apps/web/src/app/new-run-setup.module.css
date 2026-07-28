@@ -1,7 +1,7 @@
 .page {
   position: relative;
   min-height: 100vh;
-  padding: 28px 24px 24px;
+  padding: 30px 24px 24px;
   color: var(--ink);
   background: transparent;
   font-family:
@@ -20,7 +20,7 @@
   margin: 0 auto;
   display: grid;
   grid-template-rows: auto 1fr;
-  gap: 24px;
+  gap: 30px;
 }
 
 .header {
@@ -33,7 +33,20 @@
 .brand {
   display: inline-flex;
   align-items: center;
+  gap: 14px;
   justify-content: center;
+  padding: 8px 12px 8px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
+  box-shadow: var(--shadow-soft);
+}
+
+.brandText {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .appearanceToggle {
@@ -42,11 +55,14 @@
   justify-content: center;
   width: 2.75rem;
   height: 2.75rem;
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--line-strong) 94%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface-strong) 95%, transparent), color-mix(in srgb, var(--surface) 86%, transparent));
   color: var(--ink);
-  box-shadow: var(--shadow-soft);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, white 16%, transparent) inset,
+    var(--shadow-soft);
   font: inherit;
   cursor: pointer;
   transition:
@@ -60,6 +76,11 @@
 .appearanceToggle:hover,
 .button:hover:not(:disabled) {
   transform: translateY(-1px);
+}
+
+.appearanceToggle[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+  color: color-mix(in srgb, var(--accent-deep) 78%, var(--ink));
 }
 
 .appearanceIcon {
@@ -102,15 +123,55 @@
   min-height: 0;
 }
 
+.formFrame {
+  position: relative;
+  width: min(100%, 760px);
+  padding: 1px;
+  border-radius: 34px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, white 16%, transparent),
+      color-mix(in srgb, var(--line) 80%, transparent)
+    );
+  box-shadow:
+    0 36px 80px rgba(15, 23, 40, 0.12),
+    0 1px 0 color-mix(in srgb, white 10%, transparent) inset;
+}
+
+.formHalo {
+  position: absolute;
+  inset: -14%;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--frame-halo) 0%, transparent 66%);
+  opacity: 0.5;
+  filter: blur(52px);
+}
+
 .sourceStack {
-  width: min(100%, 720px);
+  position: relative;
+  width: 100%;
   display: grid;
-  gap: 28px;
+  gap: 26px;
+  padding: 32px;
+  border-radius: 33px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface-strong) 98%, transparent), color-mix(in srgb, var(--surface) 94%, transparent));
+  backdrop-filter: blur(18px);
+}
+
+.formEyebrow {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .field {
   display: grid;
-  gap: 12px;
+  gap: 13px;
 }
 
 .label {
@@ -122,15 +183,18 @@
 
 .input {
   width: 100%;
-  min-height: 4.25rem;
-  padding: 0 1.5rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--surface-strong) 94%, transparent);
+  min-height: 4.4rem;
+  padding: 0 1.55rem;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 98%, transparent);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--surface-strong) 96%, transparent), color-mix(in srgb, var(--surface) 90%, transparent));
   color: var(--ink);
-  box-shadow: 0 8px 20px rgba(15, 23, 40, 0.04);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, white 18%, transparent) inset,
+    0 12px 24px rgba(15, 23, 40, 0.06);
   font: inherit;
-  font-size: 1.08rem;
+  font-size: 1.1rem;
   transition:
     border-color 160ms ease,
     background 160ms ease,
@@ -139,7 +203,7 @@
 }
 
 .input::placeholder {
-  color: color-mix(in srgb, var(--muted) 74%, transparent);
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
 }
 
 .input:focus,
@@ -152,8 +216,12 @@
 .input:focus {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent),
-    0 10px 24px rgba(15, 23, 40, 0.08);
+    0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent),
+    0 18px 34px rgba(15, 23, 40, 0.1);
+}
+
+.input:hover {
+  border-color: color-mix(in srgb, var(--line-strong) 110%, transparent);
 }
 
 .validationList {
@@ -179,6 +247,7 @@
 .buttonRow {
   display: grid;
   gap: 14px;
+  padding-top: 6px;
 }
 
 .button {
@@ -186,15 +255,19 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 3.5rem;
-  padding: 0 1.25rem;
+  min-height: 3.8rem;
+  padding: 0 1.35rem;
   border: 0;
-  border-radius: 20px;
-  background: var(--accent);
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, white 12%, var(--accent)), var(--accent));
   color: var(--accent-ink);
-  box-shadow: var(--shadow-soft);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, white 20%, transparent) inset,
+    0 18px 30px color-mix(in srgb, var(--accent) 30%, transparent);
   font: inherit;
   font-weight: 700;
+  letter-spacing: -0.01em;
   cursor: pointer;
   transition:
     background 160ms ease,
@@ -205,7 +278,12 @@
 
 .button:disabled {
   cursor: not-allowed;
-  opacity: 0.48;
+  opacity: 0.5;
+  box-shadow: var(--shadow-soft);
+}
+
+.button:not(:disabled):active {
+  transform: translateY(0);
 }
 
 .liveRegion {
@@ -221,8 +299,12 @@
     min-height: calc(100vh - 44px);
   }
 
+  .formFrame {
+    width: min(100%, 780px);
+  }
+
   .sourceStack {
-    width: min(100%, 760px);
+    padding: 28px;
   }
 }
 
@@ -237,18 +319,33 @@
   }
 
   .brand {
-    font-size: 1.38rem;
+    gap: 10px;
+    padding-right: 10px;
+  }
+
+  .brandText {
+    font-size: 0.94rem;
+  }
+
+  .formFrame {
+    width: 100%;
+    border-radius: 28px;
   }
 
   .sourceStack {
-    width: 100%;
     gap: 24px;
+    padding: 24px 20px;
+    border-radius: 27px;
   }
 
   .input {
     min-height: 3.9rem;
     padding: 0 1.15rem;
     font-size: 1rem;
+  }
+
+  .button {
+    min-height: 3.6rem;
   }
 }
 

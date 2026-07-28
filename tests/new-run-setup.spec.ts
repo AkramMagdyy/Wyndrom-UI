@@ -167,12 +167,12 @@ describe("new run setup UI", () => {
     expect(markup).toContain('data-brand-logo="wyndrom"');
   });
 
-  it("renders the official Wyndrom logo and removes the temporary text-only brand", () => {
+  it("renders the official Wyndrom logo and uses it as the primary brand source", () => {
     const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
 
     expect(markup).toContain('/brand/wyndrom-mark.svg');
     expect(markup).toContain('aria-label="Wyndrom home"');
-    expect(markup).not.toContain(">Wyndrom UI<");
+    expect(markup).toContain('data-brand-logo="wyndrom"');
   });
 
   it("removes the previous hero, workflow copy, and secondary actions from the initial screen", () => {

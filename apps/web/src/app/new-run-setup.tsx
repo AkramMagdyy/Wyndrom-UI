@@ -247,54 +247,59 @@ export default function NewRunSetup(props?: {
         <header className={styles.header}>
           <a className={styles.brand} href="/" aria-label="Wyndrom home">
             <WyndromLogo appearance={appearance} priority="quiet" />
+            <span className={styles.brandText}>Wyndrom UI</span>
           </a>
           <AppearanceToggle appearance={appearance} onToggle={handleAppearanceToggle} />
         </header>
 
         <section className={styles.stage} aria-label="Run setup">
-          <div className={styles.sourceStack}>
-            <SourceInput
-              id="production-url"
-              label="Production URL"
-              placeholder="Paste your Production page URL"
-              value={productionUrl}
-              onChange={setProductionUrl}
-              onBlur={() => setProductionUrlTouched(true)}
-              error={productionUrlError}
-            />
-            <SourceInput
-              id="figma-link"
-              label="Figma Design System"
-              placeholder="Paste your Figma Design System link"
-              value={figmaLink}
-              onChange={setFigmaLink}
-              onBlur={() => setFigmaLinkTouched(true)}
-              error={figmaLinkError}
-            />
+          <div className={styles.formFrame}>
+            <div className={styles.formHalo} aria-hidden="true" />
+            <div className={styles.sourceStack}>
+              <p className={styles.formEyebrow}>Production meets Design System</p>
+              <SourceInput
+                id="production-url"
+                label="Production URL"
+                placeholder="Paste your Production page URL"
+                value={productionUrl}
+                onChange={setProductionUrl}
+                onBlur={() => setProductionUrlTouched(true)}
+                error={productionUrlError}
+              />
+              <SourceInput
+                id="figma-link"
+                label="Figma Design System"
+                placeholder="Paste your Figma Design System link"
+                value={figmaLink}
+                onChange={setFigmaLink}
+                onBlur={() => setFigmaLinkTouched(true)}
+                error={figmaLinkError}
+              />
 
-            {validationIssues.length > 0 ? (
-              <div className={styles.validationList}>
-                {validationIssues.map((issue) => (
-                  <p key={issue} className={styles.error}>
-                    {issue}
-                  </p>
-                ))}
+              {validationIssues.length > 0 ? (
+                <div className={styles.validationList}>
+                  {validationIssues.map((issue) => (
+                    <p key={issue} className={styles.error}>
+                      {issue}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className={styles.buttonRow}>
+                <button
+                  type="button"
+                  className={styles.button}
+                  onClick={handleSubmit}
+                  disabled={!canStart || isNavigating}
+                >
+                  {isNavigating ? "Opening analysis…" : "Continue"}
+                </button>
               </div>
-            ) : null}
 
-            <div className={styles.buttonRow}>
-              <button
-                type="button"
-                className={styles.button}
-                onClick={handleSubmit}
-                disabled={!canStart || isNavigating}
-              >
-                {isNavigating ? "Opening analysis…" : "Continue"}
-              </button>
-            </div>
-
-            <div className={styles.liveRegion} aria-live="polite">
-              {draftMessage ? <p className={styles.metaText}>{draftMessage}</p> : null}
+              <div className={styles.liveRegion} aria-live="polite">
+                {draftMessage ? <p className={styles.metaText}>{draftMessage}</p> : null}
+              </div>
             </div>
           </div>
         </section>
