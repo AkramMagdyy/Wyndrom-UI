@@ -1613,6 +1613,10 @@ export const createRealAnalysisWorkspace = (
   productContextRepository: ProductContextRepository = new InMemoryProductContextRepository()
 ): AnalysisWorkspaceService => {
   const artifactStorage = new LocalArtifactStorage(config.artifactStorage.directory);
+  const logger = new ConsoleLogger({
+    redactProductionText: config.logging.redactProductionText,
+    sensitiveQueryParams: config.security.sensitiveQueryParams
+  });
   const persistence: AnalysisWorkspacePersistence = {
     runs: new InMemoryAnalysisRunRepository(),
     reports: new InMemoryAnalysisRunReportRepository(),
@@ -1637,6 +1641,7 @@ export const createRealAnalysisWorkspace = (
           : {}),
         requestTimeoutMs: config.browserCapture.defaultTimeoutMs,
         launchTimeoutMs: config.browserCapture.launchTimeoutMs,
+        logger,
         networkPolicy: {
           ...DEFAULT_NETWORK_POLICY,
           allowPrivateNetworks: config.browserCapture.allowPrivateNetworks,
@@ -1680,10 +1685,7 @@ export const createRealAnalysisWorkspace = (
     dependencies,
     persistence,
     config,
-    new ConsoleLogger({
-      redactProductionText: config.logging.redactProductionText,
-      sensitiveQueryParams: config.security.sensitiveQueryParams
-    })
+    logger
   );
 };
 

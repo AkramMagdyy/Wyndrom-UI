@@ -4,6 +4,7 @@ import { access, mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analysis-workspace/src/index.js";
 import type {
+  AnalysisRunFailure,
   ComponentMatch,
   ProductionPageCapture,
   UIClassificationResult
@@ -67,6 +68,7 @@ export interface DashboardSnapshot {
     stage: string;
     status: string;
     attempts: number;
+    failure?: SafeStageFailureSnapshot;
   }>;
   exports: Array<{
     format: string;
@@ -77,6 +79,7 @@ export interface DashboardSnapshot {
   componentMatchResults?: ComponentMatchResultSnapshot[];
   reviewQueueItems?: ReviewQueueItemSnapshot[];
   designSystemGapItems?: DesignSystemGapItemSnapshot[];
+  blockingIssueItems?: BlockingIssueSnapshot[];
   summary: {
     capturedElements: number;
     classifiedElements: number;
@@ -87,6 +90,27 @@ export interface DashboardSnapshot {
     designSystemGapCount: number;
     durationMs: number;
   };
+}
+
+export interface SafeStageFailureSnapshot {
+  code: string;
+  category: string;
+  safeMessage: string;
+  safeCauseSummary?: string;
+  retryable: boolean;
+  environment?: string;
+  adapter?: string;
+}
+
+export interface BlockingIssueSnapshot {
+  id: string;
+  stage: string;
+  code: string;
+  title: string;
+  safeMessage: string;
+  recommendedAction: string;
+  retryable: boolean;
+  severity: "low" | "medium" | "high";
 }
 
 export interface CapturedUiElementSnapshot {
@@ -251,6 +275,7 @@ const MAX_MATCH_PROPERTY_ITEMS = 4;
 const MAX_ALTERNATIVE_COMPONENTS = 3;
 const MAX_REVIEW_EVIDENCE_ITEMS = 3;
 const MAX_REVIEW_CANDIDATE_COMPONENTS = 3;
+const MAX_SAFE_CAUSE_SUMMARY_LENGTH = 180;
 const SENSITIVE_ATTRIBUTE_NAME_PATTERN =
   /(auth|authorization|cookie|csrf|password|secret|session|token|value)/i;
 
@@ -258,6 +283,104 @@ const EMAIL_PATTERN =
   /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE_PATTERN =
   /\+?\d(?:[\d\s().-]{7,}\d)/g;
+
+const CAPTURE_ERROR_RECOMMENDATIONS: Record<string, string> = {
+  BROWSER_RUNTIME_UNAVAILABLE:
+    "Deploy the serverless-compatible Chromium runtime and verify the preview uses the Node.js runtime.",
+  BROWSER_LAUNCH_FAILED:
+    "Verify the serverless Chromium executable path and launch configuration for the deployed runtime.",
+  PRODUCTION_NAVIGATION_FAILED:
+    "Review the configured page wait strategy or ready selector and confirm the public page can finish initial navigation.",
+  PRODUCTION_CAPTURE_TIMEOUT:
+    "Increase the bounded capture timeout or adjust the ready-state configuration for the target page.",
+  PRODUCTION_CAPTURE_FAILED:
+    "Inspect the sanitized capture diagnostics and retry after confirming the target page can be loaded safely."
+};
+
+const stageTitles: Record<string, string> = {
+  INPUT_VALIDATION: "Input Validation",
+  PRODUCTION_CAPTURE: "Production Capture",
+  UI_NORMALIZATION: "UI Normalization",
+  UI_CLASSIFICATION: "UI Classification",
+  FIGMA_CATALOG_LOADING: "Figma Catalog Loading",
+  COMPONENT_MATCHING: "Component Matching",
+  REPORT_GENERATION: "Report Generation"
+};
+
+const getFailureDetail = (
+  failure: AnalysisRunFailure,
+  key: string
+): string | undefined => {
+  const value = failure.details?.[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+const toFailureCategory = (failure: AnalysisRunFailure): string => {
+  const detailCategory = getFailureDetail(failure, "category");
+  if (detailCategory) {
+    return detailCategory;
+  }
+
+  if (failure.code.startsWith("BROWSER_")) {
+    return "browser-runtime";
+  }
+
+  if (failure.code.includes("NAVIGATION")) {
+    return "navigation";
+  }
+
+  if (failure.code.includes("TIMEOUT")) {
+    return "timeout";
+  }
+
+  if (failure.stageType === "FIGMA_CATALOG_LOADING") {
+    return "figma-catalog";
+  }
+
+  return "pipeline";
+};
+
+const toSafeStageFailure = (
+  failure: AnalysisRunFailure
+): SafeStageFailureSnapshot => {
+  const safeCauseSummary = normalizeBoundedText(
+    getFailureDetail(failure, "safeCauseSummary"),
+    MAX_SAFE_CAUSE_SUMMARY_LENGTH
+  );
+  const environment = getFailureDetail(failure, "environment");
+  const adapter = getFailureDetail(failure, "adapter");
+
+  return {
+    code: failure.code,
+    category: toFailureCategory(failure),
+    safeMessage: failure.message,
+    retryable: failure.retryable,
+    ...(safeCauseSummary ? { safeCauseSummary } : {}),
+    ...(environment ? { environment } : {}),
+    ...(adapter ? { adapter } : {})
+  };
+};
+
+const toBlockingIssue = (
+  stageType: string,
+  failure: AnalysisRunFailure,
+  index: number
+): BlockingIssueSnapshot => ({
+  id: `${stageType.toLowerCase()}-${index + 1}`,
+  stage: stageType,
+  code: failure.code,
+  title: `${stageTitles[stageType] ?? stageType} requires attention`,
+  safeMessage: failure.message,
+  recommendedAction:
+    CAPTURE_ERROR_RECOMMENDATIONS[failure.code] ??
+    "Review the safe diagnostics for this stage and retry after addressing the blocking cause.",
+  retryable: failure.retryable,
+  severity:
+    stageType === "PRODUCTION_CAPTURE" || stageType === "FIGMA_CATALOG_LOADING"
+      ? "high"
+      : "medium"
+});
+
 const IDENTIFIER_PATTERN =
   /\b(?:account|session|token|user)[-_:]?[A-Z0-9]{4,}\b/gi;
 
@@ -1561,6 +1684,11 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
   const capturedUiElements = result.capture
     ? projectCapturedUiElements(result.capture)
     : undefined;
+  const blockingIssueItems = result.run.stages.flatMap((stage) =>
+    stage.failures.map((failure, index) =>
+      toBlockingIssue(stage.stageType, failure, index)
+    )
+  );
   const classifiedUiElements =
     result.classification && capturedUiElements
       ? projectClassifiedUiElements(result.classification, capturedUiElements)
@@ -1606,7 +1734,10 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
     stageStatuses: result.run.stages.map((stage) => ({
       stage: stage.stageType,
       status: stage.status,
-      attempts: stage.attemptCount
+      attempts: stage.attemptCount,
+      ...(stage.failures.length > 0
+        ? { failure: toSafeStageFailure(stage.failures[stage.failures.length - 1]!) }
+        : {})
     })),
     exports: result.exports.map((item) => ({
       format: item.format,
@@ -1617,6 +1748,7 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
     ...(componentMatchResults ? { componentMatchResults } : {}),
     ...(reviewQueueItems ? { reviewQueueItems } : {}),
     ...(designSystemGapItems ? { designSystemGapItems } : {}),
+    ...(blockingIssueItems.length > 0 ? { blockingIssueItems } : {}),
     summary: {
       capturedElements: result.report.summary.captureCoverage.capturedElementCount,
       classifiedElements:

@@ -202,4 +202,60 @@ describe("captured UI explorer", () => {
     expect(diagnosticsMarkup).toContain("Run details");
     expect(diagnosticsMarkup).toContain(snapshot.productionUrl);
   });
+
+  it("renders safe failed-stage diagnostics and blocking issues when available", async () => {
+    const snapshot = await getFixtureSnapshot();
+    const diagnosticSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      status: "PARTIALLY_COMPLETED",
+      stageStatuses: snapshot.stageStatuses.map((stage) =>
+        stage.stage === "PRODUCTION_CAPTURE"
+          ? {
+              ...stage,
+              status: "FAILED",
+              failure: {
+                code: "BROWSER_LAUNCH_FAILED",
+                category: "browser-launch",
+                safeMessage: "Production Capture could not start the browser.",
+                safeCauseSummary:
+                  "No compatible Chromium executable was available for the current runtime.",
+                retryable: true,
+                environment: "vercel-serverless",
+                adapter: "playwright-core"
+              }
+            }
+          : stage
+      ),
+      blockingIssueItems: [
+        {
+          id: "production_capture-1",
+          stage: "PRODUCTION_CAPTURE",
+          code: "BROWSER_LAUNCH_FAILED",
+          title: "Production Capture requires attention",
+          safeMessage: "Production Capture could not start the browser.",
+          recommendedAction:
+            "Verify the serverless Chromium executable path and launch configuration for the deployed runtime.",
+          retryable: true,
+          severity: "high"
+        }
+      ],
+      summary: {
+        ...snapshot.summary,
+        blockingIssues: 1
+      }
+    };
+
+    const markup = await renderWorkspace({
+      nodeEnv: "production",
+      initialSnapshot: diagnosticSnapshot,
+      initialSelectedTab: "diagnostics"
+    });
+
+    expect(markup).toContain("Blocking issues");
+    expect(markup).toContain("Failed pipeline stages");
+    expect(markup).toContain("BROWSER_LAUNCH_FAILED");
+    expect(markup).toContain("Production Capture could not start the browser.");
+    expect(markup).not.toContain("authorization");
+    expect(markup).not.toContain("cookie");
+  });
 });

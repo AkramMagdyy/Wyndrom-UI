@@ -16,16 +16,45 @@ const createSnapshot = (input: RealAnalysisInput): DashboardSnapshot => ({
   projectId: input.projectId,
   productId: input.productId,
   productionUrl: input.productionUrl,
-  stageStatuses: [],
+  stageStatuses: [
+    {
+      stage: "PRODUCTION_CAPTURE",
+      status: "FAILED",
+      attempts: 1,
+      failure: {
+        code: "BROWSER_LAUNCH_FAILED",
+        category: "browser-launch",
+        safeMessage: "Production Capture could not start the browser.",
+        safeCauseSummary:
+          "No compatible Chromium executable was available for the current runtime.",
+        retryable: true,
+        environment: "vercel-serverless",
+        adapter: "playwright-core"
+      }
+    }
+  ],
   exports: [],
+  blockingIssueItems: [
+    {
+      id: "production_capture-1",
+      stage: "PRODUCTION_CAPTURE",
+      code: "BROWSER_LAUNCH_FAILED",
+      title: "Production Capture requires attention",
+      safeMessage: "Production Capture could not start the browser.",
+      recommendedAction:
+        "Verify the serverless Chromium executable path and launch configuration for the deployed runtime.",
+      retryable: true,
+      severity: "high"
+    }
+  ],
   summary: {
-    capturedElements: 24,
-    classifiedElements: 24,
+    capturedElements: 0,
+    classifiedElements: 0,
     reviewItems: 0,
-    blockingIssues: 0,
-    exactMatchRate: 0.8,
-    structuralMatchRate: 0.9,
-    designSystemGapCount: 1,
+    blockingIssues: 1,
+    exactMatchRate: 0,
+    structuralMatchRate: 0,
+    designSystemGapCount: 0,
     durationMs: 1200
   }
 });
@@ -197,9 +226,63 @@ describe("real analysis route", () => {
 
     expect(response.status).toBe(500);
     expect(body).toEqual({
-      error: "Real analysis failed."
+      error: "Real analysis failed before a safe dashboard snapshot could be returned."
     });
     expect(JSON.stringify(body)).not.toContain("vault://auth/reference");
     expect(JSON.stringify(body)).not.toContain("FileKey123");
+  });
+
+  it("returns safe stage failure details and blocking issue items in the dashboard snapshot", async () => {
+    const { GET } = await import("../apps/web/src/app/api/analysis/real/route");
+    const { getRealDashboardSnapshot, prepareRealModeExecution } = await import(
+      "../apps/web/src/lib/analysis-dashboard"
+    );
+    const input: RealAnalysisInput = {
+      projectId: "project_prod_dashboard",
+      productId: "product_prod_dashboard",
+      productionUrl: "https://example.com/dashboard",
+      figmaFileKey: "FileKey123",
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000
+    };
+    const preparation: RealModeExecutionPreparation = {
+      input,
+      preflight: {
+        ready: true,
+        checks: [],
+        resolvedInput: {
+          projectId: input.projectId,
+          productId: input.productId,
+          productionUrl: input.productionUrl,
+          figmaFileKey: input.figmaFileKey,
+          viewportWidth: input.viewportWidth,
+          viewportHeight: input.viewportHeight,
+          authenticationReferenceConfigured: false
+        }
+      }
+    };
+    const snapshot = createSnapshot(input);
+
+    vi.mocked(prepareRealModeExecution).mockResolvedValue(preparation);
+    vi.mocked(getRealDashboardSnapshot).mockResolvedValue(snapshot);
+
+    const response = await GET(new Request("http://localhost:3000/api/analysis/real"));
+    const body = await response.json();
+    const serialized = JSON.stringify(body);
+
+    expect(response.status).toBe(200);
+    expect(body.stageStatuses[0]?.failure).toMatchObject({
+      code: "BROWSER_LAUNCH_FAILED",
+      category: "browser-launch",
+      environment: "vercel-serverless"
+    });
+    expect(body.blockingIssueItems).toHaveLength(1);
+    expect(body.summary.blockingIssues).toBe(body.blockingIssueItems.length);
+    expect(serialized).not.toContain("token");
+    expect(serialized).not.toContain("authorization");
+    expect(serialized).not.toContain("cookie");
   });
 });

@@ -428,6 +428,11 @@ export default function AnalysisWorkspace(props: {
   const preflightStatusLabel = getPreflightStatusLabel(preflight);
   const environmentLabel = getEnvironmentLabel(props.nodeEnv);
   const blockingChecks = getBlockingChecks(preflight);
+  const blockingIssueItems = snapshot?.blockingIssueItems ?? [];
+  const failedStageStatuses =
+    snapshot?.stageStatuses.filter(
+      (stage) => stage.status === "FAILED" || stage.status === "PARTIALLY_COMPLETED"
+    ) ?? [];
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
   const capturedUiElements = getCapturedUiElements(snapshot);
   const classifiedUiElements = getClassifiedUiElements(snapshot);
@@ -3559,6 +3564,95 @@ export default function AnalysisWorkspace(props: {
                               <strong>{check.name}:</strong> {check.detail}
                             </p>
                           ))}
+                        </article>
+                      ) : null}
+
+                      {blockingIssueItems.length > 0 ? (
+                        <article className={styles.detailItem}>
+                          <div className={styles.detailHeader}>
+                            <h4 className={styles.detailTitle}>Blocking issues</h4>
+                          </div>
+                          <div className={styles.detailList}>
+                            {blockingIssueItems.map((issue) => (
+                              <article className={styles.detailItem} key={issue.id}>
+                                <p className={styles.detailCopy}>
+                                  <strong>{issue.title}</strong>
+                                </p>
+                                <p className={styles.detailCopy}>
+                                  Stage: <strong>{issue.stage}</strong>
+                                </p>
+                                <p className={styles.detailCopy}>
+                                  Code: <strong>{issue.code}</strong>
+                                </p>
+                                <p className={styles.detailCopy}>{issue.safeMessage}</p>
+                                <p className={styles.detailCopy}>
+                                  Severity: <strong>{issue.severity}</strong>
+                                </p>
+                                <p className={styles.detailCopy}>
+                                  Retryable: <strong>{issue.retryable ? "Yes" : "No"}</strong>
+                                </p>
+                                <p className={styles.detailCopy}>
+                                  Recommended action: {issue.recommendedAction}
+                                </p>
+                              </article>
+                            ))}
+                          </div>
+                        </article>
+                      ) : null}
+
+                      {failedStageStatuses.length > 0 ? (
+                        <article className={styles.detailItem}>
+                          <div className={styles.detailHeader}>
+                            <h4 className={styles.detailTitle}>Failed pipeline stages</h4>
+                          </div>
+                          <div className={styles.detailList}>
+                            {failedStageStatuses.map((stage) => (
+                              <article className={styles.detailItem} key={stage.stage}>
+                                <p className={styles.detailCopy}>
+                                  <strong>{stage.stage}</strong>: {stage.status}
+                                </p>
+                                <p className={styles.detailCopy}>
+                                  Attempts: <strong>{stage.attempts}</strong>
+                                </p>
+                                {stage.failure ? (
+                                  <>
+                                    <p className={styles.detailCopy}>
+                                      Failure code: <strong>{stage.failure.code}</strong>
+                                    </p>
+                                    <p className={styles.detailCopy}>
+                                      Category: <strong>{stage.failure.category}</strong>
+                                    </p>
+                                    <p className={styles.detailCopy}>
+                                      {stage.failure.safeMessage}
+                                    </p>
+                                    {stage.failure.safeCauseSummary ? (
+                                      <p className={styles.detailCopy}>
+                                        Cause summary: {stage.failure.safeCauseSummary}
+                                      </p>
+                                    ) : null}
+                                    <p className={styles.detailCopy}>
+                                      Retryable:{" "}
+                                      <strong>{stage.failure.retryable ? "Yes" : "No"}</strong>
+                                    </p>
+                                    {stage.failure.environment ? (
+                                      <p className={styles.detailCopy}>
+                                        Environment: <strong>{stage.failure.environment}</strong>
+                                      </p>
+                                    ) : null}
+                                    {stage.failure.adapter ? (
+                                      <p className={styles.detailCopy}>
+                                        Adapter: <strong>{stage.failure.adapter}</strong>
+                                      </p>
+                                    ) : null}
+                                  </>
+                                ) : (
+                                  <p className={styles.detailCopy}>
+                                    No additional failure detail was returned for this stage.
+                                  </p>
+                                )}
+                              </article>
+                            ))}
+                          </div>
                         </article>
                       ) : null}
                     </div>

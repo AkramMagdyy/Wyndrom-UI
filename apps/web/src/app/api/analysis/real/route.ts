@@ -60,13 +60,10 @@ export async function GET(request: Request): Promise<NextResponse> {
   try {
     const snapshot = await getRealDashboardSnapshot(preparation.input);
     return NextResponse.json(snapshot);
-  } catch (error) {
+  } catch {
     return NextResponse.json(
       {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Real analysis failed."
+        error: "Real analysis failed before a safe dashboard snapshot could be returned."
       },
       { status: 500 }
     );

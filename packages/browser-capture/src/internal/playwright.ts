@@ -7,6 +7,7 @@ import {
   err,
   ok,
   type DomainError as DomainErrorType,
+  type Logger,
   type ProductionPageCapture,
   type ProductionPageCaptureRequest,
   type RawCapturedElement,
@@ -25,6 +26,22 @@ interface PlaywrightCaptureOptions {
   requestTimeoutMs: number;
   launchTimeoutMs: number;
   networkPolicy?: NetworkPolicy;
+  logger?: Logger;
+  environment?: Record<string, string | undefined>;
+}
+
+type CaptureRuntimeEnvironment =
+  | "local"
+  | "vercel-serverless"
+  | "aws-lambda"
+  | "serverless";
+
+interface ResolvedLaunchConfiguration {
+  environment: CaptureRuntimeEnvironment;
+  adapter: "playwright-core";
+  executablePath?: string;
+  launchArguments?: string[];
+  headless: boolean;
 }
 
 const waitForConfiguredConditions = async (
@@ -147,11 +164,230 @@ const BROWSER_SNAPSHOT_EVALUATOR = [
   "}"
 ].join("\n");
 
+const isTimeoutError = (error: unknown): boolean =>
+  (error instanceof Error &&
+    (error.name === "TimeoutError" ||
+      /timeout/i.test(error.message))) ||
+  false;
+
+const resolveRuntimeEnvironment = (
+  env: Record<string, string | undefined>
+): CaptureRuntimeEnvironment => {
+  if (env.VERCEL === "1" || env.VERCEL === "true" || typeof env.VERCEL_ENV === "string") {
+    return "vercel-serverless";
+  }
+
+  if (
+    typeof env.AWS_LAMBDA_FUNCTION_NAME === "string" ||
+    env.AWS_EXECUTION_ENV?.startsWith("AWS_Lambda_") === true
+  ) {
+    return "aws-lambda";
+  }
+
+  if (typeof env.LAMBDA_TASK_ROOT === "string") {
+    return "serverless";
+  }
+
+  return "local";
+};
+
+const toSafeCauseSummary = (error: unknown): string | undefined => {
+  if (!(error instanceof Error) || !error.message) {
+    return undefined;
+  }
+
+  const message = error.message.toLowerCase();
+
+  if (message.includes("executable doesn't exist") || message.includes("browser was not found")) {
+    return "No compatible Chromium executable was available for the current runtime.";
+  }
+
+  if (message.includes("spawn") && message.includes("enoent")) {
+    return "The browser process could not be started because the executable could not be resolved.";
+  }
+
+  if (message.includes("target page, context or browser has been closed")) {
+    return "The browser process terminated before capture could complete.";
+  }
+
+  if (isTimeoutError(error)) {
+    return "The capture step exceeded its configured timeout.";
+  }
+
+  return error.name && error.name !== "Error"
+    ? `${error.name} prevented the capture from completing.`
+    : undefined;
+};
+
+const createCaptureError = (input: {
+  code: DomainErrorType["code"];
+  message: string;
+  retryable?: boolean;
+  cause?: Error;
+  details: Record<string, string | number | boolean | null>;
+}): DomainError => {
+  const errorInput: ConstructorParameters<typeof DomainError>[0] = {
+    code: input.code,
+    message: input.message,
+    retryable: input.retryable ?? true,
+    details: input.details
+  };
+
+  if (input.cause) {
+    errorInput.cause = input.cause;
+  }
+
+  return new DomainError(errorInput);
+};
+
 export class PlaywrightBrowserCaptureService {
   public constructor(
     private readonly artifactStorage: ArtifactStorage,
     private readonly options: PlaywrightCaptureOptions
   ) {}
+
+  private get logger(): Logger | undefined {
+    return this.options.logger;
+  }
+
+  private resolveEnvironment(): Record<string, string | undefined> {
+    return this.options.environment ?? process.env;
+  }
+
+  private async resolveLaunchConfiguration(): Promise<
+    Result<ResolvedLaunchConfiguration, DomainErrorType>
+  > {
+    const environment = resolveRuntimeEnvironment(this.resolveEnvironment());
+
+    if (this.options.executablePath) {
+      return ok({
+        environment,
+        adapter: "playwright-core",
+        executablePath: this.options.executablePath,
+        headless: this.options.headless ?? true
+      });
+    }
+
+    if (environment === "local") {
+      return ok({
+        environment,
+        adapter: "playwright-core",
+        headless: this.options.headless ?? true
+      });
+    }
+
+    try {
+      const chromium = (await import("@sparticuz/chromium")).default;
+      const executablePath = await chromium.executablePath();
+
+      if (!executablePath) {
+        return err(
+          createCaptureError({
+            code: "BROWSER_RUNTIME_UNAVAILABLE",
+            message: "The browser runtime is unavailable in the current serverless environment.",
+            retryable: false,
+            details: {
+              category: "browser-runtime",
+              environment,
+              adapter: "playwright-core",
+              safeCauseSummary:
+                "A serverless-compatible Chromium executable could not be resolved."
+            }
+          })
+        );
+      }
+
+      return ok({
+        environment,
+        adapter: "playwright-core",
+        executablePath,
+        launchArguments: Array.isArray(chromium.args) ? chromium.args : [],
+        headless: this.options.headless ?? true
+      });
+    } catch (error) {
+      return err(
+        createCaptureError({
+          code: "BROWSER_RUNTIME_UNAVAILABLE",
+          message: "The browser runtime is unavailable in the current serverless environment.",
+          retryable: false,
+          ...(error instanceof Error ? { cause: error } : {}),
+          details: {
+            category: "browser-runtime",
+            environment,
+            adapter: "playwright-core",
+            ...(toSafeCauseSummary(error) ? { safeCauseSummary: toSafeCauseSummary(error)! } : {})
+          }
+        })
+      );
+    }
+  }
+
+  private mapCaptureFailure(
+    error: unknown,
+    input: {
+      phase:
+        | "browser-launch"
+        | "browser-context"
+        | "navigation"
+        | "wait-conditions"
+        | "dom-snapshot"
+        | "artifacts";
+      environment: CaptureRuntimeEnvironment;
+      adapter: "playwright-core";
+    }
+  ): DomainError {
+    const safeCauseSummary = toSafeCauseSummary(error);
+    const baseDetails: Record<string, string | number | boolean | null> = {
+      category:
+        input.phase === "browser-launch"
+          ? "browser-launch"
+          : input.phase === "navigation" || input.phase === "wait-conditions"
+            ? "navigation"
+            : "capture",
+      environment: input.environment,
+      adapter: input.adapter,
+      phase: input.phase,
+      ...(safeCauseSummary ? { safeCauseSummary } : {})
+    };
+
+    if (input.phase === "browser-launch") {
+      return createCaptureError({
+        code: "BROWSER_LAUNCH_FAILED",
+        message: "Production Capture could not start the browser.",
+        retryable: true,
+        ...(error instanceof Error ? { cause: error } : {}),
+        details: baseDetails
+      });
+    }
+
+    if (isTimeoutError(error)) {
+      return createCaptureError({
+        code: "PRODUCTION_CAPTURE_TIMEOUT",
+        message: "Production Capture exceeded its configured timeout.",
+        retryable: true,
+        ...(error instanceof Error ? { cause: error } : {}),
+        details: baseDetails
+      });
+    }
+
+    if (input.phase === "navigation" || input.phase === "wait-conditions") {
+      return createCaptureError({
+        code: "PRODUCTION_NAVIGATION_FAILED",
+        message: "Production Capture could not reach a stable page state.",
+        retryable: true,
+        ...(error instanceof Error ? { cause: error } : {}),
+        details: baseDetails
+      });
+    }
+
+    return createCaptureError({
+      code: "PRODUCTION_CAPTURE_FAILED",
+      message: "Production Capture could not finish extracting the page safely.",
+      retryable: true,
+      ...(error instanceof Error ? { cause: error } : {}),
+      details: baseDetails
+    });
+  }
 
   public async capture(
     request: ProductionPageCaptureRequest
@@ -171,32 +407,96 @@ export class PlaywrightBrowserCaptureService {
       playwright = await import("playwright-core");
     } catch (error) {
       return err(
-        new DomainError(
-          error instanceof Error
-            ? {
-                code: "CAPTURE_ERROR",
-                message: "Playwright is unavailable in the current environment.",
-                cause: error
-              }
-            : {
-                code: "CAPTURE_ERROR",
-                message: "Playwright is unavailable in the current environment."
-              }
-        )
+        createCaptureError({
+          code: "BROWSER_RUNTIME_UNAVAILABLE",
+          message: "Playwright is unavailable in the current environment.",
+          retryable: false,
+          ...(error instanceof Error ? { cause: error } : {}),
+          details: {
+            category: "browser-runtime",
+            environment: resolveRuntimeEnvironment(this.resolveEnvironment()),
+            adapter: "playwright-core",
+            ...(toSafeCauseSummary(error) ? { safeCauseSummary: toSafeCauseSummary(error)! } : {})
+          }
+        })
       );
     }
 
+    const launchConfiguration = await this.resolveLaunchConfiguration();
+    if (!launchConfiguration.ok) {
+      return err(launchConfiguration.error);
+    }
+
+    const runtime = launchConfiguration.value;
     const startedAt = new Date().toISOString();
-    const browser = await playwright.chromium.launch({
-      headless: this.options.headless ?? true,
-      ...(this.options.executablePath
-        ? { executablePath: this.options.executablePath }
-        : {}),
-      timeout: this.options.launchTimeoutMs
-    });
+    const captureStartedAt = Date.now();
+    this.logger?.info(
+      "Browser launch started.",
+      {
+        captureId: request.id,
+        workflowStage: "PRODUCTION_CAPTURE",
+        operation: "browser-launch",
+        resultStatus: "running"
+      },
+      {
+        adapter: runtime.adapter,
+        environment: runtime.environment
+      }
+    );
+
+    let browser: PlaywrightModule.Browser | null = null;
+    let context: PlaywrightModule.BrowserContext | null = null;
+    let page: PlaywrightModule.Page | null = null;
+    let phase: Parameters<typeof this.mapCaptureFailure>[1]["phase"] = "browser-context";
 
     try {
-      const context = await browser.newContext({
+      browser = await playwright.chromium.launch({
+        headless: runtime.headless,
+        ...(runtime.executablePath ? { executablePath: runtime.executablePath } : {}),
+        ...(runtime.launchArguments ? { args: runtime.launchArguments } : {}),
+        timeout: this.options.launchTimeoutMs
+      });
+    } catch (error) {
+      const mapped = this.mapCaptureFailure(error, {
+        phase: "browser-launch",
+        environment: runtime.environment,
+        adapter: runtime.adapter
+      });
+      this.logger?.error(
+        "Browser launch failed.",
+        {
+          captureId: request.id,
+          workflowStage: "PRODUCTION_CAPTURE",
+          operation: "browser-launch",
+          resultStatus: "failed",
+          durationMs: Date.now() - captureStartedAt,
+          errorCode: mapped.code
+        },
+        {
+          adapter: runtime.adapter,
+          environment: runtime.environment
+        }
+      );
+      return err(mapped);
+    }
+
+    try {
+      this.logger?.info(
+        "Browser launch completed.",
+        {
+          captureId: request.id,
+          workflowStage: "PRODUCTION_CAPTURE",
+          operation: "browser-launch",
+          resultStatus: "completed",
+          durationMs: Date.now() - captureStartedAt
+        },
+        {
+          adapter: runtime.adapter,
+          environment: runtime.environment
+        }
+      );
+
+      context = await browser.newContext({
         viewport: {
           width: request.viewport.width,
           height: request.viewport.height
@@ -215,16 +515,44 @@ export class PlaywrightBrowserCaptureService {
             : request.viewport.colorScheme,
         reducedMotion: request.viewport.reducedMotion
       });
-      const page = await context.newPage();
+      page = await context.newPage();
+      phase = "navigation";
+      this.logger?.info(
+        "Navigation started.",
+        {
+          captureId: request.id,
+          workflowStage: "PRODUCTION_CAPTURE",
+          operation: "navigation",
+          resultStatus: "running"
+        },
+        {
+          adapter: runtime.adapter,
+          environment: runtime.environment
+        }
+      );
       await page.goto(request.targetUrl, {
         timeout: request.timeoutMs,
         waitUntil:
           request.waitStrategy === "domcontentloaded"
             ? "domcontentloaded"
             : request.waitStrategy === "load"
-              ? "load"
-              : "networkidle"
+            ? "load"
+            : "networkidle"
       });
+      this.logger?.info(
+        "Navigation completed.",
+        {
+          captureId: request.id,
+          workflowStage: "PRODUCTION_CAPTURE",
+          operation: "navigation",
+          resultStatus: "completed"
+        },
+        {
+          adapter: runtime.adapter,
+          environment: runtime.environment
+        }
+      );
+      phase = "wait-conditions";
       await waitForConfiguredConditions(page, request);
 
       await page.addStyleTag({
@@ -232,6 +560,7 @@ export class PlaywrightBrowserCaptureService {
           "*,:before,:after{animation:none !important;transition:none !important;scroll-behavior:auto !important;}"
       });
 
+      phase = "dom-snapshot";
       const snapshot = await page.evaluate(
         `(${BROWSER_SNAPSHOT_EVALUATOR})(${JSON.stringify({
           maxElementCount: request.maxElementCount
@@ -322,6 +651,7 @@ export class PlaywrightBrowserCaptureService {
         };
       });
 
+      phase = "artifacts";
       const viewportScreenshot = await page.screenshot({
         type: request.screenshotOptions.format === "jpeg" ? "jpeg" : "png",
         fullPage: false
@@ -394,27 +724,52 @@ export class PlaywrightBrowserCaptureService {
       };
 
       capture.summary = generateCaptureSummary(capture);
-      await context.close();
+      this.logger?.info(
+        "Capture completed.",
+        {
+          captureId: request.id,
+          workflowStage: "PRODUCTION_CAPTURE",
+          operation: "capture",
+          resultStatus: "completed",
+          durationMs: Date.now() - captureStartedAt
+        },
+        {
+          adapter: runtime.adapter,
+          environment: runtime.environment
+        }
+      );
       return ok(capture);
     } catch (error) {
+      const safeError = this.mapCaptureFailure(error, {
+        phase,
+        environment: runtime.environment,
+        adapter: runtime.adapter
+      });
+      this.logger?.error(
+        "Capture failed.",
+        {
+          captureId: request.id,
+          workflowStage: "PRODUCTION_CAPTURE",
+          operation: "capture",
+          resultStatus: "failed",
+          durationMs: Date.now() - captureStartedAt,
+          errorCode: safeError.code
+        },
+        {
+          adapter: runtime.adapter,
+          environment: runtime.environment,
+          category: safeError.details?.category ?? null
+        }
+      );
       return err(
-        new DomainError(
-          error instanceof Error
-            ? {
-                code: "CAPTURE_ERROR",
-                message: "Playwright capture failed.",
-                retryable: true,
-                cause: error
-              }
-            : {
-                code: "CAPTURE_ERROR",
-                message: "Playwright capture failed.",
-                retryable: true
-              }
-        )
+        safeError
       );
     } finally {
-      await browser.close();
+      await Promise.allSettled([
+        page?.close?.().catch(() => undefined),
+        context?.close?.().catch(() => undefined),
+        browser?.close?.().catch(() => undefined)
+      ]);
     }
   }
 }

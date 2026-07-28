@@ -39,6 +39,7 @@
     "zod": "^4.0.14"
   },
   "dependencies": {
+    "@sparticuz/chromium": "^138.0.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "next": "^16.2.12",
