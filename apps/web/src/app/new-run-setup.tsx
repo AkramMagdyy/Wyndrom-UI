@@ -1,11 +1,10 @@
 "use client";
 
 import React from "react";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import {
-  APPEARANCE_MEDIA_QUERY,
   readStoredAppearance,
   resolveAppearance,
   toggleAppearance,
@@ -41,7 +40,6 @@ function AppearanceToggle(props: {
   appearance: Appearance;
   onToggle: () => void;
 }) {
-  const nextAppearance = props.appearance === "dark" ? "light" : "dark";
   const isDark = props.appearance === "dark";
 
   return (
@@ -49,23 +47,27 @@ function AppearanceToggle(props: {
       type="button"
       className={styles.appearanceToggle}
       onClick={props.onToggle}
-      aria-pressed={isDark}
-      aria-label={`Switch to ${nextAppearance} appearance`}
+      aria-label={`Switch to ${isDark ? "light" : "dark"} appearance`}
     >
-      <span className={styles.srOnly}>
-        {isDark ? "Dark appearance active" : "Light appearance active"}
-      </span>
-      <span className={styles.appearanceIcon} aria-hidden="true">
-        {isDark ? (
-          <svg viewBox="0 0 24 24" focusable="false">
-            <path d="M12.2 3.2a1 1 0 0 0-1.1 1.4 7.7 7.7 0 0 1-1 7.7 7.8 7.8 0 0 1-6.8 3.1 1 1 0 0 0-.9 1.6 10.3 10.3 0 1 0 9.8-13.8Z" />
-          </svg>
-        ) : (
+      <span className={styles.appearanceTrack} aria-hidden="true">
+        <span
+          className={`${styles.appearanceOption} ${!isDark ? styles.appearanceOptionActive : ""}`}
+        >
           <svg viewBox="0 0 24 24" focusable="false">
             <circle cx="12" cy="12" r="4.5" />
             <path d="M12 1.8v2.4M12 19.8v2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M1.8 12h2.4M19.8 12h2.4M4.8 19.2l1.7-1.7M17.5 6.5l1.7-1.7" />
           </svg>
-        )}
+        </span>
+        <span
+          className={`${styles.appearanceOption} ${isDark ? styles.appearanceOptionActive : ""}`}
+        >
+          <svg viewBox="0 0 24 24" focusable="false">
+            <path d="M12.2 3.2a1 1 0 0 0-1.1 1.4 7.7 7.7 0 0 1-1 7.7 7.8 7.8 0 0 1-6.8 3.1 1 1 0 0 0-.9 1.6 10.3 10.3 0 1 0 9.8-13.8Z" />
+          </svg>
+        </span>
+      </span>
+      <span className={styles.srOnly}>
+        {isDark ? "Dark appearance active" : "Light appearance active"}
       </span>
     </button>
   );
@@ -73,34 +75,40 @@ function AppearanceToggle(props: {
 
 function SourceInput(props: {
   id: string;
+  icon: React.ReactNode;
   label: string;
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
   onBlur: () => void;
-  onFocus: () => void;
   error: string | null;
 }) {
   const descriptionId = props.error ? `${props.id}-error` : undefined;
 
   return (
     <div className={styles.field}>
-      <label className={styles.label} htmlFor={props.id}>
-        {props.label}
-      </label>
-      <input
-        id={props.id}
-        className={styles.input}
-        type="url"
-        inputMode="url"
-        placeholder={props.placeholder}
-        value={props.value}
-        onChange={(event) => props.onChange(event.target.value)}
-        onFocus={props.onFocus}
-        onBlur={props.onBlur}
-        aria-invalid={props.error ? "true" : "false"}
-        aria-describedby={descriptionId}
-      />
+      <div className={styles.fieldRow}>
+        <div className={styles.fieldIcon} aria-hidden="true">
+          {props.icon}
+        </div>
+        <div className={styles.fieldBody}>
+          <label className={styles.label} htmlFor={props.id}>
+            {props.label}
+          </label>
+          <input
+            id={props.id}
+            className={styles.input}
+            type="url"
+            inputMode="url"
+            placeholder={props.placeholder}
+            value={props.value}
+            onChange={(event) => props.onChange(event.target.value)}
+            onBlur={props.onBlur}
+            aria-invalid={props.error ? "true" : "false"}
+            aria-describedby={descriptionId}
+          />
+        </div>
+      </div>
       {props.error ? (
         <p id={`${props.id}-error`} className={styles.error} role="alert">
           {props.error}
@@ -122,19 +130,10 @@ export default function NewRunSetup(props?: {
   const [selectedAction, setSelectedAction] = useState<RunSetupAction>(
     props?.initialSelectedAction ?? "ANALYZE"
   );
-  const [appearance, setAppearance] = useState<Appearance>("light");
+  const [appearance, setAppearance] = useState<Appearance>("dark");
   const [productionUrlTouched, setProductionUrlTouched] = useState(false);
   const [figmaLinkTouched, setFigmaLinkTouched] = useState(false);
-  const [productionFocused, setProductionFocused] = useState(false);
-  const [figmaFocused, setFigmaFocused] = useState(false);
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
-  const [sceneReady, setSceneReady] = useState(false);
-  const [productionPulseKey, setProductionPulseKey] = useState(0);
-  const [figmaPulseKey, setFigmaPulseKey] = useState(0);
-  const [confirmationPulseKey, setConfirmationPulseKey] = useState(0);
-  const previousProductionValidRef = useRef(false);
-  const previousFigmaValidRef = useRef(false);
-  const previousBothValidRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -162,53 +161,14 @@ export default function NewRunSetup(props?: {
       return;
     }
 
-    const mediaQuery = window.matchMedia(APPEARANCE_MEDIA_QUERY);
-    const syncAppearance = (): void => {
-      const storedAppearance = readStoredAppearance(window.localStorage);
-      const resolvedAppearance = resolveAppearance({
-        storedAppearance,
-        prefersDark: mediaQuery.matches
-      });
+    const storedAppearance = readStoredAppearance(window.localStorage);
+    const resolvedAppearance = resolveAppearance({
+      storedAppearance,
+      prefersDark: false
+    });
 
-      setAppearance(resolvedAppearance);
-      applyAppearance(resolvedAppearance);
-    };
-
-    syncAppearance();
-
-    const handleMediaChange = (): void => {
-      if (readStoredAppearance(window.localStorage)) {
-        return;
-      }
-
-      syncAppearance();
-    };
-
-    mediaQuery.addEventListener("change", handleMediaChange);
-
-    return () => {
-      mediaQuery.removeEventListener("change", handleMediaChange);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    const mediaQuery = window.matchMedia(APPEARANCE_MEDIA_QUERY);
-    if (mediaQuery.matches && !readStoredAppearance(window.localStorage)) {
-      setSceneReady(true);
-      return;
-    }
-
-    const timeoutId = window.setTimeout(() => {
-      setSceneReady(true);
-    }, 60);
-
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
+    setAppearance(resolvedAppearance);
+    applyAppearance(resolvedAppearance);
   }, []);
 
   const productionUrlResult = useMemo(
@@ -225,34 +185,6 @@ export default function NewRunSetup(props?: {
   const figmaLinkError = figmaLinkTouched && !figmaLinkResult.ok ? figmaLinkResult.error : null;
   const productionValid = productionUrlResult.ok;
   const figmaValid = figmaLinkResult.ok;
-  const bothValid = productionValid && figmaValid;
-
-  useEffect(() => {
-    const previousValue = previousProductionValidRef.current;
-    if (!previousValue && productionValid) {
-      setProductionPulseKey((value) => value + 1);
-    }
-
-    previousProductionValidRef.current = productionValid;
-  }, [productionValid]);
-
-  useEffect(() => {
-    const previousValue = previousFigmaValidRef.current;
-    if (!previousValue && figmaValid) {
-      setFigmaPulseKey((value) => value + 1);
-    }
-
-    previousFigmaValidRef.current = figmaValid;
-  }, [figmaValid]);
-
-  useEffect(() => {
-    const previousValue = previousBothValidRef.current;
-    if (!previousValue && bothValid) {
-      setConfirmationPulseKey((value) => value + 1);
-    }
-
-    previousBothValidRef.current = bothValid;
-  }, [bothValid]);
 
   const draftResult = useMemo(
     () =>
@@ -315,50 +247,56 @@ export default function NewRunSetup(props?: {
         </header>
 
         <section className={styles.stage} aria-label="Run setup">
+          <div className={styles.heroCopy}>
+            <h1 className={styles.heading}>Connect your sources.</h1>
+            <p className={styles.subheading}>
+              Let <span className={styles.highlight}>Wyndrom</span> understand your
+              interface.
+            </p>
+          </div>
+
           <SourceConnectionScene
             appearance={appearance}
             productionValid={productionValid}
             figmaValid={figmaValid}
-            productionFocused={productionFocused}
-            figmaFocused={figmaFocused}
-            productionPulseKey={productionPulseKey}
-            figmaPulseKey={figmaPulseKey}
-            confirmationPulseKey={confirmationPulseKey}
-            sceneReady={sceneReady}
           />
+
           <div className={styles.formFrame}>
-            <div className={styles.formHalo} aria-hidden="true" />
             <div className={styles.sourceStack}>
-              <p className={styles.formEyebrow}>Production meets Design System</p>
               <SourceInput
                 id="production-url"
+                icon={
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <circle cx="12" cy="12" r="8.5" />
+                    <path d="M3.5 12h17" />
+                    <path d="M12 3.5a13 13 0 0 1 0 17" />
+                    <path d="M12 3.5a13 13 0 0 0 0 17" />
+                  </svg>
+                }
                 label="Production URL"
-                placeholder="Paste your Production page URL"
+                placeholder="https://your-production-app.com"
                 value={productionUrl}
                 onChange={setProductionUrl}
-                onFocus={() => {
-                  setProductionFocused(true);
-                  setFigmaFocused(false);
-                }}
                 onBlur={() => {
                   setProductionUrlTouched(true);
-                  setProductionFocused(false);
                 }}
                 error={productionUrlError}
               />
               <SourceInput
                 id="figma-link"
+                icon={
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path d="M12 3.5 5 7.8 12 12l7-4.2L12 3.5Z" />
+                    <path d="M5 11.8 12 16l7-4.2" />
+                    <path d="M5 15.8 12 20l7-4.2" />
+                  </svg>
+                }
                 label="Figma Design System"
-                placeholder="Paste your Figma Design System link"
+                placeholder="https://www.figma.com/design/..."
                 value={figmaLink}
                 onChange={setFigmaLink}
-                onFocus={() => {
-                  setFigmaFocused(true);
-                  setProductionFocused(false);
-                }}
                 onBlur={() => {
                   setFigmaLinkTouched(true);
-                  setFigmaFocused(false);
                 }}
                 error={figmaLinkError}
               />
@@ -383,6 +321,8 @@ export default function NewRunSetup(props?: {
                   {isNavigating ? "Opening analysis…" : "Continue"}
                 </button>
               </div>
+
+              <p className={styles.privacyNote}>Your data is private and secure.</p>
 
               <div className={styles.liveRegion} aria-live="polite">
                 {draftMessage ? <p className={styles.metaText}>{draftMessage}</p> : null}

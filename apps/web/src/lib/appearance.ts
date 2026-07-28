@@ -26,7 +26,7 @@ export const resolveAppearance = (input: {
     return input.storedAppearance;
   }
 
-  return input.prefersDark ? "dark" : "light";
+  return "dark";
 };
 
 export const toggleAppearance = (value: Appearance): Appearance =>

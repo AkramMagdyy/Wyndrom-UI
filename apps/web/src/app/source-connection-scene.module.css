@@ -1,52 +1,17 @@
 .scene {
-  position: relative;
-  width: min(100%, 1100px);
-  min-height: 19rem;
+  width: min(100%, 1080px);
   display: grid;
   place-items: center;
-  opacity: 0.92;
 }
 
-.sceneReady .network,
-.sceneReady .coreShell,
-.sceneReady .ambientCurves {
-  animation-play-state: running;
-}
-
-.ambientCurves {
-  position: absolute;
-  inset: 8% 0 auto;
-  height: 18rem;
-  animation: curve-fade 900ms ease-out both paused;
-}
-
-.curve {
-  position: absolute;
-  width: 34rem;
-  height: 18rem;
-  border-radius: 999px;
-  opacity: 0.34;
-  filter: blur(18px);
-}
-
-.curveLeft {
-  left: 6%;
-  bottom: 0;
-  border-left: 1px solid var(--curve-line);
-  border-bottom: 1px solid var(--curve-line);
-  transform: rotate(-8deg);
-  box-shadow: -18px 22px 120px var(--curve-glow);
-  animation: curve-drift-left 44s ease-in-out infinite paused;
-}
-
-.curveRight {
-  right: 6%;
-  bottom: 0;
-  border-right: 1px solid var(--curve-line);
-  border-bottom: 1px solid var(--curve-line);
-  transform: rotate(8deg);
-  box-shadow: 18px 22px 120px var(--curve-glow);
-  animation: curve-drift-right 52s ease-in-out infinite paused;
+.labelRow {
+  position: relative;
+  width: 100%;
+  min-height: 15rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 260px) minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
 }
 
 .network {
@@ -55,191 +20,116 @@
   width: 100%;
   height: 100%;
   overflow: visible;
-  opacity: 0.96;
-  animation: network-fade 1200ms ease-out both paused;
 }
 
-.basePaths {
+.guideLayer {
   fill: none;
-  stroke-width: 1.45;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .path {
   fill: none;
-  stroke: var(--path-idle);
-  stroke-dasharray: 8 12;
-  opacity: 0.8;
-  animation: draw-path 1250ms ease-out both paused;
+  stroke-width: 1.1;
+  opacity: 0.88;
 }
 
-.sceneReady .path {
-  animation-play-state: running;
-}
-
-.pathProductionMain,
-.pathProductionBranch,
-.pathProductionUpper {
+.pathLeft {
   stroke: url(#production-path);
 }
 
-.pathFigmaMain,
-.pathFigmaBranch,
-.pathFigmaUpper {
+.pathRight {
   stroke: url(#figma-path);
 }
 
-.scene[data-production-valid="true"] .pathProductionMain,
-.scene[data-production-valid="true"] .pathProductionBranch,
-.scene[data-production-valid="true"] .pathProductionUpper,
-.scene[data-production-focused="true"] .pathProductionMain,
-.scene[data-production-focused="true"] .pathProductionBranch,
-.scene[data-production-focused="true"] .pathProductionUpper {
-  stroke-width: 1.75;
-  opacity: 1;
-  filter: drop-shadow(0 0 6px var(--path-active-glow));
-}
-
-.scene[data-figma-valid="true"] .pathFigmaMain,
-.scene[data-figma-valid="true"] .pathFigmaBranch,
-.scene[data-figma-valid="true"] .pathFigmaUpper,
-.scene[data-figma-focused="true"] .pathFigmaMain,
-.scene[data-figma-focused="true"] .pathFigmaBranch,
-.scene[data-figma-focused="true"] .pathFigmaUpper {
-  stroke-width: 1.75;
-  opacity: 1;
-  filter: drop-shadow(0 0 6px var(--path-active-glow));
-}
-
-.endpointGroup,
-.motifGroup {
+.whisperLeft,
+.whisperRight {
   fill: none;
-  stroke: var(--motif-line);
-  stroke-width: 1.35;
+  stroke: var(--connection-whisper);
+  stroke-width: 0.95;
+  stroke-dasharray: 2 7;
+}
+
+.dot {
+  fill: var(--connection-dot);
+}
+
+.endpoint {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.endpointIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  box-shadow:
+    0 12px 24px color-mix(in srgb, black 10%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--line) 86%, transparent);
+  color: color-mix(in srgb, var(--accent) 70%, var(--ink));
+}
+
+.endpointIcon svg {
+  width: 1.28rem;
+  height: 1.28rem;
+  fill: none;
+  stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
+  stroke-width: 1.7;
 }
 
-.endpoint,
-.motif {
-  opacity: 0.66;
-}
-
-.scene[data-production-valid="true"] .productionEndpoint,
-.scene[data-production-focused="true"] .productionEndpoint {
-  opacity: 1;
-  filter: drop-shadow(0 0 8px var(--path-active-glow));
-}
-
-.scene[data-figma-valid="true"] .figmaEndpoint,
-.scene[data-figma-focused="true"] .figmaEndpoint {
-  opacity: 1;
-  filter: drop-shadow(0 0 8px var(--path-active-glow));
-}
-
-.browserMotif {
-  animation: drift-a 28s ease-in-out infinite paused;
-}
-
-.domMotif {
-  animation: drift-b 35s ease-in-out infinite paused;
-}
-
-.penMotif {
-  animation: drift-c 31s ease-in-out infinite paused;
-}
-
-.componentMotif {
-  animation: drift-d 39s ease-in-out infinite paused;
-}
-
-.cursorMotif {
-  animation: drift-e 26s ease-in-out infinite paused;
-}
-
-.tokenMotif {
-  animation: drift-f 34s ease-in-out infinite paused;
-}
-
-.sceneReady .motif {
-  animation-play-state: running;
-}
-
-.pulse,
-.confirmationPulse {
-  fill: var(--pulse-color);
-  opacity: 0;
-}
-
-.pulseActive {
-  animation: travel-to-core 1300ms ease-out 1;
-}
-
-.pulseProduction {
-  offset-path: path("M118 198 C236 198, 314 190, 430 220 C512 242, 548 252, 600 252");
-}
-
-.pulseFigma {
-  offset-path: path("M1082 198 C964 198, 886 190, 770 220 C688 242, 652 252, 600 252");
-}
-
-.confirmationActive {
-  animation: core-confirm 900ms ease-out 1;
-}
-
-.coreGlow {
-  opacity: 0.22;
-  transform-origin: center;
-}
-
-.scene[data-connection-state="connected"] .coreGlow {
-  opacity: 0.4;
+.endpointLabel {
+  color: color-mix(in srgb, var(--ink) 92%, var(--muted));
+  font-size: 1rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  text-align: center;
 }
 
 .coreShell {
   position: relative;
   z-index: 1;
-  width: clamp(4.6rem, 10vw, 6.1rem);
+  width: clamp(6.6rem, 12vw, 8rem);
   aspect-ratio: 1;
   display: grid;
   place-items: center;
-  animation:
-    core-enter 950ms ease-out both paused,
-    core-breathe 7s ease-in-out infinite paused;
 }
 
 .coreOuter {
   width: 100%;
   height: 100%;
-  padding: 6px;
-  border-radius: 28px;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, white 14%, transparent), color-mix(in srgb, var(--core-border) 82%, transparent));
+  padding: 10px;
+  border-radius: 32px;
+  background: color-mix(in srgb, var(--surface) 52%, transparent);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--core-edge) 50%, transparent),
-    0 20px 36px rgba(0, 0, 0, 0.24),
-    0 0 40px var(--core-glow-soft);
+    0 0 0 1px color-mix(in srgb, var(--connection-core-border) 78%, transparent),
+    0 22px 46px color-mix(in srgb, black 12%, transparent);
 }
 
 .coreInner {
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: 22px;
+  border-radius: 24px;
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--surface-strong) 92%, transparent), color-mix(in srgb, var(--surface) 82%, transparent));
+    radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--surface-strong) 96%, transparent), color-mix(in srgb, var(--surface) 84%, transparent));
   overflow: hidden;
 }
 
-.coreGrid {
+.coreHalo {
   position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--core-grid) 45%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--core-grid) 45%, transparent) 1px, transparent 1px);
-  background-size: 16px 16px;
-  opacity: 0.36;
+  inset: 18%;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--connection-core-glow) 0%, transparent 72%);
+  filter: blur(16px);
 }
 
 .coreLogo {
@@ -249,169 +139,65 @@
   place-items: center;
 }
 
+.scene[data-connection-state="connected"] .path {
+  stroke-width: 1.3;
+}
+
 .scene[data-connection-state="connected"] .coreOuter {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--core-edge-strong) 60%, transparent),
-    0 24px 44px rgba(0, 0, 0, 0.26),
-    0 0 54px var(--core-glow-strong);
+    0 0 0 1px color-mix(in srgb, var(--accent) 16%, var(--connection-core-border)),
+    0 24px 52px color-mix(in srgb, black 14%, transparent);
 }
 
-.scene[data-production-valid="true"] .coreOuter,
-.scene[data-figma-valid="true"] .coreOuter {
-  border-color: color-mix(in srgb, var(--core-edge) 55%, transparent);
-}
-
-@keyframes network-fade {
-  from { opacity: 0; }
-  to { opacity: 0.96; }
-}
-
-@keyframes curve-fade {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes draw-path {
-  from {
-    stroke-dashoffset: 320;
-    opacity: 0;
-  }
-  to {
-    stroke-dashoffset: 0;
-    opacity: 0.82;
-  }
-}
-
-@keyframes core-enter {
-  from { opacity: 0; transform: scale(0.96); }
-  to { opacity: 1; transform: scale(1); }
-}
-
-@keyframes core-breathe {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.015); }
-}
-
-@keyframes travel-to-core {
-  0% {
-    opacity: 0;
-    offset-distance: 0%;
-    transform: scale(0.82);
-  }
-  20% { opacity: 0.95; }
-  100% {
-    opacity: 0;
-    offset-distance: 100%;
-    transform: scale(1);
-  }
-}
-
-@keyframes core-confirm {
-  0% { opacity: 0; transform: scale(0.7); }
-  40% { opacity: 0.18; transform: scale(1.6); }
-  100% { opacity: 0; transform: scale(2.2); }
-}
-
-@keyframes curve-drift-left {
-  0%, 100% { transform: rotate(-8deg) translate3d(0, 0, 0); }
-  50% { transform: rotate(-10deg) translate3d(-10px, 8px, 0); }
-}
-
-@keyframes curve-drift-right {
-  0%, 100% { transform: rotate(8deg) translate3d(0, 0, 0); }
-  50% { transform: rotate(10deg) translate3d(12px, 6px, 0); }
-}
-
-@keyframes drift-a {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(8px, -6px, 0); }
-}
-
-@keyframes drift-b {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(-8px, 10px, 0); }
-}
-
-@keyframes drift-c {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(10px, -10px, 0); }
-}
-
-@keyframes drift-d {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(-10px, 6px, 0); }
-}
-
-@keyframes drift-e {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(6px, -8px, 0); }
-}
-
-@keyframes drift-f {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  50% { transform: translate3d(-6px, 4px, 0); }
-}
-
-@media (max-width: 960px) {
-  .scene {
-    min-height: 16rem;
+@media (max-width: 900px) {
+  .labelRow {
+    min-height: 13rem;
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
   }
 
-  .curve {
-    width: 26rem;
-    height: 14rem;
+  .network {
+    inset: 10% 0 0;
+    height: 9rem;
   }
 
-  .tokenMotif,
-  .cursorMotif {
-    display: none;
+  .coreShell {
+    order: 2;
+  }
+
+  .endpoint:first-child {
+    order: 1;
+  }
+
+  .endpoint:last-child {
+    order: 3;
   }
 }
 
 @media (max-width: 640px) {
-  .scene {
-    min-height: 10.75rem;
-  }
-
-  .curve {
-    width: 15rem;
-    height: 10rem;
-    opacity: 0.22;
+  .labelRow {
+    min-height: 12rem;
   }
 
   .network {
-    inset: 4% 0 0;
+    display: none;
   }
 
-  .pathProductionBranch,
-  .pathFigmaBranch,
-  .pathProductionUpper,
-  .pathFigmaUpper,
-  .browserMotif,
-  .penMotif,
-  .componentMotif,
-  .domMotif,
-  .tokenMotif,
-  .cursorMotif,
-  .tokenMotif {
-    display: none;
+  .endpointLabel {
+    font-size: 0.94rem;
+  }
+
+  .endpointIcon {
+    width: 3rem;
+    height: 3rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ambientCurves,
-  .curve,
-  .network,
-  .path,
-  .motif,
-  .coreShell,
-  .pulseActive,
-  .confirmationActive {
+  .scene *,
+  .scene *::before,
+  .scene *::after {
     animation: none !important;
-  }
-
-  .pulse,
-  .confirmationPulse {
-    display: none;
+    transition: none !important;
   }
 }

@@ -126,7 +126,7 @@ describe("new run setup helpers", () => {
 });
 
 describe("appearance helpers", () => {
-  it("uses the system preference when no explicit appearance has been stored", () => {
+  it("defaults to dark when no explicit appearance has been stored", () => {
     expect(
       resolveAppearance({
         storedAppearance: null,
@@ -138,7 +138,7 @@ describe("appearance helpers", () => {
         storedAppearance: null,
         prefersDark: false
       })
-    ).toBe("light");
+    ).toBe("dark");
   });
 
   it("persists only explicit light and dark choices", () => {
@@ -161,6 +161,8 @@ describe("new run setup UI", () => {
   it("renders the ultra-minimal root interface on the root route", () => {
     const markup = renderToStaticMarkup(HomePage());
 
+    expect(markup).toContain("Connect your sources.");
+    expect(markup).toContain("Wyndrom");
     expect(markup).toContain("Production URL");
     expect(markup).toContain("Figma Design System");
     expect(markup).toContain("Continue");
@@ -170,7 +172,7 @@ describe("new run setup UI", () => {
   it("renders the official Wyndrom logo and uses it as the primary brand source", () => {
     const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
 
-    expect(markup).toContain('/brand/wyndrom-mark.svg');
+    expect(markup).toContain("/brand/wyndrom-mark-white.svg");
     expect(markup).toContain('aria-label="Wyndrom home"');
     expect(markup).toContain('data-brand-logo="wyndrom"');
   });
@@ -195,11 +197,11 @@ describe("new run setup UI", () => {
     expect(analysisMarkup).not.toContain('data-design-background="animated-pattern"');
   });
 
-  it("renders the cinematic Wyndrom core and source network on the root page", () => {
+  it("renders the minimal source relationship visual on the root page", () => {
     const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
 
-    expect(markup).toContain('data-wyndrom-core="agent"');
-    expect(markup).toContain('data-source-network="cinematic"');
+    expect(markup).toContain('data-wyndrom-core="minimal"');
+    expect(markup).toContain('data-source-network="minimal"');
     expect(markup).toContain('data-source-endpoint="production"');
     expect(markup).toContain('data-source-endpoint="figma"');
   });
