@@ -4,6 +4,7 @@ import type {
   CapturedUiElementSnapshot,
   DashboardSnapshot,
   PreflightCheck,
+  ReviewQueueItemSnapshot,
   RealModePreflightReport
 } from "./analysis-dashboard";
 
@@ -47,6 +48,14 @@ export type ComponentMatchTypeFilter =
   | "partial"
   | "near"
   | "no_match";
+export type ReviewQueuePriorityFilter = "all" | "low" | "medium" | "high" | "critical";
+export type ReviewQueueStatusFilter =
+  | "all"
+  | "pending"
+  | "approved"
+  | "changed"
+  | "rejected"
+  | "deferred";
 
 export interface CapturedUiExplorerFilters {
   searchQuery: string;
@@ -70,9 +79,17 @@ export interface ComponentMatchExplorerFilters {
   hasSuggestionOnly: boolean;
 }
 
+export interface ReviewQueueExplorerFilters {
+  searchQuery: string;
+  priority: ReviewQueuePriorityFilter;
+  status: ReviewQueueStatusFilter;
+  linkedGapOnly: boolean;
+}
+
 type CapturedUiElement = CapturedUiElementSnapshot;
 type ClassifiedUiElement = ClassifiedUiElementSnapshot;
 type ComponentMatchResult = ComponentMatchResultSnapshot;
+type ReviewQueueItem = ReviewQueueItemSnapshot;
 
 export interface AnalysisRunSuccess {
   ok: true;
@@ -611,6 +628,95 @@ export const getComponentMatchForClassification = (
     elements.find((element) => element.classificationId === classificationId) ??
     null
   );
+};
+
+export const getReviewQueueItems = (
+  snapshot: DashboardSnapshot | null
+): ReviewQueueItem[] => snapshot?.reviewQueueItems ?? [];
+
+export const filterReviewQueueItems = (
+  items: ReviewQueueItem[],
+  capturedElements: CapturedUiElement[],
+  classifiedElements: ClassifiedUiElement[],
+  componentMatchResults: ComponentMatchResult[],
+  filters: ReviewQueueExplorerFilters
+): ReviewQueueItem[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+  const capturedElementById = new Map(
+    capturedElements.map((element) => [element.id, element] as const)
+  );
+  const classificationById = new Map(
+    classifiedElements.map((element) => [element.id, element] as const)
+  );
+
+  return items.filter((item) => {
+    if (
+      filters.priority !== "all" &&
+      item.priority.toLowerCase() !== filters.priority
+    ) {
+      return false;
+    }
+
+    if (filters.status !== "all" && item.status.toLowerCase() !== filters.status) {
+      return false;
+    }
+
+    if (filters.linkedGapOnly && !item.designSystemGapId) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    const linkedCapturedElement = capturedElementById.get(item.capturedElementId);
+    const linkedClassification = classificationById.get(item.classificationId);
+    const linkedComponentMatch = item.componentMatchId
+      ? componentMatchResults.find((element) => element.id === item.componentMatchId)
+      : undefined;
+    const searchableText = [
+      item.id,
+      item.productionElementType,
+      item.classifiedType,
+      item.textPreview,
+      item.suggestedComponentName,
+      item.priority,
+      item.status,
+      item.statusLabel,
+      item.reasonSummary,
+      item.impactSummary,
+      item.recommendedComponentName,
+      item.designSystemGapId,
+      ...item.evidenceSummary,
+      ...item.candidateComponents,
+      linkedCapturedElement?.selector,
+      linkedClassification?.primaryType,
+      linkedComponentMatch?.suggestedComponentName
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase();
+
+    return searchableText.includes(normalizedQuery);
+  });
+};
+
+export const getSelectedReviewQueueItem = (
+  items: ReviewQueueItem[],
+  selectedReviewId: string | null
+): ReviewQueueItem | null => {
+  if (items.length === 0) {
+    return null;
+  }
+
+  if (selectedReviewId) {
+    const matched = items.find((item) => item.id === selectedReviewId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return items[0] ?? null;
 };
 
 export const isDashboardSnapshot = (value: unknown): value is DashboardSnapshot => {

@@ -75,6 +75,7 @@ export interface DashboardSnapshot {
   capturedUiElements?: CapturedUiElementSnapshot[];
   classifiedUiElements?: ClassifiedUiElementSnapshot[];
   componentMatchResults?: ComponentMatchResultSnapshot[];
+  reviewQueueItems?: ReviewQueueItemSnapshot[];
   summary: {
     capturedElements: number;
     classifiedElements: number;
@@ -146,6 +147,27 @@ export interface ComponentMatchResultSnapshot {
   sourceOrder: number;
 }
 
+export interface ReviewQueueItemSnapshot {
+  id: string;
+  capturedElementId: string;
+  classificationId: string;
+  componentMatchId?: string;
+  designSystemGapId?: string;
+  productionElementType: string;
+  classifiedType: string;
+  textPreview?: string;
+  suggestedComponentName?: string;
+  priority: "Low" | "Medium" | "High" | "Critical";
+  status: "PENDING" | "APPROVED" | "CHANGED" | "REJECTED" | "DEFERRED";
+  statusLabel: string;
+  reasonSummary: string;
+  impactSummary: string;
+  evidenceSummary: string[];
+  candidateComponents: string[];
+  recommendedComponentName?: string;
+  sourceOrder: number;
+}
+
 export interface RealAnalysisInput {
   projectId: string;
   productId: string;
@@ -198,6 +220,8 @@ const MAX_CLASSIFICATION_EVIDENCE_ITEMS = 3;
 const MAX_CLASSIFICATION_ALTERNATIVES = 3;
 const MAX_MATCH_PROPERTY_ITEMS = 4;
 const MAX_ALTERNATIVE_COMPONENTS = 3;
+const MAX_REVIEW_EVIDENCE_ITEMS = 3;
+const MAX_REVIEW_CANDIDATE_COMPONENTS = 3;
 const SENSITIVE_ATTRIBUTE_NAME_PATTERN =
   /(auth|authorization|cookie|csrf|password|secret|session|token|value)/i;
 
@@ -404,6 +428,29 @@ const getRecommendedActionLabel = (
       return recommendation.reviewRequired
         ? "Human review required"
         : "Reuse existing component";
+  }
+};
+
+const getReviewPriorityLabel = (
+  value: ReviewQueueItemSnapshot["priority"]
+): ReviewQueueItemSnapshot["priority"] => value;
+
+const getReviewStatusLabel = (
+  value: ReviewQueueItemSnapshot["status"]
+): string => {
+  switch (value) {
+    case "PENDING":
+      return "Pending review";
+    case "APPROVED":
+      return "Approved";
+    case "CHANGED":
+      return "Changed";
+    case "REJECTED":
+      return "Rejected";
+    case "DEFERRED":
+      return "Deferred";
+    default:
+      return "Pending review";
   }
 };
 
@@ -728,6 +775,99 @@ const projectComponentMatchResults = (
   });
 };
 
+const projectReviewQueueItems = (
+  match: Pick<ComponentMatch, "elementMatches" | "designSystemGaps" | "reviewItems">,
+  capturedElements: CapturedUiElementSnapshot[],
+  classifiedElements: ClassifiedUiElementSnapshot[],
+  componentMatchResults: ComponentMatchResultSnapshot[]
+): ReviewQueueItemSnapshot[] => {
+  const capturedElementById = new Map(
+    capturedElements.map((element) => [element.id, element] as const)
+  );
+  const classificationById = new Map(
+    classifiedElements.map((classification) => [classification.id, classification] as const)
+  );
+  const rawMatchByProductionElementId = new Map(
+    match.elementMatches.map((item) => [item.productionElementId, item] as const)
+  );
+
+  return match.reviewItems.map((item, index) => {
+    const productionElementId = item.productionElementIds[0];
+    const linkedRawMatch = productionElementId
+      ? rawMatchByProductionElementId.get(productionElementId)
+      : undefined;
+    const capturedElementId =
+      linkedRawMatch?.sourceElementIds.find((elementId) => capturedElementById.has(elementId)) ??
+      linkedRawMatch?.sourceElementIds[0] ??
+      "";
+    const linkedCapturedElement = capturedElementById.get(capturedElementId);
+    const classificationId = linkedRawMatch?.classificationElementId ?? "";
+    const linkedClassification = classificationById.get(classificationId);
+    const linkedComponentMatch = linkedRawMatch
+      ? componentMatchResults.find(
+          (result) =>
+            result.classificationId === linkedRawMatch.classificationElementId &&
+            result.capturedElementId === capturedElementId
+        )
+      : undefined;
+    const suggestedComponentName = sanitizeSafeLabel(
+      linkedComponentMatch?.suggestedComponentName ??
+        (linkedRawMatch?.bestCandidate?.candidate.figmaComponentId
+          ? toTitleCase(linkedRawMatch.bestCandidate.candidate.figmaComponentId)
+          : undefined)
+    );
+    const recommendedComponentName = sanitizeSafeLabel(
+      item.recommendedMatch ? toTitleCase(item.recommendedMatch) : undefined
+    );
+    const linkedGap = productionElementId
+      ? match.designSystemGaps.find((gap) =>
+          gap.productionElementIds.includes(productionElementId)
+        )
+      : undefined;
+    const evidenceSummary = item.evidence
+      .map((evidence) => sanitizeSafeLabel(evidence.detail, MAX_REASONING_SUMMARY_LENGTH))
+      .filter((value): value is string => Boolean(value))
+      .slice(0, MAX_REVIEW_EVIDENCE_ITEMS);
+    const candidateComponents = Array.from(
+      new Set(
+        item.candidateMatches
+          .map((candidate) => sanitizeSafeLabel(toTitleCase(candidate)))
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_REVIEW_CANDIDATE_COMPONENTS);
+
+    return {
+      id: item.reviewId,
+      capturedElementId,
+      classificationId,
+      ...(linkedComponentMatch ? { componentMatchId: linkedComponentMatch.id } : {}),
+      ...(linkedGap ? { designSystemGapId: linkedGap.id } : {}),
+      productionElementType:
+        linkedCapturedElement?.elementType ??
+        linkedCapturedElement?.tagName ??
+        "Unknown",
+      classifiedType: linkedClassification?.primaryType ?? "Unknown",
+      ...(linkedCapturedElement?.textPreview
+        ? { textPreview: linkedCapturedElement.textPreview }
+        : {}),
+      ...(suggestedComponentName ? { suggestedComponentName } : {}),
+      priority: getReviewPriorityLabel(toTitleCase(item.priority) as ReviewQueueItemSnapshot["priority"]),
+      status: item.status,
+      statusLabel: getReviewStatusLabel(item.status),
+      reasonSummary:
+        sanitizeSafeLabel(item.reason, MAX_REASONING_SUMMARY_LENGTH) ??
+        "Reason not available",
+      impactSummary:
+        sanitizeSafeLabel(item.impact, MAX_REASONING_SUMMARY_LENGTH) ??
+        "Impact not available",
+      evidenceSummary,
+      candidateComponents,
+      ...(recommendedComponentName ? { recommendedComponentName } : {}),
+      sourceOrder: linkedCapturedElement?.sourceOrder ?? index + 1
+    };
+  });
+};
+
 const isPrivateHost = (hostname: string): boolean =>
   hostname === "localhost" ||
   hostname === "127.0.0.1" ||
@@ -952,6 +1092,15 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
           classifiedUiElements
         )
       : undefined;
+  const reviewQueueItems =
+    result.match && capturedUiElements && classifiedUiElements && componentMatchResults
+      ? projectReviewQueueItems(
+          result.match,
+          capturedUiElements,
+          classifiedUiElements,
+          componentMatchResults
+        )
+      : undefined;
 
   return {
     runId: result.run.id,
@@ -971,6 +1120,7 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
     ...(capturedUiElements ? { capturedUiElements } : {}),
     ...(classifiedUiElements ? { classifiedUiElements } : {}),
     ...(componentMatchResults ? { componentMatchResults } : {}),
+    ...(reviewQueueItems ? { reviewQueueItems } : {}),
     summary: {
       capturedElements: result.report.summary.captureCoverage.capturedElementCount,
       classifiedElements:

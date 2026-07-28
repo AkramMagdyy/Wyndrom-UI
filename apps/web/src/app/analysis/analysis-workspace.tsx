@@ -9,6 +9,7 @@ import {
   filterComponentMatchResults,
   filterClassifiedUiElements,
   filterCapturedUiElements,
+  filterReviewQueueItems,
   getCapturedUiElementById,
   getComponentMatchForCapturedElement,
   getComponentMatchForClassification,
@@ -24,7 +25,9 @@ import {
   getCapturedUiElements,
   getEnvironmentLabel,
   getPreflightStatusLabel,
+  getReviewQueueItems,
   getResultHeadline,
+  getSelectedReviewQueueItem,
   getSelectedComponentMatchResult,
   getSelectedClassifiedUiElement,
   getSelectedCapturedUiElement,
@@ -36,6 +39,8 @@ import {
   type ClassificationConfidenceFilter,
   type ComponentMatchTypeFilter,
   type CapturedUiVisibilityFilter,
+  type ReviewQueuePriorityFilter,
+  type ReviewQueueStatusFilter,
   type WorkspaceMode
 } from "../../lib/analysis-interface";
 import styles from "./analysis-workspace.module.css";
@@ -113,6 +118,11 @@ export default function AnalysisWorkspace(props: {
   initialComponentMatchReviewRequiredOnly?: boolean;
   initialComponentMatchHasSuggestionOnly?: boolean;
   initialSelectedComponentMatchId?: string | null;
+  initialReviewQueueSearchQuery?: string;
+  initialReviewQueuePriority?: ReviewQueuePriorityFilter;
+  initialReviewQueueStatus?: ReviewQueueStatusFilter;
+  initialReviewQueueLinkedGapOnly?: boolean;
+  initialSelectedReviewQueueItemId?: string | null;
 }) {
   const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
 
@@ -186,6 +196,20 @@ export default function AnalysisWorkspace(props: {
   const [selectedComponentMatchId, setSelectedComponentMatchId] = useState<
     string | null
   >(props.initialSelectedComponentMatchId ?? null);
+  const [reviewQueueSearchQuery, setReviewQueueSearchQuery] = useState(
+    props.initialReviewQueueSearchQuery ?? ""
+  );
+  const [reviewQueuePriority, setReviewQueuePriority] =
+    useState<ReviewQueuePriorityFilter>(props.initialReviewQueuePriority ?? "all");
+  const [reviewQueueStatus, setReviewQueueStatus] = useState<ReviewQueueStatusFilter>(
+    props.initialReviewQueueStatus ?? "all"
+  );
+  const [reviewQueueLinkedGapOnly, setReviewQueueLinkedGapOnly] = useState(
+    props.initialReviewQueueLinkedGapOnly ?? false
+  );
+  const [selectedReviewQueueItemId, setSelectedReviewQueueItemId] = useState<
+    string | null
+  >(props.initialSelectedReviewQueueItemId ?? null);
 
   useEffect(() => {
     if (!isRunning) {
@@ -313,6 +337,9 @@ export default function AnalysisWorkspace(props: {
         setSelectedComponentMatchId(
           result.snapshot.componentMatchResults?.[0]?.id ?? null
         );
+        setSelectedReviewQueueItemId(
+          result.snapshot.reviewQueueItems?.[0]?.id ?? null
+        );
         return;
       }
 
@@ -347,6 +374,7 @@ export default function AnalysisWorkspace(props: {
   const capturedUiElements = getCapturedUiElements(snapshot);
   const classifiedUiElements = getClassifiedUiElements(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
+  const reviewQueueItems = getReviewQueueItems(snapshot);
   const capturedUiElementTypeOptions =
     getCapturedUiElementTypeOptions(capturedUiElements);
   const classificationPrimaryTypeOptions =
@@ -382,6 +410,18 @@ export default function AnalysisWorkspace(props: {
       confidence: componentMatchConfidence,
       reviewRequiredOnly: componentMatchReviewRequiredOnly,
       hasSuggestionOnly: componentMatchHasSuggestionOnly
+    }
+  );
+  const filteredReviewQueueItems = filterReviewQueueItems(
+    reviewQueueItems,
+    capturedUiElements,
+    classifiedUiElements,
+    componentMatchResults,
+    {
+      searchQuery: reviewQueueSearchQuery,
+      priority: reviewQueuePriority,
+      status: reviewQueueStatus,
+      linkedGapOnly: reviewQueueLinkedGapOnly
     }
   );
   const selectedCapturedUiElement = getSelectedCapturedUiElement(
@@ -420,6 +460,22 @@ export default function AnalysisWorkspace(props: {
     componentMatchResults,
     selectedClassification?.id ?? null
   );
+  const selectedReviewQueueItem = getSelectedReviewQueueItem(
+    filteredReviewQueueItems,
+    selectedReviewQueueItemId
+  );
+  const selectedReviewCapturedElement = getCapturedUiElementById(
+    capturedUiElements,
+    selectedReviewQueueItem?.capturedElementId ?? null
+  );
+  const selectedReviewClassification = getSelectedClassifiedUiElement(
+    classifiedUiElements,
+    selectedReviewQueueItem?.classificationId ?? null
+  );
+  const selectedReviewComponentMatch = getSelectedComponentMatchResult(
+    componentMatchResults,
+    selectedReviewQueueItem?.componentMatchId ?? null
+  );
 
   useEffect(() => {
     if (selectedCapturedUiElement?.id !== selectedCapturedUiElementId) {
@@ -438,6 +494,12 @@ export default function AnalysisWorkspace(props: {
       setSelectedComponentMatchId(selectedComponentMatch?.id ?? null);
     }
   }, [selectedComponentMatch?.id, selectedComponentMatchId]);
+
+  useEffect(() => {
+    if (selectedReviewQueueItem?.id !== selectedReviewQueueItemId) {
+      setSelectedReviewQueueItemId(selectedReviewQueueItem?.id ?? null);
+    }
+  }, [selectedReviewQueueItem?.id, selectedReviewQueueItemId]);
 
   function handleViewClassificationFromCaptured(): void {
     if (!selectedCapturedElementClassification) {
@@ -521,6 +583,54 @@ export default function AnalysisWorkspace(props: {
 
   function handleViewDesignSystemGapFromMatch(): void {
     if (!selectedComponentMatch?.designSystemGapId) {
+      return;
+    }
+
+    setSelectedTab("design-system-gaps");
+  }
+
+  function handleViewCapturedElementFromReview(): void {
+    if (!selectedReviewCapturedElement) {
+      return;
+    }
+
+    setCapturedUiSearchQuery("");
+    setCapturedUiElementType("");
+    setCapturedUiVisibility("all");
+    setCapturedUiInteractiveOnly(false);
+    setSelectedCapturedUiElementId(selectedReviewCapturedElement.id);
+    setSelectedTab("captured-ui");
+  }
+
+  function handleViewClassificationFromReview(): void {
+    if (!selectedReviewClassification) {
+      return;
+    }
+
+    setClassificationSearchQuery("");
+    setClassificationPrimaryType("");
+    setClassificationConfidence("all");
+    setClassificationReviewRequiredOnly(false);
+    setSelectedClassificationId(selectedReviewClassification.id);
+    setSelectedTab("classification");
+  }
+
+  function handleViewComponentMatchFromReview(): void {
+    if (!selectedReviewComponentMatch) {
+      return;
+    }
+
+    setComponentMatchSearchQuery("");
+    setComponentMatchType("all");
+    setComponentMatchConfidence("all");
+    setComponentMatchReviewRequiredOnly(false);
+    setComponentMatchHasSuggestionOnly(false);
+    setSelectedComponentMatchId(selectedReviewComponentMatch.id);
+    setSelectedTab("component-matches");
+  }
+
+  function handleViewDesignSystemGapFromReview(): void {
+    if (!selectedReviewQueueItem?.designSystemGapId) {
       return;
     }
 
@@ -2153,15 +2263,398 @@ export default function AnalysisWorkspace(props: {
                   <>
                     <h3 className={styles.tabTitle}>Review Queue</h3>
                     <p className={styles.tabText}>
-                      Human-review items are summarized by count today, but the current endpoint does not
-                      expose a structured review queue payload.
+                      Review the safe automated decisions that still need a human
+                      decision before broader design-system alignment work.
                     </p>
-                    <div className={styles.emptyState}>
-                      <h4 className={styles.emptyTitle}>No review queue entries were returned.</h4>
-                      <p className={styles.emptyCopy}>
-                        This section remains intentionally read-only in the MVP interface.
-                      </p>
-                    </div>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the Review Queue explorer.
+                        </p>
+                      </div>
+                    ) : !snapshot.reviewQueueItems ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Detailed review queue items are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response only includes the summary count, so the
+                          explorer stays in its backward-compatible empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={reviewQueueSearchQuery}
+                              onChange={(event) =>
+                                setReviewQueueSearchQuery(event.target.value)
+                              }
+                              placeholder="Search reason, impact, component, or linked evidence"
+                              className={styles.capturedUiInput}
+                              aria-label="Search review queue items"
+                            />
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Priority</span>
+                            <select
+                              value={reviewQueuePriority}
+                              onChange={(event) =>
+                                setReviewQueuePriority(
+                                  event.target.value as ReviewQueuePriorityFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter review queue by priority"
+                            >
+                              <option value="all">All priorities</option>
+                              <option value="critical">Critical</option>
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Status</span>
+                            <select
+                              value={reviewQueueStatus}
+                              onChange={(event) =>
+                                setReviewQueueStatus(
+                                  event.target.value as ReviewQueueStatusFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter review queue by status"
+                            >
+                              <option value="all">All statuses</option>
+                              <option value="pending">Pending review</option>
+                              <option value="approved">Approved</option>
+                              <option value="changed">Changed</option>
+                              <option value="rejected">Rejected</option>
+                              <option value="deferred">Deferred</option>
+                            </select>
+                          </label>
+
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Queue flags</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={reviewQueueLinkedGapOnly}
+                                onChange={(event) =>
+                                  setReviewQueueLinkedGapOnly(event.target.checked)
+                                }
+                                aria-label="Show only review queue items linked to design system gaps"
+                              />
+                              Linked gap only
+                            </span>
+                          </label>
+                        </div>
+
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Total review items: {reviewQueueItems.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Filtered: {filteredReviewQueueItems.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Pending review: needs human confirmation
+                          </span>
+                        </div>
+
+                        {filteredReviewQueueItems.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredReviewQueueItems.map((item) => (
+                                <button
+                                  type="button"
+                                  key={item.id}
+                                  className={`${styles.capturedUiCard} ${
+                                    selectedReviewQueueItem?.id === item.id
+                                      ? styles.capturedUiCardSelected
+                                      : ""
+                                  }`}
+                                  onClick={() => setSelectedReviewQueueItemId(item.id)}
+                                  aria-pressed={selectedReviewQueueItem?.id === item.id}
+                                  aria-label={`Select review queue item ${item.sourceOrder}`}
+                                >
+                                  <div className={styles.capturedUiCardHeader}>
+                                    <div>
+                                      <h4 className={styles.detailTitle}>
+                                        {item.textPreview ??
+                                          formatCapturedUiElementTypeLabel(
+                                            item.productionElementType
+                                          )}
+                                      </h4>
+                                      <p className={styles.detailCopy}>
+                                        {item.classifiedType} needing{" "}
+                                        <strong>{item.statusLabel}</strong>
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`${styles.statusChip} ${
+                                        item.priority === "Critical" || item.priority === "High"
+                                          ? styles.statusFailed
+                                          : item.priority === "Medium"
+                                            ? styles.statusWarning
+                                            : styles.statusPartiallyCompleted
+                                      }`}
+                                    >
+                                      {item.priority}
+                                    </span>
+                                  </div>
+
+                                  <div className={styles.capturedUiMeta}>
+                                    <span>Status: {item.statusLabel}</span>
+                                    <span>
+                                      Suggested component:{" "}
+                                      {item.suggestedComponentName ?? "No suggestion"}
+                                    </span>
+                                    <span>
+                                      Linked gap:{" "}
+                                      {item.designSystemGapId ? "Yes" : "No"}
+                                    </span>
+                                    <span>Source order: {item.sourceOrder}</span>
+                                  </div>
+
+                                  <p className={styles.capturedUiPreview}>
+                                    {item.reasonSummary}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected review queue item details"
+                            >
+                              {selectedReviewQueueItem ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Review item details
+                                    </h4>
+                                    <div className={styles.inlineActionRow}>
+                                      <span className={styles.tag}>
+                                        #{selectedReviewQueueItem.sourceOrder}
+                                      </span>
+                                      {selectedReviewCapturedElement ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewCapturedElementFromReview}
+                                        >
+                                          View captured element
+                                        </button>
+                                      ) : null}
+                                      {selectedReviewClassification ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewClassificationFromReview}
+                                        >
+                                          View classification
+                                        </button>
+                                      ) : null}
+                                      {selectedReviewComponentMatch ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewComponentMatchFromReview}
+                                        >
+                                          View component match
+                                        </button>
+                                      ) : null}
+                                      {selectedReviewQueueItem.designSystemGapId ? (
+                                        <button
+                                          type="button"
+                                          className={styles.linkButton}
+                                          onClick={handleViewDesignSystemGapFromReview}
+                                        >
+                                          View Design System gap
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  </div>
+
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Review ID</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Production element type
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {formatCapturedUiElementTypeLabel(
+                                          selectedReviewQueueItem.productionElementType
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Classified type
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.classifiedType}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Priority</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.priority}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Status</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.statusLabel}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Suggested component
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.suggestedComponentName ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Recommended component
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.recommendedComponentName ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe text preview
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.textPreview ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe reason summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.reasonSummary}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Safe impact summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.impactSummary}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Evidence summary
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.evidenceSummary.length > 0
+                                          ? selectedReviewQueueItem.evidenceSummary.join(", ")
+                                          : "No safe evidence summary returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Candidate components
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.candidateComponents.length >
+                                        0
+                                          ? selectedReviewQueueItem.candidateComponents.join(
+                                              ", "
+                                            )
+                                          : "No candidate components returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked captured element
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.capturedElementId}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked classification
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.classificationId}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked component match
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.componentMatchId ??
+                                          "Not linked"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Linked Design System gap
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.designSystemGapId ??
+                                          "Not linked"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Source order
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReviewQueueItem.sourceOrder}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No review item selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a review item to inspect its safe details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No review items match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more review items.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </>
                 ) : null}
 
