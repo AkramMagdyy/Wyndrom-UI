@@ -12,6 +12,8 @@ import {
   writeStoredAppearance,
   type Appearance
 } from "../lib/appearance";
+import AnimatedDesignPatternBackground from "./animated-design-pattern-background";
+import WyndromLogo from "./wyndrom-logo";
 import {
   buildAnalysisSetupUrl,
   canSubmitRunSetup,
@@ -33,14 +35,6 @@ const applyAppearance = (appearance: Appearance): void => {
   document.documentElement.dataset.appearance = appearance;
   document.documentElement.style.colorScheme = appearance;
 };
-
-function WyndromBrand() {
-  return (
-    <a className={styles.brand} href="/" aria-label="Wyndrom UI home">
-      Wyndrom UI
-    </a>
-  );
-}
 
 function AppearanceToggle(props: {
   appearance: Appearance;
@@ -248,9 +242,12 @@ export default function NewRunSetup(props?: {
 
   return (
     <main className={styles.page}>
+      <AnimatedDesignPatternBackground />
       <div className={styles.shell}>
         <header className={styles.header}>
-          <WyndromBrand />
+          <a className={styles.brand} href="/" aria-label="Wyndrom home">
+            <WyndromLogo appearance={appearance} priority="quiet" />
+          </a>
           <AppearanceToggle appearance={appearance} onToggle={handleAppearanceToggle} />
         </header>
 

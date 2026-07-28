@@ -1,0 +1,176 @@
+.background {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.gridLayer {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--pattern-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--pattern-grid) 1px, transparent 1px);
+  background-size: 52px 52px;
+  mask-image: radial-gradient(circle at center, transparent 0 26%, black 62%);
+  opacity: var(--pattern-grid-opacity);
+}
+
+.motif {
+  position: absolute;
+  overflow: visible;
+  fill: none;
+  stroke: var(--pattern-line);
+  opacity: var(--pattern-opacity);
+  transform-origin: center;
+}
+
+.lineGroup {
+  fill: none;
+  stroke: inherit;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.motif circle,
+.motif rect {
+  fill: none;
+}
+
+.motifNorth {
+  top: 7%;
+  left: 6%;
+  width: 14rem;
+  animation: pattern-drift-a 42s ease-in-out infinite;
+}
+
+.motifEast {
+  top: 17%;
+  right: 6%;
+  width: 15rem;
+  animation: pattern-drift-b 56s ease-in-out infinite;
+}
+
+.motifWest {
+  bottom: 16%;
+  left: 10%;
+  width: 13rem;
+  animation: pattern-drift-c 48s ease-in-out infinite;
+}
+
+.motifSouth {
+  bottom: 8%;
+  right: 13%;
+  width: 15rem;
+  animation: pattern-drift-d 58s ease-in-out infinite;
+}
+
+.motifSwatches {
+  top: 58%;
+  right: 26%;
+  width: 10rem;
+  animation: pattern-drift-e 34s ease-in-out infinite;
+}
+
+.ambientNorth,
+.ambientSouth {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(48px);
+  opacity: var(--pattern-ambient-opacity);
+  background: radial-gradient(circle, var(--pattern-ambient) 0%, transparent 72%);
+}
+
+.ambientNorth {
+  top: -5%;
+  right: -6%;
+  width: 24rem;
+  height: 24rem;
+}
+
+.ambientSouth {
+  bottom: -8%;
+  left: -8%;
+  width: 22rem;
+  height: 22rem;
+}
+
+@keyframes pattern-drift-a {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(10px, -8px, 0) rotate(2deg); }
+}
+
+@keyframes pattern-drift-b {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(-12px, 10px, 0) rotate(-2deg); }
+}
+
+@keyframes pattern-drift-c {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(8px, 8px, 0) rotate(1.5deg); }
+}
+
+@keyframes pattern-drift-d {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50% { transform: translate3d(-10px, -6px, 0) rotate(-1.5deg); }
+}
+
+@keyframes pattern-drift-e {
+  0%, 100% { transform: translate3d(0, 0, 0); opacity: calc(var(--pattern-opacity) * 0.9); }
+  50% { transform: translate3d(6px, -4px, 0); opacity: var(--pattern-opacity); }
+}
+
+@media (max-width: 820px) {
+  .motifEast,
+  .motifSouth {
+    width: 12rem;
+  }
+
+  .motifNorth,
+  .motifWest {
+    width: 11rem;
+  }
+
+  .motifSwatches {
+    right: 10%;
+    width: 8rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .gridLayer {
+    background-size: 44px 44px;
+  }
+
+  .motifNorth {
+    top: 10%;
+    left: -2%;
+  }
+
+  .motifEast {
+    top: 12%;
+    right: -4%;
+  }
+
+  .motifWest {
+    bottom: 18%;
+    left: -6%;
+  }
+
+  .motifSouth {
+    bottom: 10%;
+    right: -2%;
+  }
+
+  .motifSwatches {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motif {
+    animation: none;
+  }
+}

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import AnalysisWorkspace from "../apps/web/src/app/analysis/analysis-workspace";
 import HomePage from "../apps/web/src/app/page";
 import NewRunSetup from "../apps/web/src/app/new-run-setup";
+import AnalysisPage from "../apps/web/src/app/analysis/page";
 import {
   APPEARANCE_STORAGE_KEY,
   readStoredAppearance,
@@ -160,10 +161,18 @@ describe("new run setup UI", () => {
   it("renders the ultra-minimal root interface on the root route", () => {
     const markup = renderToStaticMarkup(HomePage());
 
-    expect(markup).toContain("Wyndrom UI");
     expect(markup).toContain("Production URL");
     expect(markup).toContain("Figma Design System");
     expect(markup).toContain("Continue");
+    expect(markup).toContain('data-brand-logo="wyndrom"');
+  });
+
+  it("renders the official Wyndrom logo and removes the temporary text-only brand", () => {
+    const markup = renderToStaticMarkup(React.createElement(NewRunSetup));
+
+    expect(markup).toContain('/brand/wyndrom-mark.svg');
+    expect(markup).toContain('aria-label="Wyndrom home"');
+    expect(markup).not.toContain(">Wyndrom UI<");
   });
 
   it("removes the previous hero, workflow copy, and secondary actions from the initial screen", () => {
@@ -176,6 +185,14 @@ describe("new run setup UI", () => {
     );
     expect(markup).not.toContain("Open analysis workspace");
     expect(markup).not.toContain("Analyze &amp; Audit");
+  });
+
+  it("renders the decorative animated background on the root page only", () => {
+    const rootMarkup = renderToStaticMarkup(React.createElement(NewRunSetup));
+    const analysisMarkup = renderToStaticMarkup(AnalysisPage());
+
+    expect(rootMarkup).toContain('data-design-background="animated-pattern"');
+    expect(analysisMarkup).not.toContain('data-design-background="animated-pattern"');
   });
 
   it("keeps helper text hidden in the default state", () => {
@@ -274,5 +291,19 @@ describe("new run setup styling safeguards", () => {
     expect(stylesheet).toContain("width: 2.75rem;");
     expect(stylesheet).toContain("width: 100%;");
     expect(stylesheet).not.toContain("@keyframes action-reveal");
+  });
+
+  it("uses the animated background as a non-interactive layer", () => {
+    const backgroundStylesheet = readFileSync(
+      resolve(
+        process.cwd(),
+        "apps/web/src/app/animated-design-pattern-background.module.css"
+      ),
+      "utf8"
+    );
+
+    expect(backgroundStylesheet).toContain("pointer-events: none;");
+    expect(backgroundStylesheet).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(backgroundStylesheet).toContain("animation: none;");
   });
 });

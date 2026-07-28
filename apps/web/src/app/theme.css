@@ -16,6 +16,12 @@
   --shadow: 0 24px 60px rgba(18, 23, 34, 0.08);
   --shadow-soft: 0 10px 24px rgba(18, 23, 34, 0.06);
   --page-background: #f6f4f0;
+  --pattern-line: rgba(93, 104, 119, 0.065);
+  --pattern-grid: rgba(93, 104, 119, 0.03);
+  --pattern-opacity: 0.055;
+  --pattern-grid-opacity: 0.45;
+  --pattern-ambient: rgba(145, 158, 181, 0.22);
+  --pattern-ambient-opacity: 0.18;
   color-scheme: light;
 }
 
@@ -37,6 +43,12 @@
   --shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
   --shadow-soft: 0 10px 24px rgba(0, 0, 0, 0.2);
   --page-background: #10151c;
+  --pattern-line: rgba(156, 168, 188, 0.09);
+  --pattern-grid: rgba(156, 168, 188, 0.04);
+  --pattern-opacity: 0.075;
+  --pattern-grid-opacity: 0.52;
+  --pattern-ambient: rgba(98, 116, 150, 0.24);
+  --pattern-ambient-opacity: 0.24;
   color-scheme: dark;
 }
 
@@ -59,6 +71,12 @@
     --shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
     --shadow-soft: 0 10px 24px rgba(0, 0, 0, 0.2);
     --page-background: #10151c;
+    --pattern-line: rgba(156, 168, 188, 0.09);
+    --pattern-grid: rgba(156, 168, 188, 0.04);
+    --pattern-opacity: 0.075;
+    --pattern-grid-opacity: 0.52;
+    --pattern-ambient: rgba(98, 116, 150, 0.24);
+    --pattern-ambient-opacity: 0.24;
     color-scheme: dark;
   }
 }

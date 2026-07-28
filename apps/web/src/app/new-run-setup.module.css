@@ -1,4 +1,5 @@
 .page {
+  position: relative;
   min-height: 100vh;
   padding: 28px 24px 24px;
   color: var(--ink);
@@ -12,6 +13,8 @@
 }
 
 .shell {
+  position: relative;
+  z-index: 1;
   width: min(100%, 1160px);
   min-height: calc(100vh - 52px);
   margin: 0 auto;
@@ -28,11 +31,9 @@
 }
 
 .brand {
-  color: var(--ink);
-  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
-  font-size: 1.55rem;
-  font-weight: 600;
-  letter-spacing: -0.035em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .appearanceToggle {
@@ -43,7 +44,7 @@
   height: 2.75rem;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
   color: var(--ink);
   box-shadow: var(--shadow-soft);
   font: inherit;
@@ -125,7 +126,7 @@
   padding: 0 1.5rem;
   border: 1px solid var(--line-strong);
   border-radius: 20px;
-  background: var(--surface-strong);
+  background: color-mix(in srgb, var(--surface-strong) 94%, transparent);
   color: var(--ink);
   box-shadow: 0 8px 20px rgba(15, 23, 40, 0.04);
   font: inherit;
@@ -188,7 +189,7 @@
   min-height: 3.5rem;
   padding: 0 1.25rem;
   border: 0;
-  border-radius: 18px;
+  border-radius: 20px;
   background: var(--accent);
   color: var(--accent-ink);
   box-shadow: var(--shadow-soft);
