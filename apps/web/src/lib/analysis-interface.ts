@@ -3,7 +3,10 @@ import type {
   ClassifiedUiElementSnapshot,
   CapturedUiElementSnapshot,
   DashboardSnapshot,
+  DesignSystemComponentSetSnapshot,
+  DesignSystemComponentSnapshot,
   DesignSystemGapItemSnapshot,
+  DesignSystemSnapshot,
   PreflightCheck,
   ReviewQueueItemSnapshot,
   RealModePreflightReport
@@ -90,6 +93,14 @@ export type DesignSystemGapStatusFilter =
   | "rejected"
   | "deferred"
   | "resolved";
+export type DesignSystemDiscoveryPublicationFilter =
+  | "all"
+  | "published"
+  | "local_only";
+export type DesignSystemDiscoveryItemTypeFilter =
+  | "all"
+  | "component"
+  | "component_set";
 
 export interface CapturedUiExplorerFilters {
   searchQuery: string;
@@ -133,11 +144,22 @@ export interface DesignSystemGapExplorerFilters {
   hasCandidateOnly: boolean;
 }
 
+export interface DesignSystemExplorerFilters {
+  searchQuery: string;
+  itemType: DesignSystemDiscoveryItemTypeFilter;
+  publication: DesignSystemDiscoveryPublicationFilter;
+  hasVariantsOnly: boolean;
+  hasTextPropertiesOnly: boolean;
+  hasNestedInstancesOnly: boolean;
+}
+
 type CapturedUiElement = CapturedUiElementSnapshot;
 type ClassifiedUiElement = ClassifiedUiElementSnapshot;
 type ComponentMatchResult = ComponentMatchResultSnapshot;
 type ReviewQueueItem = ReviewQueueItemSnapshot;
 type DesignSystemGapItem = DesignSystemGapItemSnapshot;
+type DesignSystemComponent = DesignSystemComponentSnapshot;
+type DesignSystemComponentSet = DesignSystemComponentSetSnapshot;
 
 export interface AnalysisRunSuccess {
   ok: true;
@@ -164,6 +186,7 @@ export const ANALYSIS_STAGE_ORDER = [
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
+  "DESIGN_SYSTEM_DISCOVERY",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -176,6 +199,8 @@ const STAGE_DESCRIPTIONS: Record<(typeof ANALYSIS_STAGE_ORDER)[number], string> 
   PRODUCTION_CAPTURE: "Captures the configured production interface safely.",
   PAGE_STRUCTURE_UNDERSTANDING:
     "Builds a deterministic page structure artifact from the capture.",
+  DESIGN_SYSTEM_DISCOVERY:
+    "Discovers reusable Figma assets and builds the Design System artifact.",
   UI_NORMALIZATION: "Converts captured structure into normalized UI evidence.",
   UI_CLASSIFICATION: "Classifies interface elements into known UI types.",
   FIGMA_CATALOG_LOADING: "Loads the design-system catalog from the configured source.",
@@ -527,6 +552,186 @@ export const getCapturedUiElementById = (
   }
 
   return elements.find((element) => element.id === capturedElementId) ?? null;
+};
+
+export const getDesignSystemSnapshot = (
+  snapshot: DashboardSnapshot | null
+): DesignSystemSnapshot | null => snapshot?.designSystem ?? null;
+
+export const getDesignSystemPublicationStatusLabel = (
+  value: string
+): string => {
+  switch (value) {
+    case "PUBLISHED":
+      return "Published";
+    case "LOCAL_ONLY":
+      return "Local only";
+    case "UNKNOWN":
+      return "Unknown";
+    case "PUBLISHED_READY":
+      return "Published ready";
+    case "PARTIALLY_PUBLISHED":
+      return "Partially published";
+    case "NO_REUSABLE_COMPONENTS":
+      return "No reusable components";
+    case "ACCESS_UNKNOWN":
+      return "Access unknown";
+    default:
+      return value
+        .split(/[_\s-]+/g)
+        .filter((part) => part.length > 0)
+        .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`)
+        .join(" ");
+  }
+};
+
+export const getDesignSystemComponents = (
+  snapshot: DashboardSnapshot | null
+): DesignSystemComponent[] => snapshot?.designSystem?.components ?? [];
+
+export const getDesignSystemComponentSets = (
+  snapshot: DashboardSnapshot | null
+): DesignSystemComponentSet[] => snapshot?.designSystem?.componentSets ?? [];
+
+export const filterDesignSystemComponents = (
+  components: DesignSystemComponent[],
+  filters: DesignSystemExplorerFilters
+): DesignSystemComponent[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+
+  return components.filter((component) => {
+    if (filters.itemType === "component_set") {
+      return false;
+    }
+
+    if (
+      filters.publication === "published" &&
+      component.publicationStatus !== "PUBLISHED"
+    ) {
+      return false;
+    }
+
+    if (
+      filters.publication === "local_only" &&
+      component.publicationStatus !== "LOCAL_ONLY"
+    ) {
+      return false;
+    }
+
+    if (filters.hasVariantsOnly && Object.keys(component.variantProperties).length === 0) {
+      return false;
+    }
+
+    if (
+      filters.hasTextPropertiesOnly &&
+      !component.propertyDefinitions.some((property) => property.type === "TEXT")
+    ) {
+      return false;
+    }
+
+    if (filters.hasNestedInstancesOnly && component.nestedInstances.length === 0) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    return component.searchableText.toLowerCase().includes(normalizedQuery);
+  });
+};
+
+export const filterDesignSystemComponentSets = (
+  componentSets: DesignSystemComponentSet[],
+  filters: DesignSystemExplorerFilters
+): DesignSystemComponentSet[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+
+  return componentSets.filter((componentSet) => {
+    if (filters.itemType === "component") {
+      return false;
+    }
+
+    if (
+      filters.publication === "published" &&
+      componentSet.publicationStatus !== "PUBLISHED"
+    ) {
+      return false;
+    }
+
+    if (
+      filters.publication === "local_only" &&
+      componentSet.publicationStatus !== "LOCAL_ONLY"
+    ) {
+      return false;
+    }
+
+    if (filters.hasVariantsOnly && componentSet.variantAxes.length === 0) {
+      return false;
+    }
+
+    if (
+      filters.hasTextPropertiesOnly &&
+      !componentSet.propertyDefinitions.some((property) => property.type === "TEXT")
+    ) {
+      return false;
+    }
+
+    if (filters.hasNestedInstancesOnly) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    return [
+      componentSet.id,
+      componentSet.name,
+      componentSet.componentSetKey,
+      ...componentSet.variantAxes.flatMap((axis) => [axis.name, ...axis.options])
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase()
+      .includes(normalizedQuery);
+  });
+};
+
+export const getSelectedDesignSystemComponent = (
+  components: DesignSystemComponent[],
+  selectedComponentId: string | null
+): DesignSystemComponent | null => {
+  if (components.length === 0) {
+    return null;
+  }
+
+  if (selectedComponentId) {
+    const matched = components.find((component) => component.id === selectedComponentId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return components[0] ?? null;
+};
+
+export const getSelectedDesignSystemComponentSet = (
+  componentSets: DesignSystemComponentSet[],
+  selectedComponentSetId: string | null
+): DesignSystemComponentSet | null => {
+  if (componentSets.length === 0) {
+    return null;
+  }
+
+  if (selectedComponentSetId) {
+    const matched = componentSets.find((componentSet) => componentSet.id === selectedComponentSetId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return componentSets[0] ?? null;
 };
 
 export const getClassifiedUiElements = (

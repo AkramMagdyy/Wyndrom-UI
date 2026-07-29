@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -2016,6 +2016,13 @@ export const FigmaTextSummarySchema = z.object({
   variableBindingIds: z.array(z.string()).default([])
 });
 
+export const FigmaTextSlotSchema = z.object({
+  nodeId: z.string().min(1),
+  name: z.string().min(1),
+  defaultText: z.string().optional(),
+  propertyReference: z.string().optional()
+});
+
 export const FigmaVisualSignatureSchema = z.object({
   width: z.number().optional(),
   height: z.number().optional(),
@@ -2071,6 +2078,7 @@ export const FigmaComponentDefinitionSchema = z.object({
   structuralFingerprint: z.string().min(1),
   visualSignature: FigmaVisualSignatureSchema,
   textSummary: FigmaTextSummarySchema,
+  textSlots: z.array(FigmaTextSlotSchema).default([]),
   warnings: z.array(z.string()).default([]),
   nodeReference: FigmaNodeReferenceSchema
 });
@@ -2249,6 +2257,233 @@ export const FigmaCatalogScanResultSchema = z.object({
   failedStages: z.array(FigmaCatalogStageFailureSchema).default([]),
   startedAt: z.string().datetime(),
   completedAt: z.string().datetime().optional()
+});
+
+export const DesignSystemLibraryStatusSchema = z.enum([
+  "PUBLISHED_READY",
+  "PARTIALLY_PUBLISHED",
+  "LOCAL_ONLY",
+  "NO_REUSABLE_COMPONENTS",
+  "ACCESS_UNKNOWN"
+]);
+
+export const DesignSystemPublicationStatusSchema = z.enum([
+  "PUBLISHED",
+  "LOCAL_ONLY",
+  "UNKNOWN"
+]);
+
+export const DesignSystemVariantAxisSchema = z.object({
+  name: z.string().min(1),
+  options: z.array(z.string()).default([]),
+  originalOptions: z.array(z.string()).default([])
+});
+
+export const DesignSystemPropertyPreferredValueSchema = z.object({
+  componentKey: z.string().optional(),
+  componentName: z.string().optional()
+});
+
+export const DesignSystemPropertyDefinitionSchema = z.object({
+  name: z.string().min(1),
+  type: z.enum(["VARIANT", "TEXT", "BOOLEAN", "INSTANCE_SWAP", "UNKNOWN"]),
+  defaultValue: z.union([z.string(), z.boolean()]).optional(),
+  options: z.array(z.string()).default([]),
+  preferredValues: z.array(DesignSystemPropertyPreferredValueSchema).default([])
+});
+
+export const DesignSystemTextSlotSchema = z.object({
+  nodeId: z.string().min(1),
+  name: z.string().min(1),
+  defaultText: z.string().optional(),
+  propertyReference: z.string().optional()
+});
+
+export const DesignSystemNestedInstanceReferenceSchema = z.object({
+  nodeId: z.string().min(1),
+  name: z.string().min(1),
+  componentKey: z.string().optional(),
+  componentName: z.string().optional(),
+  propertyReference: z.string().optional()
+});
+
+export const DesignSystemPageRecordSchema = z.object({
+  id: StableIdSchema,
+  figmaPageId: z.string().min(1),
+  name: z.string().min(1),
+  componentCount: z.number().int().nonnegative(),
+  componentSetCount: z.number().int().nonnegative(),
+  includedInDiscovery: z.boolean().default(true)
+});
+
+export const DesignSystemComponentRecordSchema = z.object({
+  id: StableIdSchema,
+  nodeId: z.string().min(1),
+  componentKey: z.string().optional(),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  pageId: StableIdSchema.optional(),
+  pageName: z.string().optional(),
+  componentSetId: StableIdSchema.optional(),
+  componentSetKey: z.string().optional(),
+  componentSetName: z.string().optional(),
+  publicationStatus: DesignSystemPublicationStatusSchema,
+  variantProperties: z.record(z.string(), z.string()).default({}),
+  propertyDefinitions: z.array(DesignSystemPropertyDefinitionSchema).default([]),
+  geometry: z
+    .object({
+      width: z.number().nonnegative(),
+      height: z.number().nonnegative()
+    })
+    .optional(),
+  layout: z
+    .object({
+      mode: z.enum(["HORIZONTAL", "VERTICAL", "GRID", "FREE", "NONE"]).optional(),
+      primaryAxisSizing: z.string().optional(),
+      counterAxisSizing: z.string().optional(),
+      itemSpacing: z.number().optional(),
+      paddingTop: z.number().optional(),
+      paddingRight: z.number().optional(),
+      paddingBottom: z.number().optional(),
+      paddingLeft: z.number().optional()
+    })
+    .optional(),
+  textSlots: z.array(DesignSystemTextSlotSchema).default([]),
+  nestedInstances: z.array(DesignSystemNestedInstanceReferenceSchema).default([]),
+  styleReferences: z.array(z.string()).default([]),
+  variableReferences: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+  searchableText: z.string().min(1)
+});
+
+export const DesignSystemComponentSetRecordSchema = z.object({
+  id: StableIdSchema,
+  nodeId: z.string().min(1),
+  componentSetKey: z.string().optional(),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  pageId: StableIdSchema.optional(),
+  pageName: z.string().optional(),
+  publicationStatus: DesignSystemPublicationStatusSchema,
+  variantAxes: z.array(DesignSystemVariantAxisSchema).default([]),
+  propertyDefinitions: z.array(DesignSystemPropertyDefinitionSchema).default([]),
+  componentIds: z.array(StableIdSchema).default([]),
+  componentKeys: z.array(z.string()).default([]),
+  defaultVariantId: StableIdSchema.optional(),
+  defaultVariantKey: z.string().optional(),
+  warnings: z.array(z.string()).default([])
+});
+
+export const DesignSystemVariableCollectionRecordSchema = z.object({
+  id: StableIdSchema,
+  figmaCollectionId: z.string().min(1),
+  key: z.string().optional(),
+  name: z.string().min(1),
+  modes: z.array(
+    z.object({
+      modeId: z.string().min(1),
+      name: z.string().min(1)
+    })
+  ),
+  defaultModeId: z.string().optional()
+});
+
+export const DesignSystemVariableRecordSchema = z.object({
+  id: StableIdSchema,
+  figmaVariableId: z.string().min(1),
+  key: z.string().optional(),
+  name: z.string().min(1),
+  collectionId: StableIdSchema,
+  resolvedType: z.enum(["COLOR", "FLOAT", "STRING", "BOOLEAN", "UNKNOWN"]),
+  scopes: z.array(z.string()).default([]),
+  valuesByMode: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).default({})
+});
+
+export const DesignSystemStyleRecordSchema = z.object({
+  id: StableIdSchema,
+  figmaStyleId: z.string().min(1),
+  key: z.string().optional(),
+  nodeId: z.string().optional(),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  styleType: z.enum(["PAINT", "TEXT", "EFFECT", "GRID", "UNKNOWN"]),
+  publicationStatus: DesignSystemPublicationStatusSchema
+});
+
+export const DesignSystemDiscoverySummarySchema = z.object({
+  pages: z.number().int().nonnegative(),
+  totalComponents: z.number().int().nonnegative(),
+  publishedComponents: z.number().int().nonnegative(),
+  localOnlyComponents: z.number().int().nonnegative(),
+  totalComponentSets: z.number().int().nonnegative(),
+  publishedComponentSets: z.number().int().nonnegative(),
+  totalVariantAxes: z.number().int().nonnegative(),
+  totalVariantOptions: z.number().int().nonnegative(),
+  totalComponentProperties: z.number().int().nonnegative(),
+  totalVariables: z.number().int().nonnegative(),
+  totalVariableCollections: z.number().int().nonnegative(),
+  totalStyles: z.number().int().nonnegative(),
+  componentsWithTextSlots: z.number().int().nonnegative(),
+  componentsWithNestedInstances: z.number().int().nonnegative(),
+  duplicateKeysRemoved: z.number().int().nonnegative(),
+  malformedVariants: z.number().int().nonnegative(),
+  truncated: z.boolean().default(false)
+});
+
+export const DesignSystemDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  stage: z.enum([
+    "VALIDATION",
+    "AUTHENTICATION",
+    "FILE_METADATA",
+    "COMPONENTS",
+    "COMPONENT_SETS",
+    "DETAILS",
+    "VARIABLES",
+    "STYLES",
+    "NORMALIZATION"
+  ]),
+  message: z.string().min(1),
+  retryable: z.boolean().default(false),
+  suggestedAction: z.string().optional(),
+  safeContext: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .default({})
+});
+
+export const DesignSystemDiscoveryArtifactSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  version: z.literal("1"),
+  runId: StableIdSchema,
+  generatedAt: z.string().datetime(),
+  source: z.object({
+    fileKey: z.string().min(1),
+    fileName: z.string().min(1),
+    normalizedUrl: z.url(),
+    lastModified: z.string().datetime().optional(),
+    version: z.string().optional()
+  }),
+  library: z.object({
+    status: DesignSystemLibraryStatusSchema,
+    crossFileInstanceReady: z.boolean().default(false),
+    publishedComponents: z.number().int().nonnegative(),
+    publishedComponentSets: z.number().int().nonnegative(),
+    localOnlyComponents: z.number().int().nonnegative(),
+    explanation: z.string().min(1)
+  }),
+  pages: z.array(DesignSystemPageRecordSchema).default([]),
+  components: z.array(DesignSystemComponentRecordSchema).default([]),
+  componentSets: z.array(DesignSystemComponentSetRecordSchema).default([]),
+  variables: z.array(DesignSystemVariableRecordSchema).default([]),
+  variableCollections: z.array(DesignSystemVariableCollectionRecordSchema).default([]),
+  styles: z.array(DesignSystemStyleRecordSchema).default([]),
+  summary: DesignSystemDiscoverySummarySchema,
+  diagnostics: z.array(DesignSystemDiagnosticSchema).default([]),
+  sourceCatalogId: StableIdSchema.optional(),
+  sourceScanId: StableIdSchema.optional(),
+  sourceAuditId: StableIdSchema.optional()
 });
 
 export const FigmaCatalogSearchQuerySchema = z.object({
@@ -2674,6 +2909,7 @@ export const AnalysisRunStageTypeSchema = z.enum([
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
+  "DESIGN_SYSTEM_DISCOVERY",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -2712,6 +2948,7 @@ export const AnalysisRunArtifactReferenceSchema = z.object({
     "RAW_CAPTURE_JSON",
     "HTML_SNAPSHOT",
     "PAGE_STRUCTURE_ARTIFACT",
+    "DESIGN_SYSTEM_DISCOVERY_ARTIFACT",
     "NORMALIZED_UI_TREE",
     "CLASSIFICATION_RESULT",
     "MATCHING_RESULT",
@@ -2812,7 +3049,7 @@ export const AnalysisRunProgressSchema = z.object({
   status: AnalysisRunStatusSchema,
   currentStage: AnalysisRunStageTypeSchema.optional(),
   completedStageCount: z.number().int().nonnegative().default(0),
-  totalStageCount: z.number().int().positive().default(8),
+  totalStageCount: z.number().int().positive().default(9),
   warningCount: z.number().int().nonnegative().default(0),
   blockingIssueCount: z.number().int().nonnegative().default(0),
   reviewItemCount: z.number().int().nonnegative().default(0),
@@ -2933,6 +3170,7 @@ export const AnalysisRunSchema = z.object({
   requestCorrelationId: z.string().min(1).optional(),
   captureId: StableIdSchema.optional(),
   structureId: StableIdSchema.optional(),
+  designSystemId: StableIdSchema.optional(),
   normalizationId: StableIdSchema.optional(),
   classificationId: StableIdSchema.optional(),
   catalogId: StableIdSchema.optional(),
@@ -3118,6 +3356,8 @@ export type UIClassificationGroup = z.infer<typeof UIClassificationGroupSchema>;
 export type FigmaCatalogScanRequest = z.infer<typeof FigmaCatalogScanRequestSchema>;
 export type FigmaCatalogScanResult = z.infer<typeof FigmaCatalogScanResultSchema>;
 export type FigmaCatalogAuditSummary = z.infer<typeof FigmaCatalogAuditSummarySchema>;
+export type DesignSystemDiscoveryArtifact = z.infer<typeof DesignSystemDiscoveryArtifactSchema>;
+export type DesignSystemDiagnostic = z.infer<typeof DesignSystemDiagnosticSchema>;
 export type FigmaCatalogSearchQuery = z.infer<typeof FigmaCatalogSearchQuerySchema>;
 export type FigmaCatalogSearchResult = z.infer<typeof FigmaCatalogSearchResultSchema>;
 export type FigmaDesignSystemCatalog = z.infer<typeof FigmaDesignSystemCatalogSchema>;

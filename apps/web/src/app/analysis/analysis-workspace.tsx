@@ -8,10 +8,16 @@ import {
   buildRealModeRequestPath,
   canRunAnalysis,
   filterDesignSystemGapItems,
+  filterDesignSystemComponents,
+  filterDesignSystemComponentSets,
   filterComponentMatchResults,
   filterClassifiedUiElements,
   filterCapturedUiElements,
   filterReviewQueueItems,
+  getDesignSystemComponents,
+  getDesignSystemComponentSets,
+  getDesignSystemPublicationStatusLabel,
+  getDesignSystemSnapshot,
   getCapturedUiElementById,
   getDesignSystemGapForCapturedElement,
   getDesignSystemGapForClassification,
@@ -36,6 +42,8 @@ import {
   getAnalysisSourceSummary,
   getSelectedReviewQueueItem,
   getSelectedComponentMatchResult,
+  getSelectedDesignSystemComponent,
+  getSelectedDesignSystemComponentSet,
   getSelectedClassifiedUiElement,
   getSelectedCapturedUiElement,
   getStageViewModels,
@@ -46,6 +54,8 @@ import {
   type ClassificationConfidenceFilter,
   type ComponentMatchTypeFilter,
   type CapturedUiVisibilityFilter,
+  type DesignSystemDiscoveryItemTypeFilter,
+  type DesignSystemDiscoveryPublicationFilter,
   type DesignSystemGapStatusFilter,
   type DesignSystemGapTypeFilter,
   type ReviewQueuePriorityFilter,
@@ -64,6 +74,7 @@ type ResultTab =
   | "overview"
   | "captured-ui"
   | "page-structure"
+  | "design-system"
   | "classification"
   | "component-matches"
   | "review-queue"
@@ -74,6 +85,7 @@ const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "captured-ui", label: "Captured UI" },
   { id: "page-structure", label: "Page Structure" },
+  { id: "design-system", label: "Design System" },
   { id: "classification", label: "Classification" },
   { id: "component-matches", label: "Component Matches" },
   { id: "review-queue", label: "Review Queue" },
@@ -302,6 +314,21 @@ export default function AnalysisWorkspace(props: {
   const [expandedPageStructureNodeIds, setExpandedPageStructureNodeIds] = useState<
     Set<string>
   >(new Set());
+  const [designSystemSearchQuery, setDesignSystemSearchQuery] = useState("");
+  const [designSystemItemType, setDesignSystemItemType] =
+    useState<DesignSystemDiscoveryItemTypeFilter>("all");
+  const [designSystemPublication, setDesignSystemPublication] =
+    useState<DesignSystemDiscoveryPublicationFilter>("all");
+  const [designSystemHasVariantsOnly, setDesignSystemHasVariantsOnly] = useState(false);
+  const [designSystemHasTextPropertiesOnly, setDesignSystemHasTextPropertiesOnly] =
+    useState(false);
+  const [designSystemHasNestedInstancesOnly, setDesignSystemHasNestedInstancesOnly] =
+    useState(false);
+  const [selectedDesignSystemComponentId, setSelectedDesignSystemComponentId] = useState<
+    string | null
+  >(null);
+  const [selectedDesignSystemComponentSetId, setSelectedDesignSystemComponentSetId] =
+    useState<string | null>(null);
   const [classificationSearchQuery, setClassificationSearchQuery] = useState(
     props.initialClassificationSearchQuery ?? ""
   );
@@ -568,6 +595,12 @@ export default function AnalysisWorkspace(props: {
         setSelectedComponentMatchId(
           result.snapshot.componentMatchResults?.[0]?.id ?? null
         );
+        setSelectedDesignSystemComponentId(
+          result.snapshot.designSystem?.components?.[0]?.id ?? null
+        );
+        setSelectedDesignSystemComponentSetId(
+          result.snapshot.designSystem?.componentSets?.[0]?.id ?? null
+        );
         setSelectedReviewQueueItemId(
           result.snapshot.reviewQueueItems?.[0]?.id ?? null
         );
@@ -612,7 +645,10 @@ export default function AnalysisWorkspace(props: {
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
   const captureOverview = snapshot?.captureOverview;
   const pageStructure = snapshot?.pageStructure;
+  const designSystem = getDesignSystemSnapshot(snapshot);
   const capturedUiElements = getCapturedUiElements(snapshot);
+  const designSystemComponents = getDesignSystemComponents(snapshot);
+  const designSystemComponentSets = getDesignSystemComponentSets(snapshot);
   const classifiedUiElements = getClassifiedUiElements(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
   const reviewQueueItems = getReviewQueueItems(snapshot);
@@ -685,6 +721,28 @@ export default function AnalysisWorkspace(props: {
       hasCandidateOnly: designSystemGapHasCandidateOnly
     }
   );
+  const filteredDesignSystemComponents = filterDesignSystemComponents(
+    designSystemComponents,
+    {
+      searchQuery: designSystemSearchQuery,
+      itemType: designSystemItemType,
+      publication: designSystemPublication,
+      hasVariantsOnly: designSystemHasVariantsOnly,
+      hasTextPropertiesOnly: designSystemHasTextPropertiesOnly,
+      hasNestedInstancesOnly: designSystemHasNestedInstancesOnly
+    }
+  );
+  const filteredDesignSystemComponentSets = filterDesignSystemComponentSets(
+    designSystemComponentSets,
+    {
+      searchQuery: designSystemSearchQuery,
+      itemType: designSystemItemType,
+      publication: designSystemPublication,
+      hasVariantsOnly: designSystemHasVariantsOnly,
+      hasTextPropertiesOnly: designSystemHasTextPropertiesOnly,
+      hasNestedInstancesOnly: designSystemHasNestedInstancesOnly
+    }
+  );
   const selectedCapturedUiElement = getSelectedCapturedUiElement(
     filteredCapturedUiElements,
     selectedCapturedUiElementId
@@ -720,6 +778,14 @@ export default function AnalysisWorkspace(props: {
   const selectedCapturedElementGap = getDesignSystemGapForCapturedElement(
     designSystemGapItems,
     selectedCapturedUiElement?.id ?? null
+  );
+  const selectedDesignSystemComponent = getSelectedDesignSystemComponent(
+    filteredDesignSystemComponents,
+    selectedDesignSystemComponentId
+  );
+  const selectedDesignSystemComponentSet = getSelectedDesignSystemComponentSet(
+    filteredDesignSystemComponentSets,
+    selectedDesignSystemComponentSetId
   );
   const captureFailureStage = snapshot?.stageStatuses.find(
     (stage) => stage.stage === "PRODUCTION_CAPTURE" && stage.failure
@@ -2423,6 +2489,534 @@ export default function AnalysisWorkspace(props: {
                             )}
                           </aside>
                         </div>
+                      </>
+                    )}
+                  </>
+                ) : null}
+
+                {selectedTab === "design-system" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Design System</h3>
+                    <p className={styles.tabText}>
+                      Inspect the safe Phase 3 discovery artifact for reusable Figma
+                      components, component sets, variables, styles, and publication
+                      readiness.
+                    </p>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the Design System explorer.
+                        </p>
+                      </div>
+                    ) : !designSystem ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Design System discovery is not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          Older or partial responses stay backward compatible and keep
+                          this tab in a safe empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.summaryGrid}>
+                          <article className={styles.summaryCard}>
+                            <h4 className={styles.summaryTitle}>Discovery summary</h4>
+                            <div className={styles.capturedUiDefinitionGrid}>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>File name</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.source.fileName}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Library status</span>
+                                <p className={styles.definitionValue}>
+                                  {getDesignSystemPublicationStatusLabel(
+                                    designSystem.library.status
+                                  )}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>
+                                  Cross-file instance readiness
+                                </span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.library.crossFileInstanceReady
+                                    ? "Ready"
+                                    : "Not ready"}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Pages</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.pages}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Components</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.totalComponents}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>
+                                  Published components
+                                </span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.publishedComponents}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>
+                                  Local-only components
+                                </span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.localOnlyComponents}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Component sets</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.totalComponentSets}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Variant axes</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.totalVariantAxes}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>
+                                  Component properties
+                                </span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.totalComponentProperties}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Variables</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.totalVariables}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Styles</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.totalStyles}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Truncated</span>
+                                <p className={styles.definitionValue}>
+                                  {designSystem.summary.truncated ? "Yes" : "No"}
+                                </p>
+                              </div>
+                            </div>
+                            <p className={styles.detailCopy}>
+                              {designSystem.library.explanation}
+                            </p>
+                            <div className={styles.inlineList}>
+                              {designSystem.diagnostics.map((diagnostic) => (
+                                <span key={diagnostic.code} className={styles.tag}>
+                                  {diagnostic.code}
+                                </span>
+                              ))}
+                            </div>
+                          </article>
+                        </div>
+
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={designSystemSearchQuery}
+                              onChange={(event) =>
+                                setDesignSystemSearchQuery(event.target.value)
+                              }
+                              placeholder="Search component, set, page, or variant"
+                              className={styles.capturedUiInput}
+                              aria-label="Search design system components"
+                            />
+                          </label>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Type</span>
+                            <select
+                              value={designSystemItemType}
+                              onChange={(event) =>
+                                setDesignSystemItemType(
+                                  event.target.value as DesignSystemDiscoveryItemTypeFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter design system items by type"
+                            >
+                              <option value="all">Components and sets</option>
+                              <option value="component">Components only</option>
+                              <option value="component_set">Component sets only</option>
+                            </select>
+                          </label>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Publication</span>
+                            <select
+                              value={designSystemPublication}
+                              onChange={(event) =>
+                                setDesignSystemPublication(
+                                  event.target.value as DesignSystemDiscoveryPublicationFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter design system items by publication status"
+                            >
+                              <option value="all">All publication states</option>
+                              <option value="published">Published only</option>
+                              <option value="local_only">Local only</option>
+                            </select>
+                          </label>
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Flags</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={designSystemHasVariantsOnly}
+                                onChange={(event) =>
+                                  setDesignSystemHasVariantsOnly(event.target.checked)
+                                }
+                                aria-label="Show only design system items with variants"
+                              />
+                              Has variants
+                            </span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={designSystemHasTextPropertiesOnly}
+                                onChange={(event) =>
+                                  setDesignSystemHasTextPropertiesOnly(event.target.checked)
+                                }
+                                aria-label="Show only design system items with text properties"
+                              />
+                              Has text properties
+                            </span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={designSystemHasNestedInstancesOnly}
+                                onChange={(event) =>
+                                  setDesignSystemHasNestedInstancesOnly(event.target.checked)
+                                }
+                                aria-label="Show only design system items with nested instances"
+                              />
+                              Has nested instances
+                            </span>
+                          </label>
+                        </div>
+
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Components: {filteredDesignSystemComponents.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Component sets: {filteredDesignSystemComponentSets.length}
+                          </span>
+                          <span className={styles.tag}>
+                            Pages: {designSystem.pages.length}
+                          </span>
+                        </div>
+
+                        {filteredDesignSystemComponents.length > 0 ||
+                        filteredDesignSystemComponentSets.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredDesignSystemComponents.map((component) => (
+                                <button
+                                  key={component.id}
+                                  type="button"
+                                  className={`${styles.capturedUiCard} ${
+                                    selectedDesignSystemComponent?.id === component.id
+                                      ? styles.capturedUiCardSelected
+                                      : ""
+                                  }`}
+                                  onClick={() => setSelectedDesignSystemComponentId(component.id)}
+                                  aria-pressed={selectedDesignSystemComponent?.id === component.id}
+                                  aria-label={`Select design system component ${component.name}`}
+                                >
+                                  <div className={styles.capturedUiCardHeader}>
+                                    <div>
+                                      <h4 className={styles.detailTitle}>{component.name}</h4>
+                                      <p className={styles.detailCopy}>
+                                        {component.componentSetName ?? "Standalone component"}
+                                      </p>
+                                    </div>
+                                    <span className={`${styles.statusChip} ${styles.statusCompleted}`}>
+                                      {getDesignSystemPublicationStatusLabel(
+                                        component.publicationStatus
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiMeta}>
+                                    <span>
+                                      Key: {component.componentKeyAvailable ? "Available" : "Missing"}
+                                    </span>
+                                    <span>
+                                      Variants: {Object.keys(component.variantProperties).length}
+                                    </span>
+                                    <span>
+                                      Properties: {component.propertyDefinitions.length}
+                                    </span>
+                                    <span>Page: {component.pageName ?? "Unknown"}</span>
+                                  </div>
+                                  <p className={styles.capturedUiPreview}>
+                                    {component.description ?? component.searchableText}
+                                  </p>
+                                </button>
+                              ))}
+
+                              {filteredDesignSystemComponentSets.map((componentSet) => (
+                                <button
+                                  key={componentSet.id}
+                                  type="button"
+                                  className={`${styles.capturedUiCard} ${
+                                    selectedDesignSystemComponentSet?.id === componentSet.id
+                                      ? styles.capturedUiCardSelected
+                                      : ""
+                                  }`}
+                                  onClick={() => setSelectedDesignSystemComponentSetId(componentSet.id)}
+                                  aria-pressed={selectedDesignSystemComponentSet?.id === componentSet.id}
+                                  aria-label={`Select design system component set ${componentSet.name}`}
+                                >
+                                  <div className={styles.capturedUiCardHeader}>
+                                    <div>
+                                      <h4 className={styles.detailTitle}>{componentSet.name}</h4>
+                                      <p className={styles.detailCopy}>Component set</p>
+                                    </div>
+                                    <span className={`${styles.statusChip} ${styles.statusRunning}`}>
+                                      {getDesignSystemPublicationStatusLabel(
+                                        componentSet.publicationStatus
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiMeta}>
+                                    <span>Variant axes: {componentSet.variantAxes.length}</span>
+                                    <span>Components: {componentSet.componentIds.length}</span>
+                                    <span>
+                                      Key: {componentSet.componentSetKey ? "Available" : "Missing"}
+                                    </span>
+                                  </div>
+                                  <p className={styles.capturedUiPreview}>
+                                    {componentSet.variantAxes.length > 0
+                                      ? componentSet.variantAxes
+                                          .map((axis) => `${axis.name}: ${axis.options.join(", ")}`)
+                                          .join(" | ")
+                                      : "No variant axes detected."}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected design system details"
+                            >
+                              {selectedDesignSystemComponent ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>Component inspector</h4>
+                                    <span className={styles.tag}>
+                                      {getDesignSystemPublicationStatusLabel(
+                                        selectedDesignSystemComponent.publicationStatus
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Discovery ID</span>
+                                      <p className={styles.definitionValue}>{selectedDesignSystemComponent.id}</p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Figma node ID</span>
+                                      <p className={styles.definitionValue}>{selectedDesignSystemComponent.nodeId}</p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component key</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.componentKey ?? "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Name</span>
+                                      <p className={styles.definitionValue}>{selectedDesignSystemComponent.name}</p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Description</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.description ?? "Not provided"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Page</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.pageName ?? "Unknown"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component set</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.componentSetName ?? "Standalone component"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Variant properties</span>
+                                      <p className={styles.definitionValue}>
+                                        {Object.keys(selectedDesignSystemComponent.variantProperties).length > 0
+                                          ? Object.entries(selectedDesignSystemComponent.variantProperties)
+                                              .map(([key, value]) => `${key}: ${value}`)
+                                              .join(", ")
+                                          : "No variant properties"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Property definitions</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.propertyDefinitions.length > 0
+                                          ? selectedDesignSystemComponent.propertyDefinitions
+                                              .map((property) => `${property.name} (${property.type})`)
+                                              .join(", ")
+                                          : "No property definitions"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Text slots</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.textSlots.length > 0
+                                          ? selectedDesignSystemComponent.textSlots
+                                              .map((slot) => slot.name)
+                                              .join(", ")
+                                          : "No text slots"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Nested instances</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.nestedInstances.length > 0
+                                          ? selectedDesignSystemComponent.nestedInstances
+                                              .map((instance) => instance.name)
+                                              .join(", ")
+                                          : "No nested instances"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Layout metadata</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.layout
+                                          ? `${selectedDesignSystemComponent.layout.mode ?? "Unknown"} · spacing ${selectedDesignSystemComponent.layout.itemSpacing ?? 0}`
+                                          : "No layout metadata"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Variable references</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.variableReferences.length > 0
+                                          ? selectedDesignSystemComponent.variableReferences.join(", ")
+                                          : "No variable references"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Style references</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponent.styleReferences.length > 0
+                                          ? selectedDesignSystemComponent.styleReferences.join(", ")
+                                          : "No style references"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : selectedDesignSystemComponentSet ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>Component set inspector</h4>
+                                    <span className={styles.tag}>
+                                      {getDesignSystemPublicationStatusLabel(
+                                        selectedDesignSystemComponentSet.publicationStatus
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Discovery ID</span>
+                                      <p className={styles.definitionValue}>{selectedDesignSystemComponentSet.id}</p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Figma node ID</span>
+                                      <p className={styles.definitionValue}>{selectedDesignSystemComponentSet.nodeId}</p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component-set key</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponentSet.componentSetKey ?? "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Name</span>
+                                      <p className={styles.definitionValue}>{selectedDesignSystemComponentSet.name}</p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Variant axes</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponentSet.variantAxes.length > 0
+                                          ? selectedDesignSystemComponentSet.variantAxes
+                                              .map((axis) => `${axis.name}: ${axis.options.join(", ")}`)
+                                              .join(" | ")
+                                          : "No variant axes"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Property definitions</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponentSet.propertyDefinitions.length > 0
+                                          ? selectedDesignSystemComponentSet.propertyDefinitions
+                                              .map((property) => `${property.name} (${property.type})`)
+                                              .join(", ")
+                                          : "No property definitions"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component count</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponentSet.componentIds.length}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Default variant</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDesignSystemComponentSet.defaultVariantId ?? "Not detected"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>No Design System item selected.</h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a component or component set to inspect its safe details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No Design System items match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more discovered items.
+                            </p>
+                          </div>
+                        )}
                       </>
                     )}
                   </>

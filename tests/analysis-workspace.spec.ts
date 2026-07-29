@@ -49,6 +49,7 @@ describe("analysis MVP workspace", () => {
       return;
     }
 
+    expect(workspaceData.value.sections.designSystem).not.toBeNull();
     expect(workspaceData.value.sections.componentMatching).not.toBeNull();
     expect(workspaceData.value.sections.reviewQueue).toBeDefined();
   });
@@ -72,13 +73,13 @@ describe("analysis MVP workspace", () => {
     }
 
     const catalogStage = result.value.run.stages.find(
-      (stage) => stage.stageType === "FIGMA_CATALOG_LOADING"
+      (stage) => stage.stageType === "DESIGN_SYSTEM_DISCOVERY"
     );
     expect(catalogStage?.status).toBe("FAILED");
 
     const retried = await workspace.retryStage(
       result.value.run.id,
-      "FIGMA_CATALOG_LOADING"
+      "DESIGN_SYSTEM_DISCOVERY"
     );
     expect(retried.ok).toBe(true);
     if (!retried.ok) {
@@ -86,7 +87,7 @@ describe("analysis MVP workspace", () => {
     }
 
     const resetCatalogStage = retried.value.stages.find(
-      (stage) => stage.stageType === "FIGMA_CATALOG_LOADING"
+      (stage) => stage.stageType === "DESIGN_SYSTEM_DISCOVERY"
     );
     const resetMatchingStage = retried.value.stages.find(
       (stage) => stage.stageType === "COMPONENT_MATCHING"

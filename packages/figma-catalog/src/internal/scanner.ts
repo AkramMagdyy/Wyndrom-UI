@@ -70,25 +70,28 @@ type FlattenedNode = {
   node: RawFigmaNode;
   path: string[];
   pageName?: string;
+  parentNode?: RawFigmaNode;
 };
 
 const flattenNodes = (
   node: RawFigmaNode,
   path: string[] = [],
-  pageName?: string
+  pageName?: string,
+  parentNode?: RawFigmaNode
 ): FlattenedNode[] => {
   const currentPath = [...path, node.name];
   const entries: FlattenedNode[] = [
     {
       node,
       path: currentPath,
-      ...(pageName ? { pageName } : {})
+      ...(pageName ? { pageName } : {}),
+      ...(parentNode ? { parentNode } : {})
     }
   ];
   const effectivePageName = node.type === "CANVAS" ? node.name : pageName;
 
   for (const child of node.children ?? []) {
-    entries.push(...flattenNodes(child, currentPath, effectivePageName));
+    entries.push(...flattenNodes(child, currentPath, effectivePageName, node));
   }
 
   return entries;
@@ -161,6 +164,25 @@ const aggregateTextSummary = (node: RawFigmaNode) => {
     ] as string[]
   };
 };
+
+const collectTextSlots = (node: RawFigmaNode): Array<{
+  nodeId: string;
+  name: string;
+  defaultText?: string;
+  propertyReference?: string;
+}> =>
+  flattenNodes(node)
+    .map((entry) => entry.node)
+    .filter((child) => child.type === "TEXT")
+    .slice(0, 24)
+    .map((child) => ({
+      nodeId: child.id,
+      name: child.name,
+      ...(child.characters ? { defaultText: child.characters.slice(0, 120) } : {}),
+      ...(Object.keys(child.componentProperties ?? {})[0]
+        ? { propertyReference: Object.keys(child.componentProperties ?? {})[0] }
+        : {})
+    }));
 
 const resolveVariableAliases = (
   variables: RawFigmaVariable[]
@@ -332,8 +354,13 @@ const normalizeCatalog = (
           | "local",
         published: Boolean(entry.node.key),
         remote: Boolean(entry.node.remote),
-        ...(entry.path.length > 1 && entry.path[entry.path.length - 2] === "Button"
-          ? { componentSetId: "button-set" }
+        ...(entry.parentNode?.type === "COMPONENT_SET"
+          ? {
+              componentSetId: createStableId(
+                "catalog",
+                entry.parentNode.id.replace(/[^a-zA-Z0-9]/g, "")
+              )
+            }
           : {}),
         properties: Object.entries(entry.node.componentPropertyDefinitions ?? {}).map(
           ([name, definition]) => ({
@@ -421,6 +448,7 @@ const normalizeCatalog = (
         structuralFingerprint,
         visualSignature,
         textSummary: aggregateTextSummary(entry.node),
+        textSlots: collectTextSlots(entry.node),
         warnings,
         nodeReference: buildNodeReference(entry.node, entry.path, entry.pageName)
       };

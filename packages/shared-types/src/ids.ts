@@ -38,7 +38,14 @@ const ENTITY_PREFIXES = [
   "validation",
   "job",
   "audit",
-  "decision"
+  "decision",
+  "design_system",
+  "design_system_component",
+  "design_system_component_set",
+  "design_system_page",
+  "design_system_variable",
+  "design_system_variable_collection",
+  "design_system_style"
 ] as const;
 
 export type EntityPrefix = (typeof ENTITY_PREFIXES)[number];

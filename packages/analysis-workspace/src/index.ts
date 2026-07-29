@@ -11,6 +11,7 @@ import type {
   CaptureRepository,
   ClassificationResultRepository,
   ComponentMatchRepository,
+  DesignSystemDiscoveryRepository,
   FigmaCatalogAuditRepository,
   FigmaCatalogRepository,
   FigmaCatalogScanRepository,
@@ -48,6 +49,7 @@ import {
   type AppConfig,
   type CaptureArtifact,
   type ComponentMatch,
+  type DesignSystemDiscoveryArtifact,
   type DomainError as DomainErrorType,
   type FigmaCatalogAuditSummary,
   type FigmaCatalogScanRequest,
@@ -62,7 +64,7 @@ import {
 } from "@wyndrom/shared-types";
 import type { UIClassificationService } from "@wyndrom/ui-classifier";
 
-import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, createFixtureScanRequest } from "@wyndrom/figma-catalog";
+import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, buildDesignSystemDiscoveryArtifact, createFixtureScanRequest } from "@wyndrom/figma-catalog";
 import { PlaywrightBrowserCaptureService, LocalArtifactStorage, FixtureBrowserCaptureService, DEFAULT_NETWORK_POLICY } from "@wyndrom/browser-capture";
 import { DeterministicPageStructureService } from "../../page-structure/src/index.js";
 import { FixtureUINormalizationService, ProductionUINormalizationService } from "@wyndrom/production-model";
@@ -78,6 +80,7 @@ import {
   InMemoryClassificationResultRepository,
   InMemoryClassificationStatusRepository,
   InMemoryComponentMatchRepository,
+  InMemoryDesignSystemDiscoveryRepository,
   InMemoryFigmaCatalogAuditRepository,
   InMemoryFigmaCatalogRepository,
   InMemoryFigmaCatalogScanRepository,
@@ -92,6 +95,7 @@ const PIPELINE_STAGE_ORDER: AnalysisRunStageType[] = [
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
+  "DESIGN_SYSTEM_DISCOVERY",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -111,6 +115,7 @@ interface AnalysisWorkspacePersistence {
   pageStructures: PageStructureRepository;
   normalizedPages: NormalizedPageRepository;
   classifications: ClassificationResultRepository;
+  designSystems: DesignSystemDiscoveryRepository;
   catalogs: FigmaCatalogRepository;
   catalogScans: FigmaCatalogScanRepository;
   catalogAudits: FigmaCatalogAuditRepository;
@@ -134,6 +139,7 @@ interface StageArtifacts {
   catalog?: FigmaDesignSystemCatalog;
   catalogAudit?: FigmaCatalogAuditSummary;
   catalogScan?: FigmaCatalogScanResult;
+  designSystem?: DesignSystemDiscoveryArtifact;
   match?: ComponentMatch;
   report?: AnalysisRunReport;
 }
@@ -146,6 +152,7 @@ export interface AnalysisWorkspaceRunResult {
   exports: AnalysisExport[];
   capture?: ProductionPageCapture;
   pageStructure?: PageStructureArtifact;
+  designSystem?: DesignSystemDiscoveryArtifact;
   classification?: UIClassificationResult;
   match?: ComponentMatch;
 }
@@ -158,6 +165,7 @@ export interface AnalysisWorkspaceData {
     overview: Record<string, unknown>;
     productionCapture: Record<string, unknown> | null;
     uiStructure: Record<string, unknown> | null;
+    designSystem: Record<string, unknown> | null;
     classification: Record<string, unknown> | null;
     componentMatching: Record<string, unknown> | null;
     designSystemGaps: Record<string, unknown> | null;
@@ -485,6 +493,11 @@ export class AnalysisWorkspaceService {
       (run.classificationId
         ? await this.persistence.classifications.getById(run.classificationId)
         : undefined);
+    const designSystem =
+      artifacts.designSystem ??
+      (run.designSystemId
+        ? await this.persistence.designSystems.getById(run.designSystemId)
+        : undefined);
     const match =
       artifacts.match ??
       (run.matchId ? await this.persistence.matches.getById(run.matchId) : undefined);
@@ -513,6 +526,7 @@ export class AnalysisWorkspaceService {
       exports: exportRecords,
       ...(capture ? { capture } : {}),
       ...(pageStructure ? { pageStructure } : {}),
+      ...(designSystem ? { designSystem } : {}),
       ...(classification ? { classification } : {}),
       ...(match ? { match } : {})
     });
@@ -666,13 +680,16 @@ export class AnalysisWorkspaceService {
       );
     }
 
-    const [report, reviewDecisions, capture, pageStructure, _normalizedPage, classification, match] =
+    const [report, reviewDecisions, capture, pageStructure, designSystem, _normalizedPage, classification, match] =
       await Promise.all([
         this.persistence.reports.getByAnalysisRunId(analysisRunId),
         this.persistence.reviewDecisions.listByAnalysisRunId(analysisRunId),
         run.captureId ? this.persistence.captures.getById(run.captureId) : Promise.resolve(undefined),
         run.structureId
           ? this.persistence.pageStructures.getById(run.structureId)
+          : Promise.resolve(undefined),
+        run.designSystemId
+          ? this.persistence.designSystems.getById(run.designSystemId)
           : Promise.resolve(undefined),
         run.normalizationId
           ? this.persistence.normalizedPages.getById(run.normalizationId)
@@ -719,6 +736,20 @@ export class AnalysisWorkspaceService {
               forms: pageStructure.summary.forms,
               repeatedGroups: pageStructure.summary.repeatedGroups,
               warnings: pageStructure.diagnostics
+                .filter((diagnostic) => diagnostic.severity !== "INFO")
+                .map((diagnostic) => diagnostic.code)
+            }
+          : null,
+        designSystem: designSystem
+          ? {
+              fileName: designSystem.source.fileName,
+              libraryStatus: designSystem.library.status,
+              crossFileInstanceReady: designSystem.library.crossFileInstanceReady,
+              componentCount: designSystem.summary.totalComponents,
+              componentSetCount: designSystem.summary.totalComponentSets,
+              variableCount: designSystem.summary.totalVariables,
+              styleCount: designSystem.summary.totalStyles,
+              warnings: designSystem.diagnostics
                 .filter((diagnostic) => diagnostic.severity !== "INFO")
                 .map((diagnostic) => diagnostic.code)
             }
@@ -826,6 +857,8 @@ export class AnalysisWorkspaceService {
         return this.executeCapture(run, artifacts);
       case "PAGE_STRUCTURE_UNDERSTANDING":
         return this.executePageStructure(run, artifacts);
+      case "DESIGN_SYSTEM_DISCOVERY":
+        return this.executeDesignSystemDiscovery(run, artifacts);
       case "UI_NORMALIZATION":
         return this.executeNormalization(run, artifacts);
       case "UI_CLASSIFICATION":
@@ -1071,7 +1104,7 @@ export class AnalysisWorkspaceService {
     });
   }
 
-  private async executeCatalogLoading(
+  private async executeDesignSystemDiscovery(
     run: AnalysisRun,
     artifacts: StageArtifacts
   ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
@@ -1086,18 +1119,63 @@ export class AnalysisWorkspaceService {
     artifacts.catalogAudit = result.value.audit;
     artifacts.catalogScan = result.value.scanResult;
 
+    const discovery = buildDesignSystemDiscoveryArtifact({
+      runId: run.id,
+      catalog: result.value.catalog,
+      audit: result.value.audit,
+      scanResult: result.value.scanResult
+    });
+    artifacts.designSystem = discovery;
+
+    await this.persistence.designSystems.save(discovery);
     await this.updateRun(run, {
-      catalogId: result.value.catalog.id
+      catalogId: result.value.catalog.id,
+      designSystemId: discovery.id
     });
 
     return ok({
       status:
-        result.value.scanResult.status === "PARTIALLY_COMPLETED"
+        result.value.scanResult.status === "PARTIALLY_COMPLETED" ||
+        discovery.diagnostics.some((diagnostic) => diagnostic.severity === "WARNING")
           ? "PARTIALLY_COMPLETED"
           : "COMPLETED",
-      outputReferences: [result.value.catalog.id, result.value.audit.id, result.value.scanResult.id],
-      warnings: result.value.audit.limitations,
+      outputReferences: [
+        discovery.id,
+        result.value.catalog.id,
+        result.value.audit.id,
+        result.value.scanResult.id
+      ],
+      warnings: discovery.diagnostics
+        .filter((diagnostic) => diagnostic.severity === "WARNING")
+        .map((diagnostic) => diagnostic.message),
       retryable: result.value.scanResult.failedStages.some((stage) => stage.retryable)
+    });
+  }
+
+  private async executeCatalogLoading(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    if (!artifacts.catalog) {
+      const existingCatalog =
+        run.catalogId ? await this.persistence.catalogs.getById(run.catalogId) : undefined;
+      if (!existingCatalog) {
+        return err(
+          new DomainError({
+            code: "FIGMA_CATALOG_ERROR",
+            message: "Design System discovery must complete before catalog loading can continue."
+          })
+        );
+      }
+
+      artifacts.catalog = existingCatalog;
+    }
+
+    return ok({
+      status: "COMPLETED",
+      outputReferences: [artifacts.catalog.id],
+      warnings: [],
+      retryable: false
     });
   }
 
@@ -1649,6 +1727,7 @@ export const createFixtureAnalysisWorkspace = (
     pageStructures: new InMemoryPageStructureRepository(),
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
+    designSystems: new InMemoryDesignSystemDiscoveryRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
@@ -1709,6 +1788,7 @@ export const createRealAnalysisWorkspace = (
     pageStructures: new InMemoryPageStructureRepository(),
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
+    designSystems: new InMemoryDesignSystemDiscoveryRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),

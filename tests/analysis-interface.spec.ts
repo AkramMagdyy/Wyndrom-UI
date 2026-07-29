@@ -4,6 +4,7 @@ import {
   AnalysisRequestManager,
   buildRealModeRequestPath,
   canRunAnalysis,
+  filterDesignSystemComponents,
   formatPercentage,
   getResultHeadline,
   getStageViewModels,
@@ -23,6 +24,7 @@ const createSnapshot = (
     { stage: "INPUT_VALIDATION", status: "COMPLETED", attempts: 1 },
     { stage: "PRODUCTION_CAPTURE", status: "COMPLETED", attempts: 1 },
     { stage: "PAGE_STRUCTURE_UNDERSTANDING", status: "COMPLETED", attempts: 1 },
+    { stage: "DESIGN_SYSTEM_DISCOVERY", status: "COMPLETED", attempts: 1 },
     { stage: "UI_NORMALIZATION", status: "PARTIALLY_COMPLETED", attempts: 2 },
     { stage: "UI_CLASSIFICATION", status: "FAILED", attempts: 1 }
   ],
@@ -79,7 +81,7 @@ describe("analysis interface helpers", () => {
       running: false
     });
 
-    expect(stages).toHaveLength(8);
+    expect(stages).toHaveLength(9);
     expect(stages.every((stage) => stage.status === "PENDING")).toBe(true);
   });
 
@@ -92,8 +94,8 @@ describe("analysis interface helpers", () => {
     });
 
     expect(stages[0]?.status).toBe("COMPLETED");
-    expect(stages[3]?.status).toBe("PARTIALLY_COMPLETED");
-    expect(stages[4]?.status).toBe("FAILED");
+    expect(stages[4]?.status).toBe("PARTIALLY_COMPLETED");
+    expect(stages[5]?.status).toBe("FAILED");
   });
 
   it("marks partial completion clearly in the result headline", () => {
@@ -112,6 +114,68 @@ describe("analysis interface helpers", () => {
     expect(formatPercentage(0)).toBe("—");
     expect(getSummaryMetricValue(undefined)).toBe("—");
     expect(getSummaryMetricValue(12)).toBe("12");
+  });
+
+  it("filters discovered Design System components safely", () => {
+    const filtered = filterDesignSystemComponents(
+      [
+        {
+          id: "design_system_component_button",
+          nodeId: "2:1",
+          componentKeyAvailable: true,
+          componentKey: "button-key",
+          name: "Button/Primary",
+          publicationStatus: "PUBLISHED",
+          variantProperties: {
+            State: "Default"
+          },
+          propertyDefinitions: [
+            {
+              name: "Label",
+              type: "TEXT",
+              options: []
+            }
+          ],
+          textSlots: [],
+          nestedInstances: [],
+          variableReferences: [],
+          styleReferences: [],
+          warnings: [],
+          searchableText: "button primary state default"
+        },
+        {
+          id: "design_system_component_card",
+          nodeId: "2:2",
+          componentKeyAvailable: false,
+          name: "Card",
+          publicationStatus: "LOCAL_ONLY",
+          variantProperties: {},
+          propertyDefinitions: [],
+          textSlots: [],
+          nestedInstances: [
+            {
+              nodeId: "2:2:1",
+              name: "Button instance"
+            }
+          ],
+          variableReferences: [],
+          styleReferences: [],
+          warnings: [],
+          searchableText: "card button instance"
+        }
+      ],
+      {
+        searchQuery: "button",
+        itemType: "all",
+        publication: "published",
+        hasVariantsOnly: true,
+        hasTextPropertiesOnly: true,
+        hasNestedInstancesOnly: false
+      }
+    );
+
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]?.name).toBe("Button/Primary");
   });
 
   it("allows fixture mode by default and disables the run button during active requests", () => {

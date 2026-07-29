@@ -6,6 +6,7 @@ import {
   type AnalysisRunRequest,
   type ComponentMatch,
   type ComponentMatchRequest,
+  type DesignSystemDiscoveryArtifact,
   type MatchOverride,
   type PageStructureArtifact,
   type ClassificationOverride,
@@ -107,6 +108,12 @@ export interface FigmaCatalogScanRepository {
 export interface FigmaCatalogAuditRepository {
   save(audit: FigmaCatalogAuditSummary): Promise<void>;
   getById(id: string): Promise<FigmaCatalogAuditSummary | undefined>;
+}
+
+export interface DesignSystemDiscoveryRepository {
+  save(artifact: DesignSystemDiscoveryArtifact): Promise<void>;
+  getById(id: string): Promise<DesignSystemDiscoveryArtifact | undefined>;
+  getByRunId(runId: string): Promise<DesignSystemDiscoveryArtifact | undefined>;
 }
 
 export interface ComponentMatchRepository {
@@ -560,6 +567,27 @@ export class InMemoryFigmaCatalogAuditRepository
 
   public async getById(id: string): Promise<FigmaCatalogAuditSummary | undefined> {
     return this.store.getById(id);
+  }
+}
+
+export class InMemoryDesignSystemDiscoveryRepository
+  implements DesignSystemDiscoveryRepository
+{
+  private readonly store = new InMemoryStore<DesignSystemDiscoveryArtifact>();
+
+  public async save(artifact: DesignSystemDiscoveryArtifact): Promise<void> {
+    await this.store.save(artifact);
+  }
+
+  public async getById(id: string): Promise<DesignSystemDiscoveryArtifact | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByRunId(
+    runId: string
+  ): Promise<DesignSystemDiscoveryArtifact | undefined> {
+    const all = await this.store.list();
+    return all.find((artifact) => artifact.runId === runId);
   }
 }
 

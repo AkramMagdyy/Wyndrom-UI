@@ -6,6 +6,7 @@ import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analy
 import type {
   AnalysisRunFailure,
   ComponentMatch,
+  DesignSystemDiscoveryArtifact,
   PageStructureArtifact,
   ProductionPageCapture,
   UIClassificationResult
@@ -68,6 +69,7 @@ export interface DashboardSnapshot {
   productionUrl: string;
   captureOverview?: CaptureOverviewSnapshot;
   pageStructure?: PageStructureSnapshot;
+  designSystem?: DesignSystemSnapshot;
   stageStatuses: Array<{
     stage: string;
     status: string;
@@ -225,6 +227,135 @@ export interface PageStructureSnapshot {
     truncated: boolean;
     pageRegions: string[];
   };
+}
+
+export interface DesignSystemSnapshot {
+  source: {
+    fileName: string;
+    normalizedUrl: string;
+    version?: string;
+  };
+  library: {
+    status: string;
+    crossFileInstanceReady: boolean;
+    explanation: string;
+    publishedComponents: number;
+    publishedComponentSets: number;
+    localOnlyComponents: number;
+  };
+  summary: {
+    pages: number;
+    totalComponents: number;
+    publishedComponents: number;
+    localOnlyComponents: number;
+    totalComponentSets: number;
+    publishedComponentSets: number;
+    totalVariantAxes: number;
+    totalComponentProperties: number;
+    totalVariables: number;
+    totalStyles: number;
+    truncated: boolean;
+  };
+  pages: DesignSystemPageSnapshot[];
+  components: DesignSystemComponentSnapshot[];
+  componentSets: DesignSystemComponentSetSnapshot[];
+  variables: DesignSystemVariableSnapshot[];
+  styles: DesignSystemStyleSnapshot[];
+  diagnostics: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
+}
+
+export interface DesignSystemPageSnapshot {
+  id: string;
+  name: string;
+  componentCount: number;
+  componentSetCount: number;
+  includedInDiscovery: boolean;
+}
+
+export interface DesignSystemComponentSnapshot {
+  id: string;
+  nodeId: string;
+  componentKeyAvailable: boolean;
+  componentKey?: string;
+  name: string;
+  description?: string;
+  pageName?: string;
+  componentSetName?: string;
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  variantProperties: Record<string, string>;
+  propertyDefinitions: Array<{
+    name: string;
+    type: string;
+    options: string[];
+  }>;
+  textSlots: Array<{
+    nodeId: string;
+    name: string;
+    defaultText?: string;
+    propertyReference?: string;
+  }>;
+  nestedInstances: Array<{
+    nodeId: string;
+    name: string;
+    componentKey?: string;
+  }>;
+  layout?: {
+    mode?: string;
+    itemSpacing?: number;
+    paddingTop?: number;
+    paddingRight?: number;
+    paddingBottom?: number;
+    paddingLeft?: number;
+  };
+  geometry?: {
+    width: number;
+    height: number;
+  };
+  variableReferences: string[];
+  styleReferences: string[];
+  warnings: string[];
+  searchableText: string;
+}
+
+export interface DesignSystemComponentSetSnapshot {
+  id: string;
+  nodeId: string;
+  componentSetKey?: string;
+  name: string;
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  variantAxes: Array<{
+    name: string;
+    options: string[];
+  }>;
+  propertyDefinitions: Array<{
+    name: string;
+    type: string;
+  }>;
+  componentIds: string[];
+  defaultVariantId?: string;
+  defaultVariantKey?: string;
+  warnings: string[];
+}
+
+export interface DesignSystemVariableSnapshot {
+  id: string;
+  name: string;
+  collectionId: string;
+  resolvedType: string;
+  scopes: string[];
+}
+
+export interface DesignSystemStyleSnapshot {
+  id: string;
+  name: string;
+  styleType: string;
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
 }
 
 export interface ClassifiedUiElementSnapshot {
@@ -406,6 +537,7 @@ const stageTitles: Record<string, string> = {
   INPUT_VALIDATION: "Input Validation",
   PRODUCTION_CAPTURE: "Production Capture",
   PAGE_STRUCTURE_UNDERSTANDING: "Page Structure Understanding",
+  DESIGN_SYSTEM_DISCOVERY: "Design System Discovery",
   UI_NORMALIZATION: "UI Normalization",
   UI_CLASSIFICATION: "UI Classification",
   FIGMA_CATALOG_LOADING: "Figma Catalog Loading",
@@ -439,7 +571,10 @@ const toFailureCategory = (failure: AnalysisRunFailure): string => {
     return "timeout";
   }
 
-  if (failure.stageType === "FIGMA_CATALOG_LOADING") {
+  if (
+    failure.stageType === "FIGMA_CATALOG_LOADING" ||
+    failure.stageType === "DESIGN_SYSTEM_DISCOVERY"
+  ) {
     return "figma-catalog";
   }
 
@@ -482,7 +617,9 @@ const toBlockingIssue = (
     "Review the safe diagnostics for this stage and retry after addressing the blocking cause.",
   retryable: failure.retryable,
   severity:
-    stageType === "PRODUCTION_CAPTURE" || stageType === "FIGMA_CATALOG_LOADING"
+    stageType === "PRODUCTION_CAPTURE" ||
+    stageType === "FIGMA_CATALOG_LOADING" ||
+    stageType === "DESIGN_SYSTEM_DISCOVERY"
       ? "high"
       : "medium"
 });
@@ -2054,6 +2191,140 @@ export const validateFigmaSourceAccess = async (input: {
   });
 };
 
+const projectDesignSystemSnapshot = (
+  artifact: DesignSystemDiscoveryArtifact
+): DesignSystemSnapshot => ({
+  source: {
+    fileName: artifact.source.fileName,
+    normalizedUrl: artifact.source.normalizedUrl,
+    ...(artifact.source.version ? { version: artifact.source.version } : {})
+  },
+  library: {
+    status: artifact.library.status,
+    crossFileInstanceReady: artifact.library.crossFileInstanceReady,
+    explanation: artifact.library.explanation,
+    publishedComponents: artifact.library.publishedComponents,
+    publishedComponentSets: artifact.library.publishedComponentSets,
+    localOnlyComponents: artifact.library.localOnlyComponents
+  },
+  summary: {
+    pages: artifact.summary.pages,
+    totalComponents: artifact.summary.totalComponents,
+    publishedComponents: artifact.summary.publishedComponents,
+    localOnlyComponents: artifact.summary.localOnlyComponents,
+    totalComponentSets: artifact.summary.totalComponentSets,
+    publishedComponentSets: artifact.summary.publishedComponentSets,
+    totalVariantAxes: artifact.summary.totalVariantAxes,
+    totalComponentProperties: artifact.summary.totalComponentProperties,
+    totalVariables: artifact.summary.totalVariables,
+    totalStyles: artifact.summary.totalStyles,
+    truncated: artifact.summary.truncated
+  },
+  pages: artifact.pages.map((page) => ({
+    id: page.id,
+    name: page.name,
+    componentCount: page.componentCount,
+    componentSetCount: page.componentSetCount,
+    includedInDiscovery: page.includedInDiscovery
+  })),
+  components: artifact.components.map((component) => ({
+    id: component.id,
+    nodeId: component.nodeId,
+    componentKeyAvailable: Boolean(component.componentKey),
+    ...(component.componentKey ? { componentKey: component.componentKey } : {}),
+    name: component.name,
+    ...(component.description ? { description: component.description } : {}),
+    ...(component.pageName ? { pageName: component.pageName } : {}),
+    ...(component.componentSetName ? { componentSetName: component.componentSetName } : {}),
+    publicationStatus: component.publicationStatus,
+    variantProperties: component.variantProperties,
+    propertyDefinitions: component.propertyDefinitions.map((property) => ({
+      name: property.name,
+      type: property.type,
+      options: property.options
+    })),
+    textSlots: component.textSlots.map((slot) => ({
+      nodeId: slot.nodeId,
+      name: slot.name,
+      ...(slot.defaultText ? { defaultText: slot.defaultText } : {}),
+      ...(slot.propertyReference ? { propertyReference: slot.propertyReference } : {})
+    })),
+    nestedInstances: component.nestedInstances.map((instance) => ({
+      nodeId: instance.nodeId,
+      name: instance.name,
+      ...(instance.componentKey ? { componentKey: instance.componentKey } : {})
+    })),
+    ...(component.layout
+      ? {
+          layout: {
+            ...(component.layout.mode ? { mode: component.layout.mode } : {}),
+            ...(typeof component.layout.itemSpacing === "number"
+              ? { itemSpacing: component.layout.itemSpacing }
+              : {}),
+            ...(typeof component.layout.paddingTop === "number"
+              ? { paddingTop: component.layout.paddingTop }
+              : {}),
+            ...(typeof component.layout.paddingRight === "number"
+              ? { paddingRight: component.layout.paddingRight }
+              : {}),
+            ...(typeof component.layout.paddingBottom === "number"
+              ? { paddingBottom: component.layout.paddingBottom }
+              : {}),
+            ...(typeof component.layout.paddingLeft === "number"
+              ? { paddingLeft: component.layout.paddingLeft }
+              : {})
+          }
+        }
+      : {}),
+    ...(component.geometry ? { geometry: component.geometry } : {}),
+    variableReferences: component.variableReferences,
+    styleReferences: component.styleReferences,
+    warnings: component.warnings,
+    searchableText: component.searchableText
+  })),
+  componentSets: artifact.componentSets.map((componentSet) => ({
+    id: componentSet.id,
+    nodeId: componentSet.nodeId,
+    ...(componentSet.componentSetKey
+      ? { componentSetKey: componentSet.componentSetKey }
+      : {}),
+    name: componentSet.name,
+    publicationStatus: componentSet.publicationStatus,
+    variantAxes: componentSet.variantAxes.map((axis) => ({
+      name: axis.name,
+      options: axis.options
+    })),
+    propertyDefinitions: componentSet.propertyDefinitions.map((property) => ({
+      name: property.name,
+      type: property.type
+    })),
+    componentIds: componentSet.componentIds,
+    ...(componentSet.defaultVariantId ? { defaultVariantId: componentSet.defaultVariantId } : {}),
+    ...(componentSet.defaultVariantKey ? { defaultVariantKey: componentSet.defaultVariantKey } : {}),
+    warnings: componentSet.warnings
+  })),
+  variables: artifact.variables.map((variable) => ({
+    id: variable.id,
+    name: variable.name,
+    collectionId: variable.collectionId,
+    resolvedType: variable.resolvedType,
+    scopes: variable.scopes
+  })),
+  styles: artifact.styles.map((style) => ({
+    id: style.id,
+    name: style.name,
+    styleType: style.styleType,
+    publicationStatus: style.publicationStatus
+  })),
+  diagnostics: artifact.diagnostics.map((diagnostic) => ({
+    code: diagnostic.code,
+    severity: diagnostic.severity,
+    stage: diagnostic.stage,
+    message: diagnostic.message,
+    retryable: diagnostic.retryable
+  }))
+});
+
 const toDashboardSnapshot = async (
   result: AnalysisWorkspaceRunResult
 ): Promise<DashboardSnapshot> => {
@@ -2065,6 +2336,9 @@ const toDashboardSnapshot = async (
     : undefined;
   const pageStructure = result.pageStructure
     ? createPageStructureSnapshot(result.pageStructure)
+    : undefined;
+  const designSystem = result.designSystem
+    ? projectDesignSystemSnapshot(result.designSystem)
     : undefined;
   const blockingIssueItems = result.run.stages.flatMap((stage) =>
     stage.failures.map((failure, index) =>
@@ -2115,6 +2389,7 @@ const toDashboardSnapshot = async (
     productionUrl: result.run.productionUrl,
     ...(captureOverview ? { captureOverview } : {}),
     ...(pageStructure ? { pageStructure } : {}),
+    ...(designSystem ? { designSystem } : {}),
     stageStatuses: result.run.stages.map((stage) => ({
       stage: stage.stageType,
       status: stage.status,

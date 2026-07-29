@@ -13,4 +13,5 @@ export {
   createStructuralFingerprint,
   createVisualSignature
 } from "./internal/fingerprints.js";
+export { buildDesignSystemDiscoveryArtifact } from "./internal/discovery.js";
 export { createFixtureFigmaSourceBundle } from "./internal/fixture-data.js";

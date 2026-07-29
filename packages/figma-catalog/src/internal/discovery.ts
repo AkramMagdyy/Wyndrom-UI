@@ -1,0 +1,585 @@
+import { createHash } from "node:crypto";
+
+import {
+  CURRENT_SCHEMA_VERSION,
+  DesignSystemDiscoveryArtifactSchema,
+  type DesignSystemDiscoveryArtifact,
+  type DesignSystemDiagnostic,
+  type FigmaCatalogAuditSummary,
+  type FigmaCatalogScanResult,
+  type FigmaDesignSystemCatalog,
+  createStableId
+} from "@wyndrom/shared-types";
+
+const createDeterministicId = (
+  prefix:
+    | "design_system"
+    | "design_system_component"
+    | "design_system_component_set"
+    | "design_system_page"
+    | "design_system_variable"
+    | "design_system_variable_collection"
+    | "design_system_style",
+  ...parts: string[]
+) =>
+  createStableId(
+    prefix,
+    createHash("sha1")
+      .update(parts.join(":"))
+      .digest("hex")
+      .slice(0, 20)
+  );
+
+const toPublicationStatus = (input: {
+  published?: boolean;
+  key?: string;
+}): "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN" => {
+  if (input.published === true || typeof input.key === "string") {
+    return "PUBLISHED";
+  }
+
+  if (input.published === false) {
+    return "LOCAL_ONLY";
+  }
+
+  return "UNKNOWN";
+};
+
+const inferLibraryStatus = (catalog: FigmaDesignSystemCatalog): {
+  status: DesignSystemDiscoveryArtifact["library"]["status"];
+  crossFileInstanceReady: boolean;
+  explanation: string;
+  publishedComponents: number;
+  publishedComponentSets: number;
+  localOnlyComponents: number;
+} => {
+  const publishedComponents = catalog.components.filter((component) => component.published).length;
+  const publishedComponentSets = catalog.componentSets.filter((componentSet) => Boolean(componentSet.key)).length;
+  const localOnlyComponents = catalog.components.filter((component) => !component.published).length;
+
+  if (catalog.components.length === 0) {
+    return {
+      status: "NO_REUSABLE_COMPONENTS",
+      crossFileInstanceReady: false,
+      explanation: "No reusable Figma components were discovered in the source file.",
+      publishedComponents,
+      publishedComponentSets,
+      localOnlyComponents
+    };
+  }
+
+  if (publishedComponents > 0 && localOnlyComponents === 0) {
+    return {
+      status: "PUBLISHED_READY",
+      crossFileInstanceReady: true,
+      explanation:
+        "Published component keys are available, so this source can support future cross-file instances.",
+      publishedComponents,
+      publishedComponentSets,
+      localOnlyComponents
+    };
+  }
+
+  if (publishedComponents > 0) {
+    return {
+      status: "PARTIALLY_PUBLISHED",
+      crossFileInstanceReady: true,
+      explanation:
+        "Published components are available, but some discovered assets remain local-only.",
+      publishedComponents,
+      publishedComponentSets,
+      localOnlyComponents
+    };
+  }
+
+  return {
+    status: "LOCAL_ONLY",
+    crossFileInstanceReady: false,
+    explanation:
+      "Components were discovered, but no published component keys are available for cross-file instances.",
+    publishedComponents,
+    publishedComponentSets,
+    localOnlyComponents
+  };
+};
+
+const createDiagnostics = (input: {
+  catalog: FigmaDesignSystemCatalog;
+  audit: FigmaCatalogAuditSummary;
+  scanResult: FigmaCatalogScanResult;
+  libraryStatus: DesignSystemDiscoveryArtifact["library"]["status"];
+}): DesignSystemDiagnostic[] => {
+  const diagnostics: DesignSystemDiagnostic[] = [
+    {
+      code: "DESIGN_SYSTEM_DISCOVERY_STARTED",
+      severity: "INFO",
+      stage: "FILE_METADATA",
+      message: "Design System discovery started.",
+      retryable: false,
+      safeContext: {}
+    }
+  ];
+
+  for (const failedStage of input.scanResult.failedStages) {
+    diagnostics.push({
+      code: "DESIGN_SYSTEM_METADATA_FAILED",
+      severity: "ERROR",
+      stage: "FILE_METADATA",
+      message: failedStage.message,
+      retryable: failedStage.retryable,
+      safeContext: {
+        failedStage: failedStage.stage
+      }
+    });
+  }
+
+  for (const limitation of input.audit.limitations) {
+    const lower = limitation.toLowerCase();
+    diagnostics.push({
+      code: lower.includes("variable")
+        ? "DESIGN_SYSTEM_VARIABLES_UNAVAILABLE"
+        : lower.includes("style")
+          ? "DESIGN_SYSTEM_STYLES_FAILED"
+          : "DESIGN_SYSTEM_TRUNCATED",
+      severity: "WARNING",
+      stage: lower.includes("variable")
+        ? "VARIABLES"
+        : lower.includes("style")
+          ? "STYLES"
+          : "NORMALIZATION",
+      message: limitation,
+      retryable: false,
+      safeContext: {}
+    });
+  }
+
+  if (input.catalog.components.length === 0) {
+    diagnostics.push({
+      code: "DESIGN_SYSTEM_NO_COMPONENTS",
+      severity: "WARNING",
+      stage: "COMPONENTS",
+      message: "No reusable components were discovered.",
+      retryable: false,
+      safeContext: {}
+    });
+  }
+
+  if (input.libraryStatus === "LOCAL_ONLY") {
+    diagnostics.push({
+      code: "DESIGN_SYSTEM_LOCAL_ONLY",
+      severity: "WARNING",
+      stage: "COMPONENTS",
+      message: "The discovered library is local-only and cannot yet support linked cross-file instances.",
+      retryable: false,
+      safeContext: {}
+    });
+  }
+
+  if (input.libraryStatus === "PARTIALLY_PUBLISHED") {
+    diagnostics.push({
+      code: "DESIGN_SYSTEM_PARTIALLY_PUBLISHED",
+      severity: "WARNING",
+      stage: "COMPONENTS",
+      message: "Published and local-only components are mixed in the discovered library.",
+      retryable: false,
+      safeContext: {}
+    });
+  }
+
+  if (input.catalog.catalogVersion.incomplete) {
+    diagnostics.push({
+      code: "DESIGN_SYSTEM_TRUNCATED",
+      severity: "WARNING",
+      stage: "NORMALIZATION",
+      message: "The discovery result is partial because one or more bounded source requests were incomplete.",
+      retryable: false,
+      safeContext: {}
+    });
+  }
+
+  diagnostics.push({
+    code: "DESIGN_SYSTEM_DISCOVERY_COMPLETED",
+    severity: diagnostics.some((item) => item.severity === "WARNING") ? "WARNING" : "INFO",
+    stage: "NORMALIZATION",
+    message:
+      diagnostics.some((item) => item.severity === "WARNING")
+        ? "Design System discovery completed with warnings."
+        : "Design System discovery completed.",
+    retryable: false,
+    safeContext: {
+      components: input.catalog.components.length,
+      componentSets: input.catalog.componentSets.length
+    }
+  });
+
+  return diagnostics;
+};
+
+export const buildDesignSystemDiscoveryArtifact = (input: {
+  runId: string;
+  catalog: FigmaDesignSystemCatalog;
+  audit: FigmaCatalogAuditSummary;
+  scanResult: FigmaCatalogScanResult;
+}): DesignSystemDiscoveryArtifact => {
+  const componentSetById = new Map(
+    input.catalog.componentSets.map((componentSet) => [componentSet.id, componentSet] as const)
+  );
+  const pageByFigmaId = new Map(
+    input.catalog.pages.map((page) => [page.pageId, page] as const)
+  );
+  const library = inferLibraryStatus(input.catalog);
+  const components = input.catalog.components.map((component) => {
+    const componentSet = component.componentSetId
+      ? componentSetById.get(component.componentSetId)
+      : undefined;
+    const page = component.pageId ? pageByFigmaId.get(component.pageId) : undefined;
+
+    return {
+      id: createDeterministicId(
+        "design_system_component",
+        input.catalog.fileReference.fileKey,
+        component.figmaNodeId,
+        component.key ?? component.name
+      ),
+      nodeId: component.figmaNodeId,
+      ...(component.key ? { componentKey: component.key } : {}),
+      name: component.name,
+      ...(component.description ? { description: component.description } : {}),
+      ...(page
+        ? {
+            pageId: createDeterministicId(
+              "design_system_page",
+              input.catalog.fileReference.fileKey,
+              page.pageId
+            ),
+            pageName: page.name
+          }
+        : {}),
+      ...(componentSet
+        ? {
+            componentSetId: createDeterministicId(
+              "design_system_component_set",
+              input.catalog.fileReference.fileKey,
+              componentSet.nodeReference.nodeId,
+              componentSet.key ?? componentSet.name
+            ),
+            ...(componentSet.key ? { componentSetKey: componentSet.key } : {}),
+            componentSetName: componentSet.name
+          }
+        : {}),
+      publicationStatus: toPublicationStatus({
+        published: component.published,
+        ...(component.key ? { key: component.key } : {})
+      }),
+      variantProperties: Object.fromEntries(
+        component.variants.map((variant) => [variant.property, variant.value])
+      ),
+      propertyDefinitions: component.properties.map((property) => ({
+        name: property.name,
+        type:
+          property.type === "variant"
+            ? "VARIANT"
+            : property.type === "text"
+              ? "TEXT"
+              : property.type === "boolean"
+                ? "BOOLEAN"
+                : property.type === "instance-swap"
+                  ? "INSTANCE_SWAP"
+                  : "UNKNOWN",
+        ...(property.defaultValue !== undefined
+          ? {
+              defaultValue:
+                property.defaultValue === "true"
+                  ? true
+                  : property.defaultValue === "false"
+                    ? false
+                    : property.defaultValue
+            }
+          : {}),
+        options:
+          property.type === "variant"
+            ? component.variantAxes.find((axis) => axis.name === property.name)?.values ?? []
+            : [],
+        preferredValues: property.preferredValues.map((value) => ({
+          componentName: value
+        }))
+      })),
+      ...(component.dimensions ? { geometry: component.dimensions } : {}),
+      ...(component.layout
+        ? {
+            layout: {
+              mode:
+                component.layout.layoutMode === "HORIZONTAL" ||
+                component.layout.layoutMode === "VERTICAL"
+                  ? component.layout.layoutMode
+                  : component.layout.layoutMode === "NONE"
+                    ? "NONE"
+                    : "FREE",
+              primaryAxisSizing: component.layout.sizingHorizontal,
+              counterAxisSizing: component.layout.sizingVertical,
+              itemSpacing: component.layout.itemSpacing,
+              paddingTop: component.layout.paddingTop,
+              paddingRight: component.layout.paddingRight,
+              paddingBottom: component.layout.paddingBottom,
+              paddingLeft: component.layout.paddingLeft
+            }
+          }
+        : {}),
+      textSlots: component.textSlots.map((slot) => ({
+        nodeId: slot.nodeId,
+        name: slot.name,
+        ...(slot.defaultText ? { defaultText: slot.defaultText } : {}),
+        ...(slot.propertyReference ? { propertyReference: slot.propertyReference } : {})
+      })),
+      nestedInstances: component.nestedComponents.map((instance) => ({
+        nodeId: instance.instanceNodeId,
+        name: instance.path[instance.path.length - 1] ?? "Nested instance",
+        ...(instance.componentKey ? { componentKey: instance.componentKey } : {}),
+        ...(instance.swapProperty ? { propertyReference: instance.swapProperty } : {})
+      })),
+      styleReferences: component.styleBindings,
+      variableReferences: component.variableBindings,
+      warnings: component.warnings,
+      searchableText: [
+        component.name,
+        component.description ?? "",
+        component.pageName ?? "",
+        componentSet?.name ?? "",
+        ...component.parentPath,
+        ...component.variantAxes.map((axis) => `${axis.name}:${axis.values.join("|")}`)
+      ]
+        .filter(Boolean)
+        .join(" ")
+    };
+  });
+
+  const componentSets = input.catalog.componentSets.map((componentSet) => {
+    const childComponents = components.filter(
+      (component) =>
+        component.componentSetId ===
+        createDeterministicId(
+          "design_system_component_set",
+          input.catalog.fileReference.fileKey,
+          componentSet.nodeReference.nodeId,
+          componentSet.key ?? componentSet.name
+        )
+    );
+    const page = componentSet.nodeReference.pageId
+      ? pageByFigmaId.get(componentSet.nodeReference.pageId)
+      : undefined;
+
+    return {
+      id: createDeterministicId(
+        "design_system_component_set",
+        input.catalog.fileReference.fileKey,
+        componentSet.nodeReference.nodeId,
+        componentSet.key ?? componentSet.name
+      ),
+      nodeId: componentSet.nodeReference.nodeId,
+      ...(componentSet.key ? { componentSetKey: componentSet.key } : {}),
+      name: componentSet.name,
+      ...(componentSet.description ? { description: componentSet.description } : {}),
+      ...(page
+        ? {
+            pageId: createDeterministicId(
+              "design_system_page",
+              input.catalog.fileReference.fileKey,
+              page.pageId
+            ),
+            pageName: page.name
+          }
+        : {}),
+      publicationStatus: componentSet.key ? "PUBLISHED" : "LOCAL_ONLY",
+      variantAxes: componentSet.variantAxes.map((axis) => ({
+        name: axis.name,
+        options: axis.values,
+        originalOptions: axis.originalNames
+      })),
+      propertyDefinitions: Array.from(
+        new Map(
+          childComponents
+            .flatMap((component) => component.propertyDefinitions)
+            .map((property) => [property.name, property] as const)
+        ).values()
+      ),
+      componentIds: childComponents.map((component) => component.id),
+      componentKeys: childComponents
+        .map((component) => component.componentKey)
+        .filter((value): value is string => typeof value === "string"),
+      ...(childComponents[0]
+        ? {
+            defaultVariantId: childComponents[0].id,
+            ...(childComponents[0].componentKey
+              ? { defaultVariantKey: childComponents[0].componentKey }
+              : {})
+          }
+        : {}),
+      warnings: componentSet.warnings
+    };
+  });
+
+  const pages = input.catalog.pages.map((page) => ({
+    id: createDeterministicId(
+      "design_system_page",
+      input.catalog.fileReference.fileKey,
+      page.pageId
+    ),
+    figmaPageId: page.pageId,
+    name: page.name,
+    componentCount: components.filter((component) => component.pageName === page.name).length,
+    componentSetCount: componentSets.filter((componentSet) => componentSet.pageName === page.name).length,
+    includedInDiscovery: true
+  }));
+
+  const variableCollections = input.catalog.variableCollections.map((collection) => ({
+    id: createDeterministicId(
+      "design_system_variable_collection",
+      input.catalog.fileReference.fileKey,
+      collection.id
+    ),
+    figmaCollectionId: collection.id,
+    name: collection.name,
+    modes: collection.modes.map((mode) => ({
+      modeId: mode.id,
+      name: mode.name
+    })),
+    ...(collection.defaultModeId ? { defaultModeId: collection.defaultModeId } : {})
+  }));
+  const variableCollectionIdByFigmaId = new Map(
+    variableCollections.map((collection) => [collection.figmaCollectionId, collection.id] as const)
+  );
+  const variables = input.catalog.variables.map((variable) => ({
+    id: createDeterministicId(
+      "design_system_variable",
+      input.catalog.fileReference.fileKey,
+      variable.id
+    ),
+    figmaVariableId: variable.id,
+    name: variable.name,
+    collectionId:
+      variableCollectionIdByFigmaId.get(variable.collectionId) ??
+      createDeterministicId(
+        "design_system_variable_collection",
+        input.catalog.fileReference.fileKey,
+        variable.collectionId
+      ),
+    resolvedType:
+      variable.type === "color"
+        ? "COLOR"
+        : variable.type === "number"
+          ? "FLOAT"
+          : variable.type === "boolean"
+            ? "BOOLEAN"
+            : variable.type === "string"
+              ? "STRING"
+              : "UNKNOWN",
+    scopes: variable.scopes,
+    valuesByMode: variable.resolvedValuesByMode
+  }));
+
+  const styles = input.catalog.styles.map((style) => ({
+    id: createDeterministicId(
+      "design_system_style",
+      input.catalog.fileReference.fileKey,
+      style.id
+    ),
+    figmaStyleId: style.id,
+    ...(style.key ? { key: style.key } : {}),
+    ...(style.nodeReference ? { nodeId: style.nodeReference.nodeId } : {}),
+    name: style.name,
+    ...(style.description ? { description: style.description } : {}),
+    styleType:
+      style.styleType === "color"
+        ? "PAINT"
+        : style.styleType === "text"
+          ? "TEXT"
+          : style.styleType === "effect"
+            ? "EFFECT"
+            : style.styleType === "grid"
+              ? "GRID"
+              : "UNKNOWN",
+    publicationStatus: style.key ? "PUBLISHED" : style.remote ? "UNKNOWN" : "LOCAL_ONLY"
+  }));
+
+  const variantAxisCount = componentSets.reduce(
+    (sum, componentSet) => sum + componentSet.variantAxes.length,
+    0
+  );
+  const variantOptionCount = componentSets.reduce(
+    (sum, componentSet) =>
+      sum +
+      componentSet.variantAxes.reduce((axisSum, axis) => axisSum + axis.options.length, 0),
+    0
+  );
+  const totalPropertyDefinitions = components.reduce(
+    (sum, component) => sum + component.propertyDefinitions.length,
+    0
+  );
+  const duplicateKeysRemoved =
+    input.audit.componentCount - new Set(input.catalog.components.map((component) => component.key ?? component.figmaNodeId)).size;
+  const malformedVariants = input.catalog.components.filter(
+    (component) =>
+      component.name.includes("=") &&
+      component.variants.length === 0
+  ).length;
+
+  const diagnostics = createDiagnostics({
+    catalog: input.catalog,
+    audit: input.audit,
+    scanResult: input.scanResult,
+    libraryStatus: library.status
+  });
+
+  return DesignSystemDiscoveryArtifactSchema.parse({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: createDeterministicId(
+      "design_system",
+      input.catalog.fileReference.fileKey,
+      input.catalog.catalogVersion.fileVersion ?? input.catalog.catalogVersion.sourceFingerprint
+    ),
+    version: "1",
+    runId: input.runId,
+    generatedAt: input.scanResult.completedAt ?? input.catalog.catalogVersion.capturedAt,
+    source: {
+      fileKey: input.catalog.fileReference.fileKey,
+      fileName: input.catalog.fileReference.fileName,
+      normalizedUrl: `https://www.figma.com/design/${input.catalog.fileReference.fileKey}`,
+      ...(input.catalog.fileReference.lastModified
+        ? { lastModified: input.catalog.fileReference.lastModified }
+        : {}),
+      ...(input.catalog.fileReference.fileVersion
+        ? { version: input.catalog.fileReference.fileVersion }
+        : {})
+    },
+    library,
+    pages,
+    components,
+    componentSets,
+    variables,
+    variableCollections,
+    styles,
+    summary: {
+      pages: pages.length,
+      totalComponents: components.length,
+      publishedComponents: library.publishedComponents,
+      localOnlyComponents: library.localOnlyComponents,
+      totalComponentSets: componentSets.length,
+      publishedComponentSets: library.publishedComponentSets,
+      totalVariantAxes: variantAxisCount,
+      totalVariantOptions: variantOptionCount,
+      totalComponentProperties: totalPropertyDefinitions,
+      totalVariables: variables.length,
+      totalVariableCollections: variableCollections.length,
+      totalStyles: styles.length,
+      componentsWithTextSlots: components.filter((component) => component.textSlots.length > 0).length,
+      componentsWithNestedInstances: components.filter((component) => component.nestedInstances.length > 0).length,
+      duplicateKeysRemoved: Math.max(0, duplicateKeysRemoved),
+      malformedVariants,
+      truncated: input.catalog.catalogVersion.incomplete
+    },
+    diagnostics,
+    sourceCatalogId: input.catalog.id,
+    sourceScanId: input.scanResult.id,
+    sourceAuditId: input.audit.id
+  });
+};

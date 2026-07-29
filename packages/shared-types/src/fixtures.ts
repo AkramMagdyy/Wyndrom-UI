@@ -589,6 +589,13 @@ export const createFoundationFixtureBundle = (): FoundationFixtureBundle => {
           textStyleIds: [],
           variableBindingIds: []
         },
+        textSlots: [
+          {
+            nodeId: "2:11:text",
+            name: "Label",
+            defaultText: "Create user"
+          }
+        ],
         warnings: [],
         nodeReference: {
           nodeId: "2:11",
