@@ -7,6 +7,7 @@ import {
   type ComponentMatch,
   type ComponentMatchRequest,
   type MatchOverride,
+  type PageStructureArtifact,
   type ClassificationOverride,
   type ClassificationStatusRecord,
   type UIClassificationRequest,
@@ -58,6 +59,12 @@ export interface NormalizedPageRepository {
   save(page: NormalizedUIPage): Promise<void>;
   getById(id: string): Promise<NormalizedUIPage | undefined>;
   getByCaptureId(captureId: string): Promise<NormalizedUIPage | undefined>;
+}
+
+export interface PageStructureRepository {
+  save(structure: PageStructureArtifact): Promise<void>;
+  getById(id: string): Promise<PageStructureArtifact | undefined>;
+  getByCaptureId(captureId: string): Promise<PageStructureArtifact | undefined>;
 }
 
 export interface ClassificationRequestRepository {
@@ -264,6 +271,24 @@ export class InMemoryNormalizedPageRepository implements NormalizedPageRepositor
   }
 
   public async getByCaptureId(captureId: string): Promise<NormalizedUIPage | undefined> {
+    const all = await this.store.list();
+
+    return all.find((record) => record.captureId === captureId);
+  }
+}
+
+export class InMemoryPageStructureRepository implements PageStructureRepository {
+  private readonly store = new InMemoryStore<PageStructureArtifact>();
+
+  public async save(structure: PageStructureArtifact): Promise<void> {
+    await this.store.save(structure);
+  }
+
+  public async getById(id: string): Promise<PageStructureArtifact | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByCaptureId(captureId: string): Promise<PageStructureArtifact | undefined> {
     const all = await this.store.list();
 
     return all.find((record) => record.captureId === captureId);

@@ -22,6 +22,7 @@ const createSnapshot = (
   stageStatuses: [
     { stage: "INPUT_VALIDATION", status: "COMPLETED", attempts: 1 },
     { stage: "PRODUCTION_CAPTURE", status: "COMPLETED", attempts: 1 },
+    { stage: "PAGE_STRUCTURE_UNDERSTANDING", status: "COMPLETED", attempts: 1 },
     { stage: "UI_NORMALIZATION", status: "PARTIALLY_COMPLETED", attempts: 2 },
     { stage: "UI_CLASSIFICATION", status: "FAILED", attempts: 1 }
   ],
@@ -78,7 +79,7 @@ describe("analysis interface helpers", () => {
       running: false
     });
 
-    expect(stages).toHaveLength(7);
+    expect(stages).toHaveLength(8);
     expect(stages.every((stage) => stage.status === "PENDING")).toBe(true);
   });
 
@@ -91,8 +92,8 @@ describe("analysis interface helpers", () => {
     });
 
     expect(stages[0]?.status).toBe("COMPLETED");
-    expect(stages[2]?.status).toBe("PARTIALLY_COMPLETED");
-    expect(stages[3]?.status).toBe("FAILED");
+    expect(stages[3]?.status).toBe("PARTIALLY_COMPLETED");
+    expect(stages[4]?.status).toBe("FAILED");
   });
 
   it("marks partial completion clearly in the result headline", () => {

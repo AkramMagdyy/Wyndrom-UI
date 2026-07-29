@@ -63,6 +63,7 @@ import styles from "./analysis-workspace.module.css";
 type ResultTab =
   | "overview"
   | "captured-ui"
+  | "page-structure"
   | "classification"
   | "component-matches"
   | "review-queue"
@@ -72,6 +73,7 @@ type ResultTab =
 const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
   { id: "overview", label: "Overview" },
   { id: "captured-ui", label: "Captured UI" },
+  { id: "page-structure", label: "Page Structure" },
   { id: "classification", label: "Classification" },
   { id: "component-matches", label: "Component Matches" },
   { id: "review-queue", label: "Review Queue" },
@@ -115,6 +117,101 @@ const formatConfidenceLabel = (
 
   return confidenceLabel;
 };
+
+const formatPageStructureKindLabel = (value: string): string =>
+  value
+    .split(/[_-]/g)
+    .filter((part) => part.length > 0)
+    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`)
+    .join(" ");
+
+const findPageStructureNodeById = (
+  node: NonNullable<DashboardSnapshot["pageStructure"]>["root"] | undefined,
+  nodeId: string | null
+): NonNullable<DashboardSnapshot["pageStructure"]>["root"] | null => {
+  if (!node || !nodeId) {
+    return null;
+  }
+
+  if (node.id === nodeId) {
+    return node;
+  }
+
+  for (const child of node.children) {
+    const found = findPageStructureNodeById(child, nodeId);
+
+    if (found) {
+      return found;
+    }
+  }
+
+  return null;
+};
+
+function PageStructureTreeNode(props: {
+  node: NonNullable<DashboardSnapshot["pageStructure"]>["root"];
+  selectedNodeId: string | null;
+  expandedNodeIds: Set<string>;
+  onSelect: (nodeId: string) => void;
+  onToggle: (nodeId: string) => void;
+  level?: number;
+}) {
+  const level = props.level ?? 0;
+  const hasChildren = props.node.children.length > 0;
+  const expanded = props.expandedNodeIds.has(props.node.id);
+  const selected = props.selectedNodeId === props.node.id;
+
+  return (
+    <div className={styles.treeNode}>
+      <div
+        className={`${styles.treeRow} ${selected ? styles.treeRowSelected : ""}`}
+        style={{ paddingLeft: `${level * 16}px` }}
+      >
+        <button
+          type="button"
+          className={styles.treeToggle}
+          onClick={() => {
+            if (hasChildren) {
+              props.onToggle(props.node.id);
+            }
+          }}
+          aria-label={hasChildren ? (expanded ? "Collapse node" : "Expand node") : "Leaf node"}
+        >
+          {hasChildren ? (expanded ? "-" : "+") : "•"}
+        </button>
+        <button
+          type="button"
+          className={styles.treeRowButton}
+          onClick={() => props.onSelect(props.node.id)}
+        >
+          <span className={styles.treeKind}>
+            {formatPageStructureKindLabel(props.node.kind)}
+          </span>
+          <span className={styles.treeName}>{props.node.name}</span>
+          <span className={styles.treeMeta}>
+            {Math.round(props.node.confidence * 100)}% · {Math.round(props.node.geometry.width)}×
+            {Math.round(props.node.geometry.height)} · {props.node.childIds.length} children
+          </span>
+        </button>
+      </div>
+      {hasChildren && expanded ? (
+        <div className={styles.treeChildren}>
+          {props.node.children.map((child) => (
+            <PageStructureTreeNode
+              key={child.id}
+              node={child}
+              selectedNodeId={props.selectedNodeId}
+              expandedNodeIds={props.expandedNodeIds}
+              onSelect={props.onSelect}
+              onToggle={props.onToggle}
+              level={level + 1}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export default function AnalysisWorkspace(props: {
   nodeEnv?: string;
@@ -199,6 +296,12 @@ export default function AnalysisWorkspace(props: {
   const [selectedCapturedUiElementId, setSelectedCapturedUiElementId] = useState<
     string | null
   >(props.initialSelectedCapturedUiElementId ?? null);
+  const [selectedPageStructureNodeId, setSelectedPageStructureNodeId] = useState<
+    string | null
+  >(null);
+  const [expandedPageStructureNodeIds, setExpandedPageStructureNodeIds] = useState<
+    Set<string>
+  >(new Set());
   const [classificationSearchQuery, setClassificationSearchQuery] = useState(
     props.initialClassificationSearchQuery ?? ""
   );
@@ -449,6 +552,16 @@ export default function AnalysisWorkspace(props: {
         setSelectedCapturedUiElementId(
           result.snapshot.capturedUiElements?.[0]?.id ?? null
         );
+        setSelectedPageStructureNodeId(
+          result.snapshot.pageStructure?.root.id ?? null
+        );
+        setExpandedPageStructureNodeIds(
+          new Set(
+            result.snapshot.pageStructure
+              ? [result.snapshot.pageStructure.root.id]
+              : []
+          )
+        );
         setSelectedClassificationId(
           result.snapshot.classifiedUiElements?.[0]?.id ?? null
         );
@@ -498,6 +611,7 @@ export default function AnalysisWorkspace(props: {
     ) ?? [];
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
   const captureOverview = snapshot?.captureOverview;
+  const pageStructure = snapshot?.pageStructure;
   const capturedUiElements = getCapturedUiElements(snapshot);
   const classifiedUiElements = getClassifiedUiElements(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
@@ -610,6 +724,13 @@ export default function AnalysisWorkspace(props: {
   const captureFailureStage = snapshot?.stageStatuses.find(
     (stage) => stage.stage === "PRODUCTION_CAPTURE" && stage.failure
   );
+  const pageStructureFailureStage = snapshot?.stageStatuses.find(
+    (stage) => stage.stage === "PAGE_STRUCTURE_UNDERSTANDING" && stage.failure
+  );
+  const selectedPageStructureNode = findPageStructureNodeById(
+    pageStructure?.root,
+    selectedPageStructureNodeId
+  );
   const selectedClassificationComponentMatch = getComponentMatchForClassification(
     componentMatchResults,
     selectedClassification?.id ?? null
@@ -662,6 +783,24 @@ export default function AnalysisWorkspace(props: {
   }, [selectedCapturedUiElement?.id, selectedCapturedUiElementId]);
 
   useEffect(() => {
+    if (!pageStructure) {
+      if (selectedPageStructureNodeId !== null) {
+        setSelectedPageStructureNodeId(null);
+      }
+      return;
+    }
+
+    if (!selectedPageStructureNode) {
+      setSelectedPageStructureNodeId(pageStructure.root.id);
+      setExpandedPageStructureNodeIds(new Set([pageStructure.root.id]));
+    }
+  }, [
+    pageStructure,
+    selectedPageStructureNode,
+    selectedPageStructureNodeId
+  ]);
+
+  useEffect(() => {
     if (selectedClassification?.id !== selectedClassificationId) {
       setSelectedClassificationId(selectedClassification?.id ?? null);
     }
@@ -684,6 +823,20 @@ export default function AnalysisWorkspace(props: {
       setSelectedDesignSystemGapId(selectedDesignSystemGap?.id ?? null);
     }
   }, [selectedDesignSystemGap?.id, selectedDesignSystemGapId]);
+
+  function handleTogglePageStructureNode(nodeId: string): void {
+    setExpandedPageStructureNodeIds((current) => {
+      const next = new Set(current);
+
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+
+      return next;
+    });
+  }
 
   function handleViewClassificationFromCaptured(): void {
     if (!selectedCapturedElementClassification) {
@@ -1977,6 +2130,299 @@ export default function AnalysisWorkspace(props: {
                         )}
                       </>
                         )}
+                      </>
+                    )}
+                  </>
+                ) : null}
+
+                {selectedTab === "page-structure" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Page Structure</h3>
+                    <p className={styles.tabText}>
+                      Verify the deterministic hierarchical structure built from the
+                      Phase 1 capture artifact.
+                    </p>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to inspect the generated page structure.
+                        </p>
+                      </div>
+                    ) : !captureOverview ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Capture artifact unavailable
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          Page Structure requires a successful Production Capture stage.
+                        </p>
+                      </div>
+                    ) : pageStructureFailureStage?.failure ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Page structure build failed safely
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          {pageStructureFailureStage.failure.safeMessage}
+                        </p>
+                        <p className={styles.detailCopy}>
+                          Code: <strong>{pageStructureFailureStage.failure.code}</strong>
+                        </p>
+                      </div>
+                    ) : !pageStructure ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Structure artifact unavailable
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response does not include a Page Structure artifact yet.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.captureOverviewGrid}>
+                          <article className={styles.card}>
+                            <h4 className={styles.detailTitle}>Structure summary</h4>
+                            <div className={styles.capturedUiDefinitionGrid}>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Total nodes</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.totalStructureNodes}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Page regions</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.pageRegions.length > 0
+                                    ? pageStructure.summary.pageRegions
+                                        .map((item) =>
+                                          formatPageStructureKindLabel(item)
+                                        )
+                                        .join(", ")
+                                    : "None inferred"}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Forms</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.forms}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Field groups</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.fieldGroups}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Inputs</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.inputs}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Buttons</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.buttons}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Cards</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.cards}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Tables</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.tables}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>
+                                  Repeated groups
+                                </span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.repeatedGroups}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>
+                                  Low-confidence nodes
+                                </span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.lowConfidenceNodes}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Maximum depth</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.maximumDepth}
+                                </p>
+                              </div>
+                              <div className={styles.definitionItem}>
+                                <span className={styles.definitionLabel}>Truncated</span>
+                                <p className={styles.definitionValue}>
+                                  {pageStructure.summary.truncated ? "Yes" : "No"}
+                                </p>
+                              </div>
+                            </div>
+                            {pageStructure.diagnostics.length > 0 ? (
+                              <div className={styles.inlineList}>
+                                {pageStructure.diagnostics.map((diagnostic) => (
+                                  <span key={diagnostic.code} className={styles.tag}>
+                                    {diagnostic.code}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+                          </article>
+                        </div>
+
+                        <div className={styles.capturedUiExplorerGrid}>
+                          <div className={styles.capturedUiList}>
+                            <div className={styles.treeRoot}>
+                              <PageStructureTreeNode
+                                node={pageStructure.root}
+                                selectedNodeId={selectedPageStructureNodeId}
+                                expandedNodeIds={expandedPageStructureNodeIds}
+                                onSelect={setSelectedPageStructureNodeId}
+                                onToggle={handleTogglePageStructureNode}
+                              />
+                            </div>
+                          </div>
+
+                          <aside
+                            className={styles.capturedUiDetailsPanel}
+                            aria-label="Selected page structure node details"
+                          >
+                            {selectedPageStructureNode ? (
+                              <>
+                                <div className={styles.detailHeader}>
+                                  <h4 className={styles.detailTitle}>
+                                    Structure node details
+                                  </h4>
+                                  <span className={styles.tag}>
+                                    {formatPageStructureKindLabel(
+                                      selectedPageStructureNode.kind
+                                    )}
+                                  </span>
+                                </div>
+                                <div className={styles.capturedUiDefinitionGrid}>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Structure ID</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.id}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Parent ID</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.parentId ?? "Root node"}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>
+                                      Source captured-node IDs
+                                    </span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.sourceNodeIds.join(", ")}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Name</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.name}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Confidence</span>
+                                    <p className={styles.definitionValue}>
+                                      {Math.round(
+                                        selectedPageStructureNode.confidence * 100
+                                      )}
+                                      % · {selectedPageStructureNode.confidenceLabel}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Geometry</span>
+                                    <p className={styles.definitionValue}>
+                                      x: {selectedPageStructureNode.geometry.x}, y:{" "}
+                                      {selectedPageStructureNode.geometry.y}, width:{" "}
+                                      {selectedPageStructureNode.geometry.width}, height:{" "}
+                                      {selectedPageStructureNode.geometry.height}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Layout mode</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.layout.mode}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Gap</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.layout.gap ?? "Not inferred"}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Padding</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.layout.padding ??
+                                        "Not inferred"}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Sizing</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.layout.sizing ??
+                                        "Not inferred"}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Columns</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.layout.columns ??
+                                        "Not applicable"}
+                                    </p>
+                                  </div>
+                                  <div className={styles.definitionItem}>
+                                    <span className={styles.definitionLabel}>Child count</span>
+                                    <p className={styles.definitionValue}>
+                                      {selectedPageStructureNode.childIds.length}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>Evidence</span>
+                                  <p className={styles.definitionValue}>
+                                    {selectedPageStructureNode.evidence.length > 0
+                                      ? selectedPageStructureNode.evidence
+                                          .map(
+                                            (item) =>
+                                              `${item.signal} (${Math.round(
+                                                item.weight * 100
+                                              )}%): ${item.description}`
+                                          )
+                                          .join(" | ")
+                                      : "No evidence recorded"}
+                                  </p>
+                                </div>
+                              </>
+                            ) : (
+                              <div className={styles.emptyState}>
+                                <h4 className={styles.emptyTitle}>
+                                  Select a structure node
+                                </h4>
+                                <p className={styles.emptyCopy}>
+                                  Choose a node from the tree to inspect its inferred
+                                  evidence and layout properties.
+                                </p>
+                              </div>
+                            )}
+                          </aside>
+                        </div>
                       </>
                     )}
                   </>

@@ -163,6 +163,7 @@ export type AnalysisRunResult = AnalysisRunSuccess | AnalysisRunFailure;
 export const ANALYSIS_STAGE_ORDER = [
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
+  "PAGE_STRUCTURE_UNDERSTANDING",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -173,6 +174,8 @@ export const ANALYSIS_STAGE_ORDER = [
 const STAGE_DESCRIPTIONS: Record<(typeof ANALYSIS_STAGE_ORDER)[number], string> = {
   INPUT_VALIDATION: "Checks the request inputs and environment readiness.",
   PRODUCTION_CAPTURE: "Captures the configured production interface safely.",
+  PAGE_STRUCTURE_UNDERSTANDING:
+    "Builds a deterministic page structure artifact from the capture.",
   UI_NORMALIZATION: "Converts captured structure into normalized UI evidence.",
   UI_CLASSIFICATION: "Classifies interface elements into known UI types.",
   FIGMA_CATALOG_LOADING: "Loads the design-system catalog from the configured source.",

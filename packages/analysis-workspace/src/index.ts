@@ -14,10 +14,12 @@ import type {
   FigmaCatalogAuditRepository,
   FigmaCatalogRepository,
   FigmaCatalogScanRepository,
+  PageStructureRepository,
   NormalizedPageRepository,
   ProductContextRepository
 } from "@wyndrom/persistence";
 import type { UINormalizationService } from "@wyndrom/production-model";
+import type { PageStructureService } from "../../page-structure/src/index.js";
 import {
   CURRENT_SCHEMA_VERSION,
   AnalysisExportSchema,
@@ -51,6 +53,7 @@ import {
   type FigmaCatalogScanRequest,
   type FigmaCatalogScanResult,
   type FigmaDesignSystemCatalog,
+  type PageStructureArtifact,
   type NormalizedUIPage,
   type ProductContext,
   type ProductionPageCapture,
@@ -61,6 +64,7 @@ import type { UIClassificationService } from "@wyndrom/ui-classifier";
 
 import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, createFixtureScanRequest } from "@wyndrom/figma-catalog";
 import { PlaywrightBrowserCaptureService, LocalArtifactStorage, FixtureBrowserCaptureService, DEFAULT_NETWORK_POLICY } from "@wyndrom/browser-capture";
+import { DeterministicPageStructureService } from "../../page-structure/src/index.js";
 import { FixtureUINormalizationService, ProductionUINormalizationService } from "@wyndrom/production-model";
 import { FixtureComponentMatchingService, ProductionComponentMatchingService } from "@wyndrom/component-matcher";
 import { ProductionUIClassificationService, RuleBasedFixtureClassificationService } from "@wyndrom/ui-classifier";
@@ -77,6 +81,7 @@ import {
   InMemoryFigmaCatalogAuditRepository,
   InMemoryFigmaCatalogRepository,
   InMemoryFigmaCatalogScanRepository,
+  InMemoryPageStructureRepository,
   InMemoryNormalizationRequestRepository,
   InMemoryNormalizationStatusRepository,
   InMemoryNormalizedPageRepository,
@@ -86,6 +91,7 @@ import {
 const PIPELINE_STAGE_ORDER: AnalysisRunStageType[] = [
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
+  "PAGE_STRUCTURE_UNDERSTANDING",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -102,6 +108,7 @@ interface AnalysisWorkspacePersistence {
   exports: AnalysisExportRepository;
   products: ProductContextRepository;
   captures: CaptureRepository;
+  pageStructures: PageStructureRepository;
   normalizedPages: NormalizedPageRepository;
   classifications: ClassificationResultRepository;
   catalogs: FigmaCatalogRepository;
@@ -112,6 +119,7 @@ interface AnalysisWorkspacePersistence {
 
 interface AnalysisWorkspaceDependencies {
   captureService: BrowserCaptureService;
+  structureService: PageStructureService;
   normalizationService: UINormalizationService;
   classificationService: UIClassificationService;
   figmaScanner: FigmaCatalogScannerService;
@@ -120,6 +128,7 @@ interface AnalysisWorkspaceDependencies {
 
 interface StageArtifacts {
   capture?: ProductionPageCapture;
+  pageStructure?: PageStructureArtifact;
   normalizedPage?: NormalizedUIPage;
   classification?: UIClassificationResult;
   catalog?: FigmaDesignSystemCatalog;
@@ -136,6 +145,7 @@ export interface AnalysisWorkspaceRunResult {
   report: AnalysisRunReport;
   exports: AnalysisExport[];
   capture?: ProductionPageCapture;
+  pageStructure?: PageStructureArtifact;
   classification?: UIClassificationResult;
   match?: ComponentMatch;
 }
@@ -465,6 +475,11 @@ export class AnalysisWorkspaceService {
     const capture =
       artifacts.capture ??
       (run.captureId ? await this.persistence.captures.getById(run.captureId) : undefined);
+    const pageStructure =
+      artifacts.pageStructure ??
+      (run.structureId
+        ? await this.persistence.pageStructures.getById(run.structureId)
+        : undefined);
     const classification =
       artifacts.classification ??
       (run.classificationId
@@ -497,6 +512,7 @@ export class AnalysisWorkspaceService {
         }),
       exports: exportRecords,
       ...(capture ? { capture } : {}),
+      ...(pageStructure ? { pageStructure } : {}),
       ...(classification ? { classification } : {}),
       ...(match ? { match } : {})
     });
@@ -650,11 +666,14 @@ export class AnalysisWorkspaceService {
       );
     }
 
-    const [report, reviewDecisions, capture, normalizedPage, classification, match] =
+    const [report, reviewDecisions, capture, pageStructure, _normalizedPage, classification, match] =
       await Promise.all([
         this.persistence.reports.getByAnalysisRunId(analysisRunId),
         this.persistence.reviewDecisions.listByAnalysisRunId(analysisRunId),
         run.captureId ? this.persistence.captures.getById(run.captureId) : Promise.resolve(undefined),
+        run.structureId
+          ? this.persistence.pageStructures.getById(run.structureId)
+          : Promise.resolve(undefined),
         run.normalizationId
           ? this.persistence.normalizedPages.getById(run.normalizationId)
           : Promise.resolve(undefined),
@@ -693,13 +712,15 @@ export class AnalysisWorkspaceService {
               }))
             }
           : null,
-        uiStructure: normalizedPage
+        uiStructure: pageStructure
           ? {
-              rootElementIds: normalizedPage.rootElementIds,
-              regionTypes: normalizedPage.regions.map((region) => region.type),
-              repeatedPatterns: normalizedPage.repeatedPatterns.map((pattern) => pattern.patternId),
-              elementCount: normalizedPage.elements.length,
-              warnings: normalizedPage.warnings
+              rootNodeId: pageStructure.root.id,
+              totalStructureNodes: pageStructure.summary.totalStructureNodes,
+              forms: pageStructure.summary.forms,
+              repeatedGroups: pageStructure.summary.repeatedGroups,
+              warnings: pageStructure.diagnostics
+                .filter((diagnostic) => diagnostic.severity !== "INFO")
+                .map((diagnostic) => diagnostic.code)
             }
           : null,
         classification: classification
@@ -803,6 +824,8 @@ export class AnalysisWorkspaceService {
         return this.validateRun(run);
       case "PRODUCTION_CAPTURE":
         return this.executeCapture(run, artifacts);
+      case "PAGE_STRUCTURE_UNDERSTANDING":
+        return this.executePageStructure(run, artifacts);
       case "UI_NORMALIZATION":
         return this.executeNormalization(run, artifacts);
       case "UI_CLASSIFICATION":
@@ -948,6 +971,63 @@ export class AnalysisWorkspaceService {
       status: result.value.status === "PARTIALLY_COMPLETED" ? "PARTIALLY_COMPLETED" : "COMPLETED",
       outputReferences: [result.value.id],
       warnings: result.value.warnings.map((warning) => warning.code),
+      retryable: false
+    });
+  }
+
+  private async executePageStructure(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const capture =
+      artifacts.capture ??
+      (run.captureId ? await this.persistence.captures.getById(run.captureId) : undefined);
+
+    if (!capture) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: "Page structure building requires a captured page."
+        })
+      );
+    }
+
+    const result = await this.dependencies.structureService.build({
+      runId: run.id,
+      capture
+    });
+
+    if (!result.ok) {
+      return result;
+    }
+
+    artifacts.pageStructure = result.value;
+    await this.persistence.pageStructures.save(result.value);
+    await this.updateRun(run, {
+      structureId: result.value.id,
+      artifactReferences: [
+        ...run.artifactReferences,
+        {
+          id: createStableId("asset", result.value.id.replace("page_structure_", "structureartifact")),
+          artifactType: "PAGE_STRUCTURE_ARTIFACT",
+          referenceId: result.value.id,
+          label: "Page structure artifact",
+          contentType: "application/json",
+          createdAt: result.value.generatedAt
+        }
+      ]
+    });
+
+    return ok({
+      status:
+        result.value.truncated ||
+        result.value.diagnostics.some((diagnostic) => diagnostic.severity === "WARNING")
+          ? "PARTIALLY_COMPLETED"
+          : "COMPLETED",
+      outputReferences: [result.value.id],
+      warnings: result.value.diagnostics
+        .filter((diagnostic) => diagnostic.severity !== "INFO")
+        .map((diagnostic) => diagnostic.code),
       retryable: false
     });
   }
@@ -1566,6 +1646,7 @@ export const createFixtureAnalysisWorkspace = (
     exports: new InMemoryAnalysisExportRepository(),
     products: productContextRepository,
     captures: new InMemoryCaptureRepository(),
+    pageStructures: new InMemoryPageStructureRepository(),
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
@@ -1576,6 +1657,7 @@ export const createFixtureAnalysisWorkspace = (
 
   const dependencies: AnalysisWorkspaceDependencies = {
     captureService: new FixtureBrowserCaptureService({ artifactStorage }),
+    structureService: new DeterministicPageStructureService(),
     normalizationService: new FixtureUINormalizationService({
       requests: new InMemoryNormalizationRequestRepository(),
       statuses: new InMemoryNormalizationStatusRepository(),
@@ -1624,6 +1706,7 @@ export const createRealAnalysisWorkspace = (
     exports: new InMemoryAnalysisExportRepository(),
     products: productContextRepository,
     captures: new InMemoryCaptureRepository(),
+    pageStructures: new InMemoryPageStructureRepository(),
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
@@ -1650,6 +1733,7 @@ export const createRealAnalysisWorkspace = (
         }
       }
     ),
+    structureService: new DeterministicPageStructureService(),
     normalizationService: new ProductionUINormalizationService({
       requests: new InMemoryNormalizationRequestRepository(),
       statuses: new InMemoryNormalizationStatusRepository(),

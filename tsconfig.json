@@ -25,6 +25,7 @@
       "@wyndrom/design-system-governance": ["packages/design-system-governance/src/index.ts"],
       "@wyndrom/figma-catalog": ["packages/figma-catalog/src/index.ts"],
       "@wyndrom/persistence": ["packages/persistence/src/index.ts"],
+      "@wyndrom/page-structure": ["packages/page-structure/src/index.ts"],
       "@wyndrom/production-model": ["packages/production-model/src/index.ts"],
       "@wyndrom/reconstruction-engine": ["packages/reconstruction-engine/src/index.ts"],
       "@wyndrom/shared-types": ["packages/shared-types/src/index.ts"],

@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -504,6 +504,212 @@ export const ProductionPageCaptureSchema = z.object({
   summary: CaptureSummarySchema.optional(),
   truncated: z.boolean().default(false),
   captureEngineVersion: z.string().optional()
+});
+
+export const PageStructureKindSchema = z.enum([
+  "PAGE",
+  "HEADER",
+  "FOOTER",
+  "NAVIGATION",
+  "SIDEBAR",
+  "MAIN",
+  "SECTION",
+  "CONTAINER",
+  "FORM",
+  "FIELD_GROUP",
+  "LABEL",
+  "INPUT",
+  "TEXTAREA",
+  "SELECT",
+  "CHECKBOX",
+  "RADIO",
+  "BUTTON",
+  "LINK",
+  "CARD",
+  "TABLE",
+  "TABLE_HEADER",
+  "TABLE_ROW",
+  "TABLE_CELL",
+  "LIST",
+  "LIST_ITEM",
+  "REPEATED_GROUP",
+  "TEXT_GROUP",
+  "TEXT",
+  "IMAGE",
+  "ICON",
+  "OVERLAY",
+  "MODAL",
+  "UNKNOWN"
+]);
+
+export const PageStructureLayoutModeSchema = z.enum([
+  "HORIZONTAL",
+  "VERTICAL",
+  "GRID",
+  "FREE",
+  "NONE"
+]);
+
+export const PageStructureSizingBehaviorSchema = z.enum([
+  "FIXED",
+  "FILL",
+  "HUG",
+  "UNKNOWN"
+]);
+
+export const PageStructureEvidenceSignalSchema = z.enum([
+  "SEMANTIC_TAG",
+  "ARIA_ROLE",
+  "DOM_HIERARCHY",
+  "GEOMETRY",
+  "LAYOUT_STYLE",
+  "PROXIMITY",
+  "ALIGNMENT",
+  "REPETITION",
+  "FORM_RELATION",
+  "TEXT_RELATION",
+  "INTERACTION",
+  "VISUAL_GROUPING"
+]);
+
+export const PageStructureEvidenceSchema = z.object({
+  signal: PageStructureEvidenceSignalSchema,
+  weight: z.number().min(0).max(1),
+  description: z.string().min(1).max(160),
+  sourceNodeIds: z.array(StableIdSchema).default([])
+});
+
+export const PageStructureLayoutSchema = z.object({
+  mode: PageStructureLayoutModeSchema,
+  gap: z.number().nonnegative().optional(),
+  padding: z
+    .object({
+      top: z.number().nonnegative(),
+      right: z.number().nonnegative(),
+      bottom: z.number().nonnegative(),
+      left: z.number().nonnegative()
+    })
+    .optional(),
+  alignment: z
+    .object({
+      primary: z.enum(["START", "CENTER", "END", "SPACE_BETWEEN"]).optional(),
+      counter: z.enum(["START", "CENTER", "END", "STRETCH"]).optional()
+    })
+    .optional(),
+  sizing: z
+    .object({
+      width: PageStructureSizingBehaviorSchema,
+      height: PageStructureSizingBehaviorSchema
+    })
+    .optional(),
+  columns: z.number().int().positive().optional()
+});
+
+interface PageStructureNodeShape {
+  id: string;
+  parentId: string | null;
+  sourceNodeIds: string[];
+  kind: z.infer<typeof PageStructureKindSchema>;
+  name: string;
+  confidence: number;
+  evidence: Array<z.infer<typeof PageStructureEvidenceSchema>>;
+  geometry: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  layout: z.infer<typeof PageStructureLayoutSchema>;
+  childIds: string[];
+  children: PageStructureNodeShape[];
+}
+
+export const PageStructureNodeSchema: z.ZodType<PageStructureNodeShape> = z.lazy(() =>
+  z.object({
+    id: StableIdSchema,
+    parentId: StableIdSchema.nullable(),
+    sourceNodeIds: z.array(StableIdSchema).default([]),
+    kind: PageStructureKindSchema,
+    name: z.string().min(1).max(120),
+    confidence: z.number().min(0).max(1),
+    evidence: z.array(PageStructureEvidenceSchema).default([]),
+    geometry: z.object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number().nonnegative(),
+      height: z.number().nonnegative()
+    }),
+    layout: PageStructureLayoutSchema,
+    childIds: z.array(StableIdSchema).default([]),
+    children: z.array(PageStructureNodeSchema).default([])
+  })
+);
+
+export const PageStructureNodeRecordSchema = z.object({
+  id: StableIdSchema,
+  parentId: StableIdSchema.nullable(),
+  childIds: z.array(StableIdSchema).default([]),
+  sourceNodeIds: z.array(StableIdSchema).default([]),
+  kind: PageStructureKindSchema,
+  name: z.string().min(1).max(120),
+  confidence: z.number().min(0).max(1),
+  geometry: z.object({
+    x: z.number(),
+    y: z.number(),
+    width: z.number().nonnegative(),
+    height: z.number().nonnegative()
+  }),
+  layout: PageStructureLayoutSchema,
+  evidence: z.array(PageStructureEvidenceSchema).default([])
+});
+
+export const PageStructureSummarySchema = z.object({
+  totalStructureNodes: z.number().int().nonnegative(),
+  maximumDepth: z.number().int().nonnegative(),
+  regionCounts: z
+    .record(PageStructureKindSchema, z.number().int().nonnegative())
+    .default(() =>
+      Object.fromEntries(
+        PageStructureKindSchema.options.map((kind) => [kind, 0])
+      ) as Record<z.infer<typeof PageStructureKindSchema>, number>
+    ),
+  highConfidenceNodes: z.number().int().nonnegative(),
+  mediumConfidenceNodes: z.number().int().nonnegative(),
+  lowConfidenceNodes: z.number().int().nonnegative(),
+  forms: z.number().int().nonnegative(),
+  fieldGroups: z.number().int().nonnegative(),
+  inputs: z.number().int().nonnegative(),
+  buttons: z.number().int().nonnegative(),
+  cards: z.number().int().nonnegative(),
+  tables: z.number().int().nonnegative(),
+  repeatedGroups: z.number().int().nonnegative(),
+  collapsedWrappers: z.number().int().nonnegative(),
+  unknownNodes: z.number().int().nonnegative(),
+  truncated: z.boolean().default(false)
+});
+
+export const PageStructureDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  message: z.string().min(1).max(200),
+  retryable: z.boolean().default(false),
+  suggestedAction: z.string().max(200).optional(),
+  safeContext: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({})
+});
+
+export const PageStructureArtifactSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  version: z.literal("1"),
+  id: StableIdSchema,
+  runId: StableIdSchema,
+  captureId: StableIdSchema,
+  sourceCaptureVersion: SchemaVersionSchema,
+  root: PageStructureNodeSchema,
+  flatNodes: z.array(PageStructureNodeRecordSchema).default([]),
+  summary: PageStructureSummarySchema,
+  diagnostics: z.array(PageStructureDiagnosticSchema).default([]),
+  generatedAt: z.string().datetime(),
+  truncated: z.boolean().default(false)
 });
 
 export const NormalizedElementTypeSchema = z.enum([
@@ -2467,6 +2673,7 @@ export const AnalysisRunStatusSchema = z.enum([
 export const AnalysisRunStageTypeSchema = z.enum([
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
+  "PAGE_STRUCTURE_UNDERSTANDING",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -2504,6 +2711,7 @@ export const AnalysisRunArtifactReferenceSchema = z.object({
     "FULL_PAGE_SCREENSHOT",
     "RAW_CAPTURE_JSON",
     "HTML_SNAPSHOT",
+    "PAGE_STRUCTURE_ARTIFACT",
     "NORMALIZED_UI_TREE",
     "CLASSIFICATION_RESULT",
     "MATCHING_RESULT",
@@ -2604,7 +2812,7 @@ export const AnalysisRunProgressSchema = z.object({
   status: AnalysisRunStatusSchema,
   currentStage: AnalysisRunStageTypeSchema.optional(),
   completedStageCount: z.number().int().nonnegative().default(0),
-  totalStageCount: z.number().int().positive().default(7),
+  totalStageCount: z.number().int().positive().default(8),
   warningCount: z.number().int().nonnegative().default(0),
   blockingIssueCount: z.number().int().nonnegative().default(0),
   reviewItemCount: z.number().int().nonnegative().default(0),
@@ -2724,6 +2932,7 @@ export const AnalysisRunSchema = z.object({
   pipelineVersion: z.string().min(1),
   requestCorrelationId: z.string().min(1).optional(),
   captureId: StableIdSchema.optional(),
+  structureId: StableIdSchema.optional(),
   normalizationId: StableIdSchema.optional(),
   classificationId: StableIdSchema.optional(),
   catalogId: StableIdSchema.optional(),
@@ -2869,6 +3078,15 @@ export type ProductContext = z.infer<typeof ProductContextSchema>;
 export type ProductionPageCaptureRequest = z.infer<typeof ProductionPageCaptureRequestSchema>;
 export type ProductionPageCapture = z.infer<typeof ProductionPageCaptureSchema>;
 export type CaptureSummary = z.infer<typeof CaptureSummarySchema>;
+export type PageStructureKind = z.infer<typeof PageStructureKindSchema>;
+export type PageStructureEvidenceSignal = z.infer<typeof PageStructureEvidenceSignalSchema>;
+export type PageStructureEvidence = z.infer<typeof PageStructureEvidenceSchema>;
+export type PageStructureLayout = z.infer<typeof PageStructureLayoutSchema>;
+export type PageStructureNode = z.infer<typeof PageStructureNodeSchema>;
+export type PageStructureNodeRecord = z.infer<typeof PageStructureNodeRecordSchema>;
+export type PageStructureSummary = z.infer<typeof PageStructureSummarySchema>;
+export type PageStructureDiagnostic = z.infer<typeof PageStructureDiagnosticSchema>;
+export type PageStructureArtifact = z.infer<typeof PageStructureArtifactSchema>;
 export type RawCapturedElement = z.infer<typeof RawCapturedElementSchema>;
 export type NormalizationRequest = z.infer<typeof NormalizationRequestSchema>;
 export type NormalizationOptions = z.infer<typeof NormalizationOptionsSchema>;

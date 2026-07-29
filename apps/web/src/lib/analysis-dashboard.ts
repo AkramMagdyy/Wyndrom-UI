@@ -6,6 +6,7 @@ import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analy
 import type {
   AnalysisRunFailure,
   ComponentMatch,
+  PageStructureArtifact,
   ProductionPageCapture,
   UIClassificationResult
 } from "../../../../dist/packages/shared-types/src/index.js";
@@ -66,6 +67,7 @@ export interface DashboardSnapshot {
   productId: string;
   productionUrl: string;
   captureOverview?: CaptureOverviewSnapshot;
+  pageStructure?: PageStructureSnapshot;
   stageStatuses: Array<{
     stage: string;
     status: string;
@@ -168,6 +170,61 @@ export interface CaptureOverviewSnapshot {
     message: string;
     retryable: boolean;
   }>;
+}
+
+export interface PageStructureNodeSnapshot {
+  id: string;
+  parentId: string | null;
+  sourceNodeIds: string[];
+  kind: string;
+  name: string;
+  confidence: number;
+  confidenceLabel: "High" | "Medium" | "Low";
+  geometry: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  layout: {
+    mode: string;
+    gap?: number;
+    padding?: string;
+    sizing?: string;
+    columns?: number;
+  };
+  evidence: Array<{
+    signal: string;
+    weight: number;
+    description: string;
+  }>;
+  childIds: string[];
+  children: PageStructureNodeSnapshot[];
+}
+
+export interface PageStructureSnapshot {
+  root: PageStructureNodeSnapshot;
+  totalNodes: number;
+  maximumDepth: number;
+  diagnostics: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    message: string;
+    retryable: boolean;
+  }>;
+  summary: {
+    totalStructureNodes: number;
+    forms: number;
+    fieldGroups: number;
+    inputs: number;
+    buttons: number;
+    cards: number;
+    tables: number;
+    repeatedGroups: number;
+    lowConfidenceNodes: number;
+    truncated: boolean;
+    pageRegions: string[];
+  };
 }
 
 export interface ClassifiedUiElementSnapshot {
@@ -348,6 +405,7 @@ const CAPTURE_ERROR_RECOMMENDATIONS: Record<string, string> = {
 const stageTitles: Record<string, string> = {
   INPUT_VALIDATION: "Input Validation",
   PRODUCTION_CAPTURE: "Production Capture",
+  PAGE_STRUCTURE_UNDERSTANDING: "Page Structure Understanding",
   UI_NORMALIZATION: "UI Normalization",
   UI_CLASSIFICATION: "UI Classification",
   FIGMA_CATALOG_LOADING: "Figma Catalog Loading",
@@ -1382,6 +1440,101 @@ const createCaptureOverview = async (
   };
 };
 
+const toConfidenceLabel = (confidence: number): "High" | "Medium" | "Low" =>
+  confidence >= 0.85 ? "High" : confidence >= 0.6 ? "Medium" : "Low";
+
+const formatPaddingSummary = (
+  padding:
+    | {
+        top: number;
+        right: number;
+        bottom: number;
+        left: number;
+      }
+    | undefined
+): string | undefined =>
+  padding
+    ? `${padding.top}/${padding.right}/${padding.bottom}/${padding.left}`
+    : undefined;
+
+const formatSizingSummary = (
+  sizing:
+    | {
+        width: string;
+        height: string;
+      }
+    | undefined
+): string | undefined =>
+  sizing ? `${sizing.width}/${sizing.height}` : undefined;
+
+const projectPageStructureNode = (
+  node: PageStructureArtifact["root"]
+): PageStructureNodeSnapshot => {
+  const padding = formatPaddingSummary(node.layout.padding);
+  const sizing = formatSizingSummary(node.layout.sizing);
+
+  return {
+    id: node.id,
+    parentId: node.parentId,
+    sourceNodeIds: node.sourceNodeIds,
+    kind: node.kind,
+    name: node.name,
+    confidence: node.confidence,
+    confidenceLabel: toConfidenceLabel(node.confidence),
+    geometry: node.geometry,
+    layout: {
+      mode: node.layout.mode,
+      ...(typeof node.layout.gap === "number" ? { gap: node.layout.gap } : {}),
+      ...(padding ? { padding } : {}),
+      ...(sizing ? { sizing } : {}),
+      ...(typeof node.layout.columns === "number"
+        ? { columns: node.layout.columns }
+        : {})
+    },
+    evidence: node.evidence.map((item) => ({
+      signal: item.signal,
+      weight: item.weight,
+      description: item.description
+    })),
+    childIds: node.childIds,
+    children: node.children.map((child) => projectPageStructureNode(child))
+  };
+};
+
+const createPageStructureSnapshot = (
+  structure: PageStructureArtifact
+): PageStructureSnapshot => ({
+  root: projectPageStructureNode(structure.root),
+  totalNodes: structure.flatNodes.length,
+  maximumDepth: structure.summary.maximumDepth,
+  diagnostics: structure.diagnostics.map((item) => ({
+    code: item.code,
+    severity: item.severity,
+    message: item.message,
+    retryable: item.retryable
+  })),
+  summary: {
+    totalStructureNodes: structure.summary.totalStructureNodes,
+    forms: structure.summary.forms,
+    fieldGroups: structure.summary.fieldGroups,
+    inputs: structure.summary.inputs,
+    buttons: structure.summary.buttons,
+    cards: structure.summary.cards,
+    tables: structure.summary.tables,
+    repeatedGroups: structure.summary.repeatedGroups,
+    lowConfidenceNodes: structure.summary.lowConfidenceNodes,
+    truncated: structure.summary.truncated,
+    pageRegions: Object.entries(structure.summary.regionCounts)
+      .filter(([, count]) => count > 0)
+      .map(([kind]) => kind)
+      .filter((kind) =>
+        ["HEADER", "FOOTER", "NAVIGATION", "SIDEBAR", "MAIN", "SECTION", "OVERLAY", "MODAL"].includes(
+          kind
+        )
+      )
+  }
+});
+
 const projectClassifiedUiElements = (
   classification: Pick<UIClassificationResult, "status" | "elementClassifications">,
   capturedElements: CapturedUiElementSnapshot[]
@@ -1910,6 +2063,9 @@ const toDashboardSnapshot = async (
   const captureOverview = result.capture
     ? await createCaptureOverview(result.capture)
     : undefined;
+  const pageStructure = result.pageStructure
+    ? createPageStructureSnapshot(result.pageStructure)
+    : undefined;
   const blockingIssueItems = result.run.stages.flatMap((stage) =>
     stage.failures.map((failure, index) =>
       toBlockingIssue(stage.stageType, failure, index)
@@ -1958,6 +2114,7 @@ const toDashboardSnapshot = async (
     productId: result.run.productId,
     productionUrl: result.run.productionUrl,
     ...(captureOverview ? { captureOverview } : {}),
+    ...(pageStructure ? { pageStructure } : {}),
     stageStatuses: result.run.stages.map((stage) => ({
       stage: stage.stageType,
       status: stage.status,
