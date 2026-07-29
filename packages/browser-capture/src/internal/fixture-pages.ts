@@ -488,6 +488,7 @@ export const createFixtureCapture = (
     assets: scenario.assets,
     elements,
     failures: scenario.failures ?? [],
+    diagnostics: [],
     warnings: [
       ...(scenario.warnings ?? []),
       ...(elements.length < scenario.elements.length

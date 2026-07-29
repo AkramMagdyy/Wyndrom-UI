@@ -331,6 +331,34 @@ export const CaptureFailureSchema = z.object({
   stage: z.string().optional()
 });
 
+export const CaptureDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  stage: z.enum([
+    "PREFLIGHT",
+    "BROWSER",
+    "NAVIGATION",
+    "WAIT",
+    "EXTRACTION",
+    "SCREENSHOT",
+    "CLEANUP"
+  ]),
+  message: z.string().min(1),
+  retryable: z.boolean().default(false),
+  suggestedAction: z.string().optional(),
+  safeContext: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({})
+});
+
+export const CaptureTimingSchema = z.object({
+  browserLaunchMs: z.number().int().nonnegative().optional(),
+  navigationMs: z.number().int().nonnegative().optional(),
+  waitMs: z.number().int().nonnegative().optional(),
+  extractionMs: z.number().int().nonnegative().optional(),
+  screenshotMs: z.number().int().nonnegative().optional(),
+  totalMs: z.number().int().nonnegative(),
+  waitStrategy: z.string().min(1)
+});
+
 export const ProductionPageCaptureRequestSchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
@@ -469,7 +497,9 @@ export const ProductionPageCaptureSchema = z.object({
   assets: z.array(CapturedAssetReferenceSchema),
   elements: z.array(RawCapturedElementSchema),
   failures: z.array(CaptureFailureSchema).default([]),
+  diagnostics: z.array(CaptureDiagnosticSchema).default([]),
   warnings: z.array(z.string()).default([]),
+  timing: CaptureTimingSchema.optional(),
   stability: PageStabilityMetadataSchema.optional(),
   summary: CaptureSummarySchema.optional(),
   truncated: z.boolean().default(false),

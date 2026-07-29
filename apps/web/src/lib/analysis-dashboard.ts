@@ -1,6 +1,6 @@
 import "server-only";
 
-import { access, mkdir } from "node:fs/promises";
+import { access, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analysis-workspace/src/index.js";
 import type {
@@ -65,6 +65,7 @@ export interface DashboardSnapshot {
   projectId: string;
   productId: string;
   productionUrl: string;
+  captureOverview?: CaptureOverviewSnapshot;
   stageStatuses: Array<{
     stage: string;
     status: string;
@@ -116,8 +117,10 @@ export interface BlockingIssueSnapshot {
 
 export interface CapturedUiElementSnapshot {
   id: string;
+  parentId?: string | null;
   tagName: string;
   semanticRole?: string;
+  accessibleName?: string;
   elementType: string;
   textPreview?: string;
   selector?: string;
@@ -131,8 +134,40 @@ export interface CapturedUiElementSnapshot {
   interactive: boolean;
   disabled: boolean;
   attributesSummary: string[];
+  layoutSummary?: string[];
+  appearanceSummary?: string[];
   sourceOrder: number;
   captureStatus: string;
+}
+
+export interface CaptureOverviewSnapshot {
+  requestedUrl: string;
+  finalUrl: string;
+  pageTitle?: string;
+  viewport: {
+    width: number;
+    height: number;
+  };
+  totalNodes: number;
+  visibleNodes: number;
+  interactiveElements: number;
+  formControls: number;
+  screenshot: {
+    available: boolean;
+    dataUrl?: string;
+    width?: number;
+    height?: number;
+    message: string;
+  };
+  captureDurationMs: number;
+  truncated: boolean;
+  diagnostics: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
 }
 
 export interface ClassifiedUiElementSnapshot {
@@ -286,15 +321,27 @@ const PHONE_PATTERN =
   /\+?\d(?:[\d\s().-]{7,}\d)/g;
 
 const CAPTURE_ERROR_RECOMMENDATIONS: Record<string, string> = {
-  BROWSER_RUNTIME_UNAVAILABLE:
+  CAPTURE_BROWSER_UNAVAILABLE:
     "Deploy the serverless-compatible Chromium runtime and verify the preview uses the Node.js runtime.",
-  BROWSER_LAUNCH_FAILED:
+  CAPTURE_BROWSER_LAUNCH_FAILED:
     "Verify the serverless Chromium executable path and launch configuration for the deployed runtime.",
-  PRODUCTION_NAVIGATION_FAILED:
+  CAPTURE_NAVIGATION_FAILED:
     "Review the configured page wait strategy or ready selector and confirm the public page can finish initial navigation.",
-  PRODUCTION_CAPTURE_TIMEOUT:
+  CAPTURE_NAVIGATION_TIMEOUT:
+    "Increase the navigation timeout or confirm the public page can complete its initial load under the current wait strategy.",
+  CAPTURE_WAIT_TIMEOUT:
     "Increase the bounded capture timeout or adjust the ready-state configuration for the target page.",
-  PRODUCTION_CAPTURE_FAILED:
+  CAPTURE_DOM_EXTRACTION_FAILED:
+    "Confirm the target page renders meaningful visible elements and retry the bounded DOM extraction.",
+  CAPTURE_SCREENSHOT_FAILED:
+    "DOM capture succeeded; retry if a screenshot artifact is required for review.",
+  CAPTURE_TARGET_BLOCKED:
+    "Review the target URL and ensure it resolves only to a public allowed destination.",
+  CAPTURE_DNS_RESOLUTION_FAILED:
+    "Confirm the public hostname resolves correctly from the deployment environment.",
+  CAPTURE_REDIRECT_BLOCKED:
+    "Review redirect behavior and ensure every destination remains public and allowed.",
+  CAPTURE_UNEXPECTED_ERROR:
     "Inspect the sanitized capture diagnostics and retry after confirming the target page can be loaded safely."
 };
 
@@ -322,11 +369,11 @@ const toFailureCategory = (failure: AnalysisRunFailure): string => {
     return detailCategory;
   }
 
-  if (failure.code.startsWith("BROWSER_")) {
+  if (failure.code.startsWith("BROWSER_") || failure.code.startsWith("CAPTURE_BROWSER_")) {
     return "browser-runtime";
   }
 
-  if (failure.code.includes("NAVIGATION")) {
+  if (failure.code.includes("NAVIGATION") || failure.code.includes("REDIRECT")) {
     return "navigation";
   }
 
@@ -1118,22 +1165,114 @@ const buildAttributesSummary = (element: {
   return Array.from(summaryItems).slice(0, MAX_ATTRIBUTE_SUMMARY_ITEMS);
 };
 
+const buildLayoutSummary = (element: ProductionPageCapture["elements"][number]): string[] => {
+  const summary = new Set<string>();
+
+  if (element.computedStyles.display) {
+    summary.add(`display=${element.computedStyles.display}`);
+  }
+
+  if (element.computedStyles.position) {
+    summary.add(`position=${element.computedStyles.position}`);
+  }
+
+  if (element.computedStyles.flexDirection) {
+    summary.add(`flex-direction=${element.computedStyles.flexDirection}`);
+  }
+
+  if (element.computedStyles.justifyContent) {
+    summary.add(`justify=${element.computedStyles.justifyContent}`);
+  }
+
+  if (element.computedStyles.alignItems) {
+    summary.add(`align=${element.computedStyles.alignItems}`);
+  }
+
+  if (element.computedStyles.gap) {
+    summary.add(`gap=${element.computedStyles.gap}`);
+  }
+
+  if (element.computedStyles.gridTemplateColumns) {
+    summary.add(
+      `grid=${normalizeBoundedText(
+        element.computedStyles.gridTemplateColumns,
+        48
+      )}`
+    );
+  }
+
+  return Array.from(summary).slice(0, 6);
+};
+
+const buildAppearanceSummary = (
+  element: ProductionPageCapture["elements"][number]
+): string[] => {
+  const summary = new Set<string>();
+
+  if (element.computedStyles.backgroundColor) {
+    summary.add(`background=${element.computedStyles.backgroundColor}`);
+  }
+
+  if (element.computedStyles.color) {
+    summary.add(`color=${element.computedStyles.color}`);
+  }
+
+  if (element.computedStyles.borderColor) {
+    summary.add(`border=${element.computedStyles.borderColor}`);
+  }
+
+  if (element.computedStyles.borderWidth) {
+    summary.add(`border-width=${element.computedStyles.borderWidth}`);
+  }
+
+  if (element.computedStyles.borderRadius) {
+    summary.add(`radius=${element.computedStyles.borderRadius}`);
+  }
+
+  if (element.computedStyles.fontFamily) {
+    summary.add(
+      `font=${normalizeBoundedText(element.computedStyles.fontFamily, 48)}`
+    );
+  }
+
+  if (element.computedStyles.fontSize) {
+    summary.add(`font-size=${element.computedStyles.fontSize}`);
+  }
+
+  if (element.computedStyles.fontWeight) {
+    summary.add(`font-weight=${element.computedStyles.fontWeight}`);
+  }
+
+  if (element.computedStyles.lineHeight) {
+    summary.add(`line-height=${element.computedStyles.lineHeight}`);
+  }
+
+  return Array.from(summary).slice(0, 6);
+};
+
 const projectCapturedUiElements = (
   capture: Pick<ProductionPageCapture, "status" | "elements">
 ): CapturedUiElementSnapshot[] =>
   capture.elements.map((element, index) => {
     const semanticRole = getCapturedElementRole(element);
+    const accessibleName = sanitizeTextPreview(
+      element.accessibility?.accessibleName
+    );
     const textPreview = sanitizeTextPreview(
       element.textContent ??
         element.accessibility?.accessibleName ??
         element.accessibility?.label
     );
     const selector = sanitizeSelector(element.selector);
+    const layoutSummary = buildLayoutSummary(element);
+    const appearanceSummary = buildAppearanceSummary(element);
 
     return {
       id: element.id,
+      ...(element.parentElementId ? { parentId: element.parentElementId } : {}),
       tagName: element.tagName,
       ...(semanticRole ? { semanticRole } : {}),
+      ...(accessibleName ? { accessibleName } : {}),
       elementType: getCapturedElementType(element),
       ...(textPreview ? { textPreview } : {}),
       ...(selector ? { selector } : {}),
@@ -1157,10 +1296,91 @@ const projectCapturedUiElements = (
         element.interaction?.disabled || element.accessibility?.disabled
       ),
       attributesSummary: buildAttributesSummary(element),
+      ...(layoutSummary.length > 0 ? { layoutSummary } : {}),
+      ...(appearanceSummary.length > 0 ? { appearanceSummary } : {}),
       sourceOrder: index + 1,
       captureStatus: capture.status
     };
   });
+
+const createCaptureOverview = async (
+  capture: ProductionPageCapture
+): Promise<CaptureOverviewSnapshot> => {
+  const screenshotArtifact = capture.artifacts.find(
+    (artifact) => artifact.type === "VIEWPORT_SCREENSHOT"
+  );
+  let screenshot: CaptureOverviewSnapshot["screenshot"] = {
+    available: false,
+    message: "Screenshot unavailable."
+  };
+
+  if (screenshotArtifact?.path) {
+    try {
+      const screenshotBuffer = await readFile(screenshotArtifact.path);
+      screenshot = {
+        available: true,
+        dataUrl: `data:${screenshotArtifact.contentType ?? "image/png"};base64,${screenshotBuffer.toString("base64")}`,
+        ...(screenshotArtifact.width ? { width: screenshotArtifact.width } : {}),
+        ...(screenshotArtifact.height ? { height: screenshotArtifact.height } : {}),
+        message: "Screenshot captured successfully."
+      };
+    } catch {
+      screenshot = {
+        available: false,
+        message: "Screenshot artifact could not be loaded."
+      };
+    }
+  } else if (
+    capture.diagnostics.some((diagnostic) => diagnostic.code === "CAPTURE_SCREENSHOT_FAILED")
+  ) {
+    screenshot = {
+      available: false,
+      message: "Screenshot capture failed, but DOM capture succeeded."
+    };
+  } else {
+    screenshot = {
+      available: false,
+      message: "DOM capture completed without a screenshot artifact."
+    };
+  }
+
+  return {
+    requestedUrl: capture.requestedUrl ?? capture.pageUrl,
+    finalUrl: capture.finalUrl ?? capture.pageUrl,
+    ...(capture.pageMetadata?.title ? { pageTitle: capture.pageMetadata.title } : {}),
+    viewport: {
+      width: capture.viewport?.width ?? 1440,
+      height: capture.viewport?.height ?? 900
+    },
+    totalNodes: capture.elements.length,
+    visibleNodes: capture.elements.filter((element) => element.visible).length,
+    interactiveElements: capture.elements.filter((element) =>
+      Boolean(
+        element.interaction?.clickable ||
+          element.interaction?.focusable ||
+          element.interaction?.keyboardReachable ||
+          element.interaction?.formControl ||
+          element.interaction?.link
+      )
+    ).length,
+    formControls: capture.elements.filter((element) =>
+      Boolean(element.interaction?.formControl || element.inputType)
+    ).length,
+    screenshot,
+    captureDurationMs:
+      capture.timing?.totalMs ??
+      capture.summary?.pageInformation.captureDurationMs ??
+      0,
+    truncated: capture.truncated,
+    diagnostics: capture.diagnostics.map((diagnostic) => ({
+      code: diagnostic.code,
+      severity: diagnostic.severity,
+      stage: diagnostic.stage,
+      message: diagnostic.message,
+      retryable: diagnostic.retryable
+    }))
+  };
+};
 
 const projectClassifiedUiElements = (
   classification: Pick<UIClassificationResult, "status" | "elementClassifications">,
@@ -1681,9 +1901,14 @@ export const validateFigmaSourceAccess = async (input: {
   });
 };
 
-const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnapshot => {
+const toDashboardSnapshot = async (
+  result: AnalysisWorkspaceRunResult
+): Promise<DashboardSnapshot> => {
   const capturedUiElements = result.capture
     ? projectCapturedUiElements(result.capture)
+    : undefined;
+  const captureOverview = result.capture
+    ? await createCaptureOverview(result.capture)
     : undefined;
   const blockingIssueItems = result.run.stages.flatMap((stage) =>
     stage.failures.map((failure, index) =>
@@ -1732,6 +1957,7 @@ const toDashboardSnapshot = (result: AnalysisWorkspaceRunResult): DashboardSnaps
     projectId: result.run.projectId,
     productId: result.run.productId,
     productionUrl: result.run.productionUrl,
+    ...(captureOverview ? { captureOverview } : {}),
     stageStatuses: result.run.stages.map((stage) => ({
       stage: stage.stageType,
       status: stage.status,

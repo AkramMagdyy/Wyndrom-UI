@@ -35,32 +35,47 @@ const createMockPage = () => ({
   addStyleTag: vi.fn(async () => undefined),
   evaluate: vi
     .fn()
-    .mockResolvedValueOnce([
-      {
-        tagName: "div",
-        visible: true,
-        bounds: {
-          x: 0,
-          y: 0,
-          width: 100,
-          height: 40,
-          top: 0,
-          right: 100,
-          bottom: 40,
-          left: 0,
-          viewportRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
-          documentRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
-          scrollOffset: { x: 0, y: 0 },
-          transformMatrix: [],
-          zIndex: "0",
-          positionType: "static"
-        },
-        attributes: {},
-        classList: [],
-        computedStyles: { overflow: "visible" },
-        sourcePath: ["html", "body", "div"]
-      }
-    ])
+    .mockResolvedValueOnce({
+      nodes: [
+        {
+          tagName: "div",
+          visible: true,
+          inViewport: true,
+          opacity: 1,
+          bounds: {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 40,
+            top: 0,
+            right: 100,
+            bottom: 40,
+            left: 0,
+            viewportRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
+            documentRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
+            scrollOffset: { x: 0, y: 0 },
+            transformMatrix: [],
+            zIndex: "0",
+            positionType: "static"
+          },
+          attributes: {},
+          classList: [],
+          computedStyles: { overflow: "visible" },
+          sourcePath: ["body", "div:nth-of-type(1)"],
+          parentSourcePath: ["body"],
+          depth: 1,
+          clickable: false,
+          focusable: false,
+          formControl: false,
+          disabled: false,
+          checked: false,
+          selected: false
+        }
+      ],
+      totalVisited: 1,
+      nodeLimitReached: false,
+      depthLimitReached: false
+    })
     .mockResolvedValueOnce("Mock UA")
     .mockResolvedValueOnce(1440)
     .mockResolvedValueOnce(900)
@@ -74,6 +89,7 @@ const createMockPage = () => ({
 
 const createMockBrowser = (page = createMockPage()) => {
   const context = {
+    route: vi.fn(async () => undefined),
     newPage: vi.fn(async () => page),
     close: vi.fn(async () => undefined)
   };
@@ -150,32 +166,47 @@ describe("real capture configuration", () => {
       addStyleTag: vi.fn(async () => undefined),
       evaluate: vi
         .fn()
-        .mockResolvedValueOnce([
-          {
-            tagName: "div",
-            visible: true,
-            bounds: {
-              x: 0,
-              y: 0,
-              width: 100,
-              height: 40,
-              top: 0,
-              right: 100,
-              bottom: 40,
-              left: 0,
-              viewportRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
-              documentRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
-              scrollOffset: { x: 0, y: 0 },
-              transformMatrix: [],
-              zIndex: "0",
-              positionType: "static"
-            },
-            attributes: {},
-            classList: [],
-            computedStyles: { overflow: "visible" },
-            sourcePath: ["html", "body", "div"]
-          }
-        ])
+        .mockResolvedValueOnce({
+          nodes: [
+            {
+              tagName: "div",
+              visible: true,
+              inViewport: true,
+              opacity: 1,
+              bounds: {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 40,
+                top: 0,
+                right: 100,
+                bottom: 40,
+                left: 0,
+                viewportRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
+                documentRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
+                scrollOffset: { x: 0, y: 0 },
+                transformMatrix: [],
+                zIndex: "0",
+                positionType: "static"
+              },
+              attributes: {},
+              classList: [],
+              computedStyles: { overflow: "visible" },
+              sourcePath: ["body", "div:nth-of-type(1)"],
+              parentSourcePath: ["body"],
+              depth: 1,
+              clickable: false,
+              focusable: false,
+              formControl: false,
+              disabled: false,
+              checked: false,
+              selected: false
+            }
+          ],
+          totalVisited: 1,
+          nodeLimitReached: false,
+          depthLimitReached: false
+        })
         .mockResolvedValueOnce("Mock UA")
         .mockResolvedValueOnce(1440)
         .mockResolvedValueOnce(900)
@@ -183,9 +214,11 @@ describe("real capture configuration", () => {
         .mockResolvedValueOnce(0),
       screenshot: vi.fn(async () => Buffer.from("png")),
       title: vi.fn(async () => "Dashboard"),
-      url: vi.fn(() => "https://nextjs-demo.tailadmin.com/")
+      url: vi.fn(() => "https://nextjs-demo.tailadmin.com/"),
+      close: vi.fn(async () => undefined)
     };
     const context = {
+      route: vi.fn(async () => undefined),
       newPage: vi.fn(async () => page),
       close: vi.fn(async () => undefined)
     };
@@ -257,32 +290,47 @@ describe("real capture configuration", () => {
       addStyleTag: vi.fn(async () => undefined),
       evaluate: vi
         .fn()
-        .mockResolvedValueOnce([
-          {
-            tagName: "div",
-            visible: true,
-            bounds: {
-              x: 0,
-              y: 0,
-              width: 100,
-              height: 40,
-              top: 0,
-              right: 100,
-              bottom: 40,
-              left: 0,
-              viewportRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
-              documentRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
-              scrollOffset: { x: 0, y: 0 },
-              transformMatrix: [],
-              zIndex: "0",
-              positionType: "static"
-            },
-            attributes: {},
-            classList: [],
-            computedStyles: { overflow: "visible" },
-            sourcePath: ["html", "body", "div"]
-          }
-        ])
+        .mockResolvedValueOnce({
+          nodes: [
+            {
+              tagName: "div",
+              visible: true,
+              inViewport: true,
+              opacity: 1,
+              bounds: {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 40,
+                top: 0,
+                right: 100,
+                bottom: 40,
+                left: 0,
+                viewportRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
+                documentRelativeBounds: { x: 0, y: 0, width: 100, height: 40 },
+                scrollOffset: { x: 0, y: 0 },
+                transformMatrix: [],
+                zIndex: "0",
+                positionType: "static"
+              },
+              attributes: {},
+              classList: [],
+              computedStyles: { overflow: "visible" },
+              sourcePath: ["body", "div:nth-of-type(1)"],
+              parentSourcePath: ["body"],
+              depth: 1,
+              clickable: false,
+              focusable: false,
+              formControl: false,
+              disabled: false,
+              checked: false,
+              selected: false
+            }
+          ],
+          totalVisited: 1,
+          nodeLimitReached: false,
+          depthLimitReached: false
+        })
         .mockResolvedValueOnce("Mock UA")
         .mockResolvedValueOnce(1440)
         .mockResolvedValueOnce(900)
@@ -290,9 +338,11 @@ describe("real capture configuration", () => {
         .mockResolvedValueOnce(0),
       screenshot: vi.fn(async () => Buffer.from("png")),
       title: vi.fn(async () => "Dashboard"),
-      url: vi.fn(() => "https://nextjs-demo.tailadmin.com/")
+      url: vi.fn(() => "https://nextjs-demo.tailadmin.com/"),
+      close: vi.fn(async () => undefined)
     };
     const context = {
+      route: vi.fn(async () => undefined),
       newPage: vi.fn(async () => page),
       close: vi.fn(async () => undefined)
     };
@@ -458,7 +508,7 @@ describe("real capture configuration", () => {
       return;
     }
 
-    expect(result.error.code).toBe("BROWSER_LAUNCH_FAILED");
+    expect(result.error.code).toBe("CAPTURE_BROWSER_LAUNCH_FAILED");
     expect(result.error.details?.safeCauseSummary).toBe(
       "No compatible Chromium executable was available for the current runtime."
     );
@@ -496,7 +546,7 @@ describe("real capture configuration", () => {
       return;
     }
 
-    expect(result.error.code).toBe("PRODUCTION_NAVIGATION_FAILED");
+    expect(result.error.code).toBe("CAPTURE_NAVIGATION_FAILED");
   });
 
   it("maps timeout failures to a specific safe error code", async () => {
@@ -537,7 +587,7 @@ describe("real capture configuration", () => {
       return;
     }
 
-    expect(result.error.code).toBe("PRODUCTION_CAPTURE_TIMEOUT");
+    expect(result.error.code).toBe("CAPTURE_WAIT_TIMEOUT");
   });
 
   it("cleans up browser resources after success and failure", async () => {

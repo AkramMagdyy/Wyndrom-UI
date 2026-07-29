@@ -497,6 +497,7 @@ export default function AnalysisWorkspace(props: {
       (stage) => stage.status === "FAILED" || stage.status === "PARTIALLY_COMPLETED"
     ) ?? [];
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
+  const captureOverview = snapshot?.captureOverview;
   const capturedUiElements = getCapturedUiElements(snapshot);
   const classifiedUiElements = getClassifiedUiElements(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
@@ -605,6 +606,9 @@ export default function AnalysisWorkspace(props: {
   const selectedCapturedElementGap = getDesignSystemGapForCapturedElement(
     designSystemGapItems,
     selectedCapturedUiElement?.id ?? null
+  );
+  const captureFailureStage = snapshot?.stageStatuses.find(
+    (stage) => stage.stage === "PRODUCTION_CAPTURE" && stage.failure
   );
   const selectedClassificationComponentMatch = getComponentMatchForClassification(
     componentMatchResults,
@@ -1410,7 +1414,142 @@ export default function AnalysisWorkspace(props: {
                           Run Fixture Analysis to load the captured UI explorer.
                         </p>
                       </div>
-                    ) : !snapshot.capturedUiElements ? (
+                    ) : (
+                      <>
+                        {captureOverview ? (
+                          <div className={styles.captureOverviewGrid}>
+                            <article className={styles.card}>
+                              <h4 className={styles.detailTitle}>Capture summary</h4>
+                              <div className={styles.capturedUiDefinitionGrid}>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Requested URL
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.requestedUrl}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Final URL
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.finalUrl}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Page title
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.pageTitle ?? "Not available"}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Viewport
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.viewport.width} ×{" "}
+                                    {captureOverview.viewport.height}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Total nodes
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.totalNodes}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Visible nodes
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.visibleNodes}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Interactive elements
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.interactiveElements}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Form controls
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.formControls}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Screenshot
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {captureOverview.screenshot.available
+                                      ? "Available"
+                                      : "Unavailable"}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Capture duration
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {formatDuration(captureOverview.captureDurationMs)}
+                                  </p>
+                                </div>
+                                <div className={styles.definitionItem}>
+                                  <span className={styles.definitionLabel}>
+                                    Truncated
+                                  </span>
+                                  <p className={styles.definitionValue}>
+                                    {formatCapturedUiFlagLabel(captureOverview.truncated)}
+                                  </p>
+                                </div>
+                              </div>
+                              {captureOverview.diagnostics.length > 0 ? (
+                                <div className={styles.inlineList}>
+                                  {captureOverview.diagnostics.map((diagnostic) => (
+                                    <span key={diagnostic.code} className={styles.tag}>
+                                      {diagnostic.code}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </article>
+
+                            <article className={styles.card}>
+                              <h4 className={styles.detailTitle}>Screenshot view</h4>
+                              {captureOverview.screenshot.available &&
+                              captureOverview.screenshot.dataUrl ? (
+                                <div className={styles.captureScreenshotFrame}>
+                                  <img
+                                    src={captureOverview.screenshot.dataUrl}
+                                    alt="Captured production screenshot"
+                                    className={styles.captureScreenshot}
+                                  />
+                                </div>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    Screenshot unavailable
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    {captureOverview.screenshot.message}
+                                  </p>
+                                </div>
+                              )}
+                            </article>
+                          </div>
+                        ) : null}
+
+                        {!snapshot.capturedUiElements ? (
                       <div className={styles.emptyState}>
                         <h4 className={styles.emptyTitle}>
                           Detailed captured elements are not available yet.
@@ -1420,7 +1559,30 @@ export default function AnalysisWorkspace(props: {
                           stays in its backward-compatible empty state.
                         </p>
                       </div>
-                    ) : (
+                        ) : captureFailureStage?.failure &&
+                          snapshot.capturedUiElements.length === 0 ? (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              Real capture failed safely.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              {captureFailureStage.failure.safeMessage}
+                            </p>
+                            <p className={styles.detailCopy}>
+                              Code: <strong>{captureFailureStage.failure.code}</strong>
+                            </p>
+                          </div>
+                        ) : snapshot.capturedUiElements.length === 0 ? (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              Empty rendered document
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              The capture completed, but no safe rendered UI elements were
+                              available for inspection.
+                            </p>
+                          </div>
+                        ) : (
                       <>
                         <div className={styles.capturedUiToolbar}>
                           <label className={styles.capturedUiField}>
@@ -1585,9 +1747,9 @@ export default function AnalysisWorkspace(props: {
                             >
                               {selectedCapturedUiElement ? (
                                 <>
-                                  <div className={styles.detailHeader}>
-                                    <h4 className={styles.detailTitle}>
-                                      Element details
+                                    <div className={styles.detailHeader}>
+                                      <h4 className={styles.detailTitle}>
+                                        Element details
                                     </h4>
                                     <div className={styles.inlineActionRow}>
                                       <span className={styles.tag}>
@@ -1623,13 +1785,22 @@ export default function AnalysisWorkspace(props: {
                                     </div>
                                   </div>
 
-                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.capturedUiDefinitionGrid}>
                                     <div className={styles.definitionItem}>
                                       <span className={styles.definitionLabel}>
                                         Element ID
                                       </span>
                                       <p className={styles.definitionValue}>
                                         {selectedCapturedUiElement.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Parent ID
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.parentId ??
+                                          "Root element"}
                                       </p>
                                     </div>
                                     <div className={styles.definitionItem}>
@@ -1656,6 +1827,15 @@ export default function AnalysisWorkspace(props: {
                                       </span>
                                       <p className={styles.definitionValue}>
                                         {selectedCapturedUiElement.semanticRole ??
+                                          "Not provided"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Accessible name
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.accessibleName ??
                                           "Not provided"}
                                       </p>
                                     </div>
@@ -1726,6 +1906,34 @@ export default function AnalysisWorkspace(props: {
                                     </div>
                                     <div className={styles.definitionItem}>
                                       <span className={styles.definitionLabel}>
+                                        Layout properties
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.layoutSummary &&
+                                        selectedCapturedUiElement.layoutSummary
+                                          .length > 0
+                                          ? selectedCapturedUiElement.layoutSummary.join(
+                                              ", "
+                                            )
+                                          : "No layout properties returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Appearance properties
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedCapturedUiElement.appearanceSummary &&
+                                        selectedCapturedUiElement.appearanceSummary
+                                          .length > 0
+                                          ? selectedCapturedUiElement.appearanceSummary.join(
+                                              ", "
+                                            )
+                                          : "No appearance properties returned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
                                         Selector
                                       </span>
                                       <p className={styles.definitionValue}>
@@ -1766,6 +1974,8 @@ export default function AnalysisWorkspace(props: {
                               elements.
                             </p>
                           </div>
+                        )}
+                      </>
                         )}
                       </>
                     )}

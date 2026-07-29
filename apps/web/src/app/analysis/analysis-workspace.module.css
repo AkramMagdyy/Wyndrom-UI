@@ -579,6 +579,13 @@
   margin-top: 18px;
 }
 
+.captureOverviewGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.9fr);
+  gap: 16px;
+  margin-top: 18px;
+}
+
 .capturedUiList {
   display: grid;
   gap: 12px;
@@ -634,6 +641,20 @@
 .capturedUiDetailsPanel {
   padding: 18px;
   min-width: 0;
+}
+
+.captureScreenshotFrame {
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid rgba(161, 185, 255, 0.12);
+  background: rgba(5, 9, 18, 0.88);
+}
+
+.captureScreenshot {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .capturedUiDefinitionGrid {
@@ -732,6 +753,7 @@
   }
 
   .capturedUiToolbar,
+  .captureOverviewGrid,
   .capturedUiExplorerGrid,
   .capturedUiDefinitionGrid {
     grid-template-columns: minmax(0, 1fr);

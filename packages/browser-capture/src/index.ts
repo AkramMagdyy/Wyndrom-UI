@@ -13,7 +13,12 @@ import {
 
 import { LocalArtifactStorage, type ArtifactStorage } from "./internal/artifact-storage.js";
 import { createFixtureCapture, getPlaceholderScreenshot } from "./internal/fixture-pages.js";
-import { DEFAULT_NETWORK_POLICY, validateCaptureUrl, type NetworkPolicy } from "./internal/policies.js";
+import {
+  DEFAULT_NETWORK_POLICY,
+  resolveCaptureTarget,
+  validateCaptureUrl,
+  type NetworkPolicy
+} from "./internal/policies.js";
 import { generateCaptureSummary } from "./internal/summary.js";
 import { PlaywrightBrowserCaptureService } from "./internal/playwright.js";
 
@@ -126,6 +131,7 @@ export class FixtureBrowserCaptureService implements BrowserCaptureService {
 export {
   LocalArtifactStorage,
   DEFAULT_NETWORK_POLICY,
+  resolveCaptureTarget,
   validateCaptureUrl,
   generateCaptureSummary,
   PlaywrightBrowserCaptureService
