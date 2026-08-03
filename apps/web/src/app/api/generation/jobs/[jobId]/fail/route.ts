@@ -34,7 +34,7 @@ export async function POST(
     .map((result) => result.data);
 
   const service = getFigmaGenerationJobService();
-  const result = service.failJob(
+  const result = await service.failJob(
     jobId,
     body.pluginSessionId,
     parsedDiagnostics,

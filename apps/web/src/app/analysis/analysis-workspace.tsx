@@ -128,6 +128,7 @@ const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
 
 const REAL_RUN_TIMEOUT_MS = 210_000;
 const FIXTURE_RUN_TIMEOUT_MS = 60_000;
+const REAL_GENERATION_JOB_STORAGE_KEY = "wyndrom:real-generation-job-id";
 
 const formatCapturedUiElementTypeLabel = (value: string): string =>
   value
@@ -784,6 +785,10 @@ export default function AnalysisWorkspace(props: {
         if (result.ok) {
           setSnapshot(result.session.snapshot);
           setGenerationJob(result.session.job);
+          window.localStorage.setItem(
+            REAL_GENERATION_JOB_STORAGE_KEY,
+            result.session.job.jobId
+          );
           setRawResponse(result.rawResponse);
           setSelectedTab("generated-design");
           return;
@@ -808,6 +813,7 @@ export default function AnalysisWorkspace(props: {
       if (result.ok) {
         setSnapshot(result.snapshot);
         setGenerationJob(null);
+        window.localStorage.removeItem(REAL_GENERATION_JOB_STORAGE_KEY);
         setRawResponse(result.rawResponse);
         setSelectedCapturedUiElementId(
           result.snapshot.capturedUiElements?.[0]?.id ?? null
@@ -903,6 +909,38 @@ export default function AnalysisWorkspace(props: {
     return () => window.clearTimeout(timer);
   }, [generationJob, isRunning, mode]);
 
+  useEffect(() => {
+    if (mode !== "real" || generationJob || isRunning || !preflight?.ready) {
+      return;
+    }
+
+    const storedJobId = window.localStorage.getItem(REAL_GENERATION_JOB_STORAGE_KEY);
+    if (!storedJobId) {
+      return;
+    }
+
+    const manager = requestManagerRef.current;
+    if (!manager) {
+      return;
+    }
+
+    void manager
+      .getRealGenerationJob({
+        jobId: storedJobId,
+        timeoutMs: 10_000
+      })
+      .then((result) => {
+        if (!result.ok) {
+          window.localStorage.removeItem(REAL_GENERATION_JOB_STORAGE_KEY);
+          return;
+        }
+
+        setSnapshot(result.session.snapshot);
+        setGenerationJob(result.session.job);
+        setRawResponse(result.rawResponse);
+      });
+  }, [generationJob, isRunning, mode, preflight]);
+
   function handleCancelAnalysis(): void {
     requestManagerRef.current?.cancel();
     setIsRunning(false);
@@ -913,6 +951,11 @@ export default function AnalysisWorkspace(props: {
   }
 
   const preflightStatusLabel = getPreflightStatusLabel(preflight);
+  const generationStorageCheck = preflight?.checks.find(
+    (check) => check.name === "Generation job storage"
+  );
+  const generationStorageStatusLabel =
+    generationStorageCheck?.detail ?? "Check preflight to confirm generation storage.";
   const environmentLabel = getEnvironmentLabel(props.nodeEnv);
   const blockingChecks = getBlockingChecks(preflight);
   const blockingIssueItems = snapshot?.blockingIssueItems ?? [];
@@ -921,6 +964,8 @@ export default function AnalysisWorkspace(props: {
       (stage) => stage.status === "FAILED" || stage.status === "PARTIALLY_COMPLETED"
     ) ?? [];
   const hasWarnings = (preflight?.checks.some((check) => check.status === "warning") ?? false);
+  const generationStorageBlocked = generationStorageCheck?.status === "fail";
+  const generationStorageLocalOnly = generationStorageCheck?.status === "warning";
   const captureOverview = snapshot?.captureOverview;
   const pageStructure = snapshot?.pageStructure;
   const designSystem = getDesignSystemSnapshot(snapshot);
@@ -1745,6 +1790,14 @@ export default function AnalysisWorkspace(props: {
                         ? "Configured"
                         : "Not configured"
                       : "Not required"}
+                  </p>
+                </div>
+                <div className={styles.definitionItem}>
+                  <span className={styles.definitionLabel}>Generation storage</span>
+                  <p className={styles.definitionValue}>
+                    {mode === "real"
+                      ? generationStorageStatusLabel
+                      : "Not required for fixture mode"}
                   </p>
                 </div>
               </div>
@@ -4768,6 +4821,9 @@ export default function AnalysisWorkspace(props: {
                     {generationJob ? (
                       <>
                         <div className={styles.inlineList}>
+                          {generationStorageLocalOnly ? (
+                            <span className={styles.tag}>Storage: Local memory only</span>
+                          ) : null}
                           <span className={styles.tag}>
                             Connection: {generationJob.connectedToPlugin ? "Connected to Figma" : "Connect Figma"}
                           </span>
@@ -4855,6 +4911,27 @@ export default function AnalysisWorkspace(props: {
                         <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
                         <p className={styles.emptyCopy}>
                           Run Fixture Analysis first, then use Generate design in Figma.
+                        </p>
+                      </div>
+                    ) : generationStorageBlocked ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Figma generation storage is not configured for this deployment.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          Configure durable storage before starting real Figma generation so
+                          pairing, progress, and completion results can survive refreshes and
+                          serverless requests.
+                        </p>
+                        <p className={styles.emptyCopy}>
+                          <a
+                            className={styles.editLink}
+                            href="/setup/figma-generation-storage"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Open setup instructions
+                          </a>
                         </p>
                       </div>
                     ) : !generatedDesignSummary ? (

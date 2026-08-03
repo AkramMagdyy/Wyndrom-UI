@@ -7,7 +7,10 @@ import {
   createFixtureAnalysisRunRequest,
   createFixtureAnalysisWorkspace
 } from "../packages/analysis-workspace/src/index.js";
-import { getFigmaGenerationJobService } from "../packages/figma-generation-transport/src/index.js";
+import {
+  getFigmaGenerationJobService,
+  getGenerationJobStoreConfiguration
+} from "../packages/figma-generation-transport/src/index.js";
 
 vi.mock("server-only", () => ({}));
 
@@ -44,7 +47,7 @@ const createFixtureJob = async () => {
   const service = getFigmaGenerationJobService();
 
   return service.createJob({
-    runId: analysis.value.run.id,
+    runId: `analysis_${Math.random().toString(16).slice(2, 10)}`,
     bridgeOrigin: "http://localhost:3000",
     baseSnapshot: snapshot,
     reconstructionManifest: analysis.value.reconstructionManifest,
@@ -73,7 +76,7 @@ describe("figma generation transport", () => {
     const created = await createFixtureJob();
     const service = getFigmaGenerationJobService();
 
-    const claim = service.claimJobByPairingCode({
+    const claim = await service.claimJobByPairingCode({
       pairingCode: created.pairingCode,
       currentFileKey: "fixturedestination",
       currentFileName: "Fixture Destination File"
@@ -92,7 +95,7 @@ describe("figma generation transport", () => {
     const created = await createFixtureJob();
     const service = getFigmaGenerationJobService();
 
-    const claim = service.claimJobByPairingCode({
+    const claim = await service.claimJobByPairingCode({
       pairingCode: created.pairingCode,
       currentFileKey: "differentdestination"
     });
@@ -109,17 +112,27 @@ describe("figma generation transport", () => {
     const created = await createFixtureJob();
     const service = getFigmaGenerationJobService();
 
-    const firstClaim = service.claimJobByPairingCode({
+    const firstClaim = await service.claimJobByPairingCode({
       pairingCode: created.pairingCode,
       currentFileKey: "fixturedestination"
     });
     expect(firstClaim.ok).toBe(true);
 
-    const secondClaim = service.claimJobByPairingCode({
+    const secondClaim = await service.claimJobByPairingCode({
       pairingCode: created.pairingCode,
       currentFileKey: "fixturedestination"
     });
 
     expect(secondClaim.ok).toBe(false);
+  });
+
+  it("reports local memory fallback clearly in local development", () => {
+    const configuration = getGenerationJobStoreConfiguration({
+      NODE_ENV: "development"
+    });
+
+    expect(configuration.environment).toBe("LOCAL");
+    expect(configuration.allowLocalMemoryFallback).toBe(true);
+    expect(configuration.provider).toBe("memory");
   });
 });

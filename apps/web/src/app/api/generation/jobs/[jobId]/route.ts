@@ -10,7 +10,7 @@ export async function GET(
   context: { params: Promise<{ jobId: string }> }
 ): Promise<NextResponse> {
   const { jobId } = await context.params;
-  const session = getRealGenerationSessionSnapshot(jobId);
+  const session = await getRealGenerationSessionSnapshot(jobId);
 
   if (!session) {
     return NextResponse.json(

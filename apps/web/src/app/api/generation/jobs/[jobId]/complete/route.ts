@@ -39,7 +39,7 @@ export async function POST(
   }
 
   const service = getFigmaGenerationJobService();
-  const result = service.completeJob(
+  const result = await service.completeJob(
     jobId,
     body.pluginSessionId,
     parsedArtifact.data

@@ -45,6 +45,7 @@
     "@sparticuz/chromium": "^138.0.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@upstash/redis": "^1.38.1",
     "next": "^16.2.12",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"

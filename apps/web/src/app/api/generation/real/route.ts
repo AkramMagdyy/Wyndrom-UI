@@ -5,7 +5,7 @@ import {
   prepareRealModeExecution,
   type RealAnalysisInput
 } from "../../../../lib/analysis-dashboard";
-import { hasDurableGenerationJobStorage } from "../../../../lib/figma-generation-jobs";
+import { getGenerationStorageHealth } from "../../../../lib/figma-generation-jobs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -64,7 +64,14 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   try {
     const origin = new URL(request.url).origin;
-    if (!hasDurableGenerationJobStorage(origin)) {
+    const storageHealth = await getGenerationStorageHealth();
+    const localLikeEnvironment =
+      storageHealth.environment === "LOCAL" || storageHealth.environment === "TEST";
+    if (
+      !storageHealth.readable ||
+      !storageHealth.writable ||
+      (!storageHealth.durable && !localLikeEnvironment)
+    ) {
       return NextResponse.json(
         {
           error: "FIGMA_GENERATION_JOB_STORAGE_UNAVAILABLE"

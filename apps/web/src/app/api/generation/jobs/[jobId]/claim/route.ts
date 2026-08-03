@@ -27,7 +27,7 @@ export async function POST(
   }
 
   const service = getFigmaGenerationJobService();
-  const result = service.claimJob({
+  const result = await service.claimJob({
     jobId,
     pairingCode: body.pairingCode,
     ...(body.currentFileKey ? { currentFileKey: body.currentFileKey } : {}),
@@ -42,7 +42,11 @@ export async function POST(
       },
       {
         status:
-          result.error.code === "FIGMA_PLUGIN_WRONG_DESTINATION_FILE" ? 409 : 400
+          result.error.code === "FIGMA_PLUGIN_WRONG_DESTINATION_FILE"
+            ? 409
+            : result.error.code === "FIGMA_GENERATION_JOB_NOT_FOUND"
+              ? 404
+              : 400
       }
     );
   }

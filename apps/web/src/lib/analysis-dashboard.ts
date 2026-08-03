@@ -21,8 +21,14 @@ import {
   validateFigmaFileKey,
   validateProductionUrl
 } from "./run-setup";
-import type { FigmaGenerationClientState } from "./figma-generation-jobs";
-import { getFigmaGenerationJobService } from "./figma-generation-jobs";
+import type {
+  FigmaGenerationClientState,
+  GenerationStorageHealth
+} from "./figma-generation-jobs";
+import {
+  getFigmaGenerationJobService,
+  getGenerationStorageHealth
+} from "./figma-generation-jobs";
 
 const isServerlessRuntime = (
   env: Record<string, string | undefined>
@@ -120,6 +126,7 @@ export interface DashboardSnapshot {
 export interface GenerationJobSnapshot {
   jobId: string;
   runId: string;
+  revision?: number;
   status: string;
   createdAt: string;
   expiresAt: string;
@@ -2548,6 +2555,7 @@ const projectGenerationJobSnapshot = (
 ): GenerationJobSnapshot => ({
   jobId: state.jobId,
   runId: state.runId,
+  revision: state.revision,
   status: state.status,
   createdAt: state.createdAt,
   expiresAt: state.expiresAt,
@@ -3354,15 +3362,12 @@ export const createRealGenerationSessionSnapshot = async (
   const parsedOptions = FigmaDesignGenerationOptionsSchema.parse({
     dryRun: Boolean(options?.dryRun)
   });
-  const created = service.createJob({
+  const created = await service.createJob({
     runId: analyzed.value.run.id,
     bridgeOrigin: options?.bridgeOrigin ?? "http://localhost:3000",
-    baseSnapshot: snapshot,
+    baseSnapshot: snapshot as unknown as { runId: string; [key: string]: unknown },
     reconstructionManifest: analyzed.value.reconstructionManifest,
     destinationReadiness: analyzed.value.destinationReadiness,
-    ...(input.destinationLink
-      ? { destinationFileUrl: input.destinationLink }
-      : {}),
     options: parsedOptions
   });
 
@@ -3372,23 +3377,23 @@ export const createRealGenerationSessionSnapshot = async (
   };
 };
 
-export const getRealGenerationSessionSnapshot = (
+export const getRealGenerationSessionSnapshot = async (
   jobId: string
-): RealGenerationSessionSnapshot | null => {
+): Promise<RealGenerationSessionSnapshot | null> => {
   const service = getFigmaGenerationJobService();
-  const context = service.getJobContext(jobId);
+  const context = await service.getJobContext(jobId);
 
   if (!context) {
     return null;
   }
 
-  const state = service.getClientState(jobId);
+  const state = await service.getClientState(jobId);
 
   if (!state) {
     return null;
   }
 
-  const baseSnapshot = context.baseSnapshot as DashboardSnapshot;
+  const baseSnapshot = context.assets.baseSnapshot as unknown as DashboardSnapshot;
   const snapshot = context.job.result
     ? mergeGeneratedDesignIntoSnapshot(baseSnapshot, context.job.result)
     : baseSnapshot;
@@ -3397,6 +3402,57 @@ export const getRealGenerationSessionSnapshot = (
     snapshot,
     job: projectGenerationJobSnapshot(state)
   };
+};
+
+const createGenerationStorageCheck = (
+  health: GenerationStorageHealth
+): PreflightCheck[] => {
+  if (health.durable && health.readable && health.writable) {
+    return [
+      {
+        name: "Generation job storage",
+        status: "pass",
+        detail: "Figma generation connection is ready."
+      },
+      {
+        name: "Generation artifact persistence",
+        status: "pass",
+        detail:
+          "Generation session assets and completion results will persist across serverless requests."
+      }
+    ];
+  }
+
+  if (health.provider === "MEMORY") {
+    return [
+      {
+        name: "Generation job storage",
+        status: "warning",
+        detail:
+          "Local memory storage is active. Generation jobs disappear when the local server restarts."
+      },
+      {
+        name: "Generation artifact persistence",
+        status: "warning",
+        detail:
+          "Generation session assets are stored only in local memory for this development session."
+      }
+    ];
+  }
+
+  return [
+    {
+      name: "Generation job storage",
+      status: "fail",
+      detail: "Figma generation storage is not configured for this deployment."
+    },
+    {
+      name: "Generation artifact persistence",
+      status: "fail",
+      detail:
+        "Real Figma generation cannot persist pairing, progress, or completion results for this deployment."
+    }
+  ];
 };
 
 export const getFixtureGenerationDashboardSnapshot = async (options?: {
@@ -3620,6 +3676,8 @@ const buildRealModePreflightReport = async (
     detail:
       "The current integration uses read-only Figma file and variable fetches; no write operations are performed."
   });
+
+  checks.push(...createGenerationStorageCheck(await getGenerationStorageHealth()));
 
   checks.push({
     name: "Pipeline modules",

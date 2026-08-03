@@ -39,7 +39,7 @@ export async function POST(
   }
 
   const service = getFigmaGenerationJobService();
-  const result = service.updateProgress(
+  const result = await service.updateProgress(
     jobId,
     body.pluginSessionId,
     parsedProgress.data

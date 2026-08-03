@@ -23,7 +23,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const service = getFigmaGenerationJobService();
-  const result = service.claimJobByPairingCode({
+  const result = await service.claimJobByPairingCode({
     pairingCode: body.pairingCode,
     ...(body.currentFileKey ? { currentFileKey: body.currentFileKey } : {}),
     ...(body.currentFileName ? { currentFileName: body.currentFileName } : {}),
@@ -37,7 +37,11 @@ export async function POST(request: Request): Promise<NextResponse> {
       },
       {
         status:
-          result.error.code === "FIGMA_PLUGIN_WRONG_DESTINATION_FILE" ? 409 : 400
+          result.error.code === "FIGMA_PLUGIN_WRONG_DESTINATION_FILE"
+            ? 409
+            : result.error.code === "FIGMA_GENERATION_JOB_NOT_FOUND"
+              ? 404
+              : 400
       }
     );
   }
