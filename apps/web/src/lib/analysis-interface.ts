@@ -1,8 +1,11 @@
 import type {
   ComponentMatchResultSnapshot,
+  ComponentResolutionResultSnapshot,
   ClassifiedUiElementSnapshot,
   CapturedUiElementSnapshot,
   DashboardSnapshot,
+  DestinationReadinessResultSnapshot,
+  DestinationReadinessSummarySnapshot,
   DesignSystemComponentSetSnapshot,
   DesignSystemComponentSnapshot,
   DesignSystemGapItemSnapshot,
@@ -53,6 +56,29 @@ export type ComponentMatchTypeFilter =
   | "partial"
   | "near"
   | "no_match";
+export type ComponentResolutionStatusFilter =
+  | "all"
+  | "resolved"
+  | "review_required"
+  | "unresolved"
+  | "not_applicable";
+export type ComponentResolutionPublicationFilter =
+  | "all"
+  | "published"
+  | "local_only"
+  | "unknown";
+export type DestinationReadinessStatusFilter =
+  | "all"
+  | "ready"
+  | "ready_with_unverified_library_access"
+  | "review_required"
+  | "blocked"
+  | "not_applicable";
+export type DestinationReadinessPublicationFilter =
+  | "all"
+  | "published"
+  | "local_only"
+  | "unknown";
 export type ReviewQueuePriorityFilter = "all" | "low" | "medium" | "high" | "critical";
 export type ReviewQueueTypeFilter =
   | "all"
@@ -124,6 +150,22 @@ export interface ComponentMatchExplorerFilters {
   hasSuggestionOnly: boolean;
 }
 
+export interface ComponentResolutionExplorerFilters {
+  searchQuery: string;
+  status: ComponentResolutionStatusFilter;
+  publication: ComponentResolutionPublicationFilter;
+  structureKind: string;
+  componentFamily: string;
+  crossFileEligibleOnly: boolean;
+}
+
+export interface DestinationReadinessExplorerFilters {
+  searchQuery: string;
+  status: DestinationReadinessStatusFilter;
+  publication: DestinationReadinessPublicationFilter;
+  blockingOnly: boolean;
+}
+
 export interface ReviewQueueExplorerFilters {
   searchQuery: string;
   reviewType: ReviewQueueTypeFilter;
@@ -155,6 +197,9 @@ export interface DesignSystemExplorerFilters {
 
 type CapturedUiElement = CapturedUiElementSnapshot;
 type ClassifiedUiElement = ClassifiedUiElementSnapshot;
+type ComponentResolutionResult = ComponentResolutionResultSnapshot;
+type DestinationReadinessResult = DestinationReadinessResultSnapshot;
+type DestinationReadinessSummary = DestinationReadinessSummarySnapshot;
 type ComponentMatchResult = ComponentMatchResultSnapshot;
 type ReviewQueueItem = ReviewQueueItemSnapshot;
 type DesignSystemGapItem = DesignSystemGapItemSnapshot;
@@ -178,6 +223,8 @@ export interface AnalysisRunFailure {
 export interface RealModeRuntimeOverrides {
   productionUrl: string;
   figmaFileKey: string;
+  destinationLink?: string;
+  destinationFileKey?: string;
 }
 
 export type AnalysisRunResult = AnalysisRunSuccess | AnalysisRunFailure;
@@ -187,6 +234,7 @@ export const ANALYSIS_STAGE_ORDER = [
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
   "DESIGN_SYSTEM_DISCOVERY",
+  "COMPONENT_INSTANCE_RESOLUTION",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -201,6 +249,8 @@ const STAGE_DESCRIPTIONS: Record<(typeof ANALYSIS_STAGE_ORDER)[number], string> 
     "Builds a deterministic page structure artifact from the capture.",
   DESIGN_SYSTEM_DISCOVERY:
     "Discovers reusable Figma assets and builds the Design System artifact.",
+  COMPONENT_INSTANCE_RESOLUTION:
+    "Resolves structure nodes against design-system component instances.",
   UI_NORMALIZATION: "Converts captured structure into normalized UI evidence.",
   UI_CLASSIFICATION: "Classifies interface elements into known UI types.",
   FIGMA_CATALOG_LOADING: "Loads the design-system catalog from the configured source.",
@@ -833,6 +883,177 @@ export const getComponentMatchResults = (
   snapshot: DashboardSnapshot | null
 ): ComponentMatchResult[] => snapshot?.componentMatchResults ?? [];
 
+export const getComponentResolutionResults = (
+  snapshot: DashboardSnapshot | null
+): ComponentResolutionResult[] => snapshot?.componentResolutionResults ?? [];
+
+export const getDestinationReadinessSummary = (
+  snapshot: DashboardSnapshot | null
+): DestinationReadinessSummary | null =>
+  snapshot?.destinationReadinessSummary ?? null;
+
+export const getDestinationReadinessResults = (
+  snapshot: DashboardSnapshot | null
+): DestinationReadinessResult[] => snapshot?.destinationReadinessResults ?? [];
+
+export const filterDestinationReadinessResults = (
+  items: DestinationReadinessResult[],
+  filters: DestinationReadinessExplorerFilters
+): DestinationReadinessResult[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+
+  return items.filter((item) => {
+    const normalizedStatus = item.destinationStatus.toLowerCase();
+
+    if (filters.status !== "all") {
+      if (filters.status === "blocked" && !normalizedStatus.startsWith("blocked")) {
+        return false;
+      }
+
+      if (
+        filters.status !== "blocked" &&
+        normalizedStatus !== filters.status
+      ) {
+        return false;
+      }
+    }
+
+    if (
+      filters.publication !== "all" &&
+      item.publicationStatus.toLowerCase() !== filters.publication
+    ) {
+      return false;
+    }
+
+    if (filters.blockingOnly && !normalizedStatus.startsWith("blocked")) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    return item.searchableText.includes(normalizedQuery);
+  });
+};
+
+export const getSelectedDestinationReadinessResult = (
+  items: DestinationReadinessResult[],
+  selectedResolutionId: string | null
+): DestinationReadinessResult | null => {
+  if (items.length === 0) {
+    return null;
+  }
+
+  if (selectedResolutionId) {
+    const matched = items.find((item) => item.resolutionId === selectedResolutionId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return items[0] ?? null;
+};
+
+export const getComponentResolutionStructureKindOptions = (
+  elements: ComponentResolutionResult[]
+): string[] =>
+  Array.from(new Set(elements.map((element) => element.structureKind))).sort();
+
+export const getComponentResolutionComponentFamilyOptions = (
+  elements: ComponentResolutionResult[]
+): string[] =>
+  Array.from(
+    new Set(
+      elements
+        .map((element) => element.selectedComponentName)
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+    )
+  ).sort();
+
+export const filterComponentResolutionResults = (
+  elements: ComponentResolutionResult[],
+  filters: ComponentResolutionExplorerFilters
+): ComponentResolutionResult[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+
+  return elements.filter((element) => {
+    if (filters.status !== "all" && element.status.toLowerCase() !== filters.status) {
+      return false;
+    }
+
+    if (
+      filters.publication !== "all" &&
+      (element.publicationStatus?.toLowerCase() ?? "unknown") !== filters.publication
+    ) {
+      return false;
+    }
+
+    if (filters.structureKind !== "all" && element.structureKind !== filters.structureKind) {
+      return false;
+    }
+
+    if (
+      filters.componentFamily !== "all" &&
+      element.selectedComponentName !== filters.componentFamily
+    ) {
+      return false;
+    }
+
+    if (filters.crossFileEligibleOnly && !element.crossFileEligible) {
+      return false;
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    const searchableText = [
+      element.id,
+      element.structureNodeId,
+      element.structureKind,
+      element.structureName,
+      element.selectedComponentName,
+      element.selectedComponentSetName,
+      element.publicationStatus,
+      element.status,
+      element.unresolvedReason,
+      element.unresolvedSuggestedAction,
+      ...element.selectedVariantSummary,
+      ...element.componentPropertySummary,
+      ...element.textAssignmentSummary,
+      ...element.instanceSwapSummary,
+      ...element.evidenceSummary,
+      ...element.alternativeComponents,
+      ...element.childSignature,
+      ...element.layoutSummary
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase();
+
+    return searchableText.includes(normalizedQuery);
+  });
+};
+
+export const getSelectedComponentResolutionResult = (
+  elements: ComponentResolutionResult[],
+  selectedResolutionId: string | null
+): ComponentResolutionResult | null => {
+  if (elements.length === 0) {
+    return null;
+  }
+
+  if (selectedResolutionId) {
+    const matched = elements.find((element) => element.id === selectedResolutionId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return elements[0] ?? null;
+};
+
 export const getComponentMatchTypeOptions = (
   elements: ComponentMatchResult[]
 ): ComponentMatchResult["matchType"][] =>
@@ -1242,6 +1463,14 @@ export const buildRealModeRequestPath = (
     figmaFileKey: runtimeOverrides.figmaFileKey
   });
 
+  if (runtimeOverrides.destinationLink) {
+    params.set("destinationLink", runtimeOverrides.destinationLink);
+  }
+
+  if (runtimeOverrides.destinationFileKey) {
+    params.set("destinationFileKey", runtimeOverrides.destinationFileKey);
+  }
+
   return `${basePath}?${params.toString()}`;
 };
 
@@ -1251,16 +1480,20 @@ export const getAnalysisSourceSummary = (
   actionLabel: string;
   productionUrlLabel: string;
   figmaSourceLabel: string;
+  destinationLabel?: string;
   configurationSourceLabel: string;
 } | null => {
   if (!draft) {
     return null;
   }
 
+  const destinationLabel = draft.destinationFileLabel ?? draft.destinationLink;
+
   return {
     actionLabel: "Analyze & Audit",
     productionUrlLabel: draft.productionUrl,
     figmaSourceLabel: draft.figmaFileLabel ?? draft.figmaLink,
+    ...(destinationLabel ? { destinationLabel } : {}),
     configurationSourceLabel: "Run setup"
   };
 };

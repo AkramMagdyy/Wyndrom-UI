@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|component_resolution|destination_readiness|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -2486,6 +2486,370 @@ export const DesignSystemDiscoveryArtifactSchema = z.object({
   sourceAuditId: StableIdSchema.optional()
 });
 
+export const ComponentResolutionStatusSchema = z.enum([
+  "RESOLVED",
+  "REVIEW_REQUIRED",
+  "UNRESOLVED",
+  "NOT_APPLICABLE"
+]);
+
+export const ComponentResolutionPropertyTypeSchema = z.enum([
+  "TEXT",
+  "BOOLEAN",
+  "VARIANT",
+  "INSTANCE_SWAP",
+  "UNKNOWN"
+]);
+
+export const ComponentResolutionUnresolvedReasonSchema = z.enum([
+  "NO_SEMANTIC_CANDIDATE",
+  "LOW_CONFIDENCE",
+  "CONFLICTING_CANDIDATES",
+  "NO_PUBLISHED_COMPONENT",
+  "UNSUPPORTED_STRUCTURE_KIND",
+  "INSUFFICIENT_EVIDENCE",
+  "VARIANT_UNRESOLVED",
+  "PROPERTY_CONFLICT"
+]);
+
+export const ComponentResolutionEvidenceSchema = z.object({
+  signal: z.enum([
+    "SEMANTIC_KIND",
+    "NORMALIZED_NAME",
+    "INTERACTION_TYPE",
+    "INPUT_TYPE",
+    "STRUCTURE_SIGNATURE",
+    "LAYOUT_COMPATIBILITY",
+    "DIMENSION_COMPATIBILITY",
+    "TEXT_SLOT_COMPATIBILITY",
+    "PROPERTY_COMPATIBILITY",
+    "VARIANT_COMPATIBILITY",
+    "PUBLICATION_STATUS",
+    "NESTED_INSTANCE_COMPATIBILITY",
+    "CONTRADICTION"
+  ]),
+  weight: z.number().min(0).max(1),
+  description: z.string().min(1).max(200)
+});
+
+export const ComponentScoreBreakdownSchema = z.object({
+  semantic: z.number().min(0).max(1),
+  name: z.number().min(0).max(1),
+  structure: z.number().min(0).max(1),
+  interaction: z.number().min(0).max(1),
+  layout: z.number().min(0).max(1),
+  content: z.number().min(0).max(1),
+  propertyCompatibility: z.number().min(0).max(1),
+  publicationReadiness: z.number().min(0).max(1),
+  penalties: z.number().min(0).max(1),
+  final: z.number().min(0).max(1)
+});
+
+export const ResolvedComponentPropertySchema = z.object({
+  propertyName: z.string().min(1),
+  propertyType: ComponentResolutionPropertyTypeSchema,
+  value: z.union([z.string(), z.boolean()]),
+  confidence: z.number().min(0).max(1)
+});
+
+export const ResolvedTextAssignmentSchema = z.object({
+  targetName: z.string().min(1),
+  propertyName: z.string().min(1).optional(),
+  text: z.string().min(0).max(160),
+  confidence: z.number().min(0).max(1)
+});
+
+export const ResolvedInstanceSwapAssignmentSchema = z.object({
+  propertyName: z.string().min(1),
+  preferredComponentId: StableIdSchema.optional(),
+  preferredComponentName: z.string().min(1).optional(),
+  preferredComponentKey: z.string().min(1).optional(),
+  confidence: z.number().min(0).max(1),
+  warning: z.string().min(1).max(160).optional()
+});
+
+export const ComponentResolutionCoverageSchema = z.object({
+  coveredStructureNodeIds: z.array(StableIdSchema).default([]),
+  unrepresentedStructureNodeIds: z.array(StableIdSchema).default([])
+});
+
+export const ResolvedComponentCandidateSchema = z.object({
+  discoveryComponentId: StableIdSchema,
+  componentNodeId: z.string().min(1),
+  componentKey: z.string().min(1).optional(),
+  componentSetId: StableIdSchema.optional(),
+  componentSetNodeId: z.string().min(1).optional(),
+  componentSetKey: z.string().min(1).optional(),
+  componentName: z.string().min(1),
+  componentSetName: z.string().min(1).optional(),
+  publicationStatus: DesignSystemPublicationStatusSchema,
+  variantProperties: z.record(z.string(), z.string()).default({}),
+  availableVariantAxes: z.array(DesignSystemVariantAxisSchema).default([]),
+  componentProperties: z.array(ResolvedComponentPropertySchema).default([]),
+  textAssignments: z.array(ResolvedTextAssignmentSchema).default([]),
+  instanceSwapAssignments: z.array(ResolvedInstanceSwapAssignmentSchema).default([]),
+  score: z.number().min(0).max(1),
+  scoreBreakdown: ComponentScoreBreakdownSchema,
+  evidence: z.array(ComponentResolutionEvidenceSchema).default([]),
+  mainMismatchReason: z.string().min(1).max(160).optional(),
+  crossFileInstanceEligible: z.boolean().default(false)
+});
+
+export const ComponentResolutionRecordSchema = z.object({
+  id: StableIdSchema,
+  structureNodeId: StableIdSchema,
+  structureKind: PageStructureKindSchema,
+  structureName: z.string().min(1),
+  sourceCapturedNodeIds: z.array(StableIdSchema).default([]),
+  status: ComponentResolutionStatusSchema,
+  selectedCandidate: ResolvedComponentCandidateSchema.optional(),
+  alternatives: z.array(ResolvedComponentCandidateSchema).default([]),
+  confidence: z.number().min(0).max(1),
+  evidence: z.array(ComponentResolutionEvidenceSchema).default([]),
+  contradictions: z.array(z.string().min(1).max(160)).default([]),
+  warnings: z.array(z.string().min(1).max(160)).default([]),
+  coverage: ComponentResolutionCoverageSchema.default({
+    coveredStructureNodeIds: [],
+    unrepresentedStructureNodeIds: []
+  })
+});
+
+export const UnresolvedStructureRecordSchema = z.object({
+  structureNodeId: StableIdSchema,
+  structureKind: PageStructureKindSchema,
+  structureName: z.string().min(1),
+  reason: ComponentResolutionUnresolvedReasonSchema,
+  bestCandidateId: StableIdSchema.optional(),
+  bestScore: z.number().min(0).max(1).optional(),
+  suggestedAction: z.string().min(1).max(200)
+});
+
+export const ComponentResolutionSummarySchema = z.object({
+  eligibleStructureNodes: z.number().int().nonnegative(),
+  notApplicableStructureNodes: z.number().int().nonnegative(),
+  resolved: z.number().int().nonnegative(),
+  reviewRequired: z.number().int().nonnegative(),
+  unresolved: z.number().int().nonnegative(),
+  publishedResolved: z.number().int().nonnegative(),
+  localOnlyMatches: z.number().int().nonnegative(),
+  crossFileEligible: z.number().int().nonnegative(),
+  componentFamiliesUsed: z.number().int().nonnegative(),
+  componentSetsUsed: z.number().int().nonnegative(),
+  variantAssignments: z.number().int().nonnegative(),
+  textAssignments: z.number().int().nonnegative(),
+  booleanAssignments: z.number().int().nonnegative(),
+  instanceSwapAssignments: z.number().int().nonnegative(),
+  compositeResolutions: z.number().int().nonnegative(),
+  coveredChildNodes: z.number().int().nonnegative(),
+  averageConfidence: z.number().min(0).max(1),
+  highConfidence: z.number().int().nonnegative(),
+  mediumConfidence: z.number().int().nonnegative(),
+  lowConfidence: z.number().int().nonnegative(),
+  truncated: z.boolean().default(false)
+});
+
+export const ComponentResolverOptionsSchema = z.object({
+  maxStructureNodes: z.number().int().positive().default(1500),
+  maxCandidatesPerNode: z.number().int().positive().default(20),
+  maxAlternatives: z.number().int().positive().default(5),
+  automaticResolutionThreshold: z.number().min(0).max(1).default(0.85),
+  reviewThreshold: z.number().min(0).max(1).default(0.65),
+  maxEvidenceItems: z.number().int().positive().default(10),
+  maxCompositeDepth: z.number().int().positive().default(5),
+  enableCompositeResolution: z.boolean().default(true),
+  requirePublishedForAutomaticResolution: z.boolean().default(true)
+});
+
+export const ComponentResolutionDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  stage: z.enum([
+    "INPUT",
+    "INDEXING",
+    "CANDIDATE_RETRIEVAL",
+    "SCORING",
+    "VARIANT_RESOLUTION",
+    "PROPERTY_RESOLUTION",
+    "COMPOSITE_RESOLUTION",
+    "NORMALIZATION"
+  ]),
+  message: z.string().min(1).max(200),
+  retryable: z.boolean().default(false),
+  suggestedAction: z.string().max(200).optional(),
+  safeContext: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .default({})
+});
+
+export const ComponentResolutionArtifactSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  version: z.literal("1"),
+  runId: StableIdSchema,
+  pageStructureId: StableIdSchema,
+  pageStructureVersion: z.string().min(1),
+  designSystemId: StableIdSchema,
+  designSystemDiscoveryVersion: z.string().min(1),
+  resolverVersion: z.string().min(1),
+  options: ComponentResolverOptionsSchema,
+  generatedAt: z.string().datetime(),
+  resolutions: z.array(ComponentResolutionRecordSchema).default([]),
+  unresolved: z.array(UnresolvedStructureRecordSchema).default([]),
+  summary: ComponentResolutionSummarySchema,
+  diagnostics: z.array(ComponentResolutionDiagnosticSchema).default([]),
+  truncated: z.boolean().default(false)
+});
+
+export const DestinationAccessStatusSchema = z.enum([
+  "READABLE",
+  "NOT_FOUND",
+  "PERMISSION_DENIED",
+  "AUTHENTICATION_FAILED",
+  "RATE_LIMITED",
+  "TIMEOUT",
+  "UNAVAILABLE",
+  "UNKNOWN"
+]);
+
+export const DestinationWriteReadinessSchema = z.enum([
+  "VERIFIED",
+  "UNVERIFIED",
+  "NOT_AVAILABLE",
+  "UNKNOWN"
+]);
+
+export const DestinationLibraryAvailabilityStatusSchema = z.enum([
+  "VERIFIED_AVAILABLE",
+  "VERIFIED_UNAVAILABLE",
+  "POTENTIALLY_AVAILABLE",
+  "UNVERIFIED",
+  "NOT_APPLICABLE",
+  "UNKNOWN"
+]);
+
+export const DestinationComponentEligibilityStatusSchema = z.enum([
+  "READY",
+  "READY_WITH_UNVERIFIED_LIBRARY_ACCESS",
+  "REVIEW_REQUIRED",
+  "BLOCKED_LOCAL_ONLY",
+  "BLOCKED_MISSING_COMPONENT_KEY",
+  "BLOCKED_LIBRARY_UNAVAILABLE",
+  "BLOCKED_RESOLUTION_UNRESOLVED",
+  "NOT_APPLICABLE"
+]);
+
+export const DestinationOverallReadinessStatusSchema = z.enum([
+  "READY",
+  "READY_WITH_WARNINGS",
+  "BLOCKED",
+  "UNVERIFIED",
+  "NOT_CONFIGURED"
+]);
+
+export const DestinationReadinessPolicySchema = z.object({
+  requireReadableDestination: z.boolean().default(true),
+  requireDifferentSourceAndDestination: z.boolean().default(true),
+  requirePublishedComponentKeys: z.boolean().default(true),
+  requireVerifiedLibraryAvailability: z.boolean().default(false),
+  allowUnverifiedLibraryAvailability: z.boolean().default(true),
+  unresolvedBlockingThreshold: z.number().int().nonnegative().default(1),
+  reviewRequiredBlockingThreshold: z.number().int().nonnegative().default(2)
+});
+
+export const DestinationComponentEligibilityRecordSchema = z.object({
+  resolutionId: StableIdSchema,
+  structureNodeId: StableIdSchema,
+  componentName: z.string().min(1).optional(),
+  componentSetName: z.string().min(1).optional(),
+  componentKeyAvailable: z.boolean().default(false),
+  publicationStatus: DesignSystemPublicationStatusSchema,
+  phase4CrossFileEligible: z.boolean().default(false),
+  destinationStatus: DestinationComponentEligibilityStatusSchema,
+  blockingReasons: z.array(z.string().min(1).max(200)).default([]),
+  warnings: z.array(z.string().min(1).max(200)).default([])
+});
+
+export const DestinationReadinessDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  stage: z.enum([
+    "URL_VALIDATION",
+    "AUTHENTICATION",
+    "FILE_METADATA",
+    "SOURCE_DESTINATION_CHECK",
+    "SOURCE_LIBRARY",
+    "DESTINATION_LIBRARY",
+    "WRITE_READINESS",
+    "COMPONENT_ELIGIBILITY",
+    "NORMALIZATION"
+  ]),
+  message: z.string().min(1).max(240),
+  retryable: z.boolean().default(false),
+  suggestedAction: z.string().max(240).optional(),
+  safeContext: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .default({})
+});
+
+export const DestinationReadinessSummarySchema = z.object({
+  overallStatus: DestinationOverallReadinessStatusSchema,
+  readyComponents: z.number().int().nonnegative(),
+  readyWithUnverifiedLibraryAccess: z.number().int().nonnegative(),
+  blockedLocalOnly: z.number().int().nonnegative(),
+  blockedMissingComponentKey: z.number().int().nonnegative(),
+  blockedLibraryUnavailable: z.number().int().nonnegative(),
+  reviewRequired: z.number().int().nonnegative(),
+  unresolved: z.number().int().nonnegative(),
+  notApplicable: z.number().int().nonnegative(),
+  eligibleResolutionCount: z.number().int().nonnegative(),
+  readableDestination: z.boolean().default(false),
+  sameAsDesignSystem: z.boolean().default(false),
+  sourcePublishedComponents: z.number().int().nonnegative(),
+  sourcePublishedComponentSets: z.number().int().nonnegative(),
+  crossFilePotential: z.boolean().default(false),
+  truncated: z.boolean().default(false)
+});
+
+export const DestinationReadinessArtifactSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  version: z.literal("1"),
+  runId: StableIdSchema,
+  generatedAt: z.string().datetime(),
+  designSystemId: StableIdSchema.optional(),
+  componentResolutionId: StableIdSchema.optional(),
+  policy: DestinationReadinessPolicySchema,
+  destination: z.object({
+    normalizedUrl: z.url(),
+    fileKey: z.string().min(1),
+    fileName: z.string().min(1).optional(),
+    branchKey: z.string().min(1).optional(),
+    nodeId: z.string().min(1).optional(),
+    accessStatus: DestinationAccessStatusSchema,
+    writeReadiness: DestinationWriteReadinessSchema,
+    readable: z.boolean().default(false),
+    sameAsDesignSystem: z.boolean().default(false),
+    lastModified: z.string().datetime().optional(),
+    version: z.string().min(1).optional()
+  }),
+  sourceLibrary: z.object({
+    designSystemFileKey: z.string().min(1),
+    publicationStatus: DesignSystemLibraryStatusSchema,
+    publishedComponents: z.number().int().nonnegative(),
+    publishedComponentSets: z.number().int().nonnegative(),
+    crossFilePotential: z.boolean().default(false)
+  }),
+  libraryAvailability: z.object({
+    status: DestinationLibraryAvailabilityStatusSchema,
+    verified: z.boolean().default(false),
+    explanation: z.string().min(1).max(240)
+  }),
+  componentEligibility: z.array(DestinationComponentEligibilityRecordSchema).default([]),
+  summary: DestinationReadinessSummarySchema,
+  diagnostics: z.array(DestinationReadinessDiagnosticSchema).default([]),
+  truncated: z.boolean().default(false)
+});
+
 export const FigmaCatalogSearchQuerySchema = z.object({
   schemaVersion: SchemaVersionSchema,
   id: StableIdSchema,
@@ -2910,6 +3274,8 @@ export const AnalysisRunStageTypeSchema = z.enum([
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
   "DESIGN_SYSTEM_DISCOVERY",
+  "COMPONENT_INSTANCE_RESOLUTION",
+  "DESTINATION_FIGMA_READINESS",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -2949,6 +3315,8 @@ export const AnalysisRunArtifactReferenceSchema = z.object({
     "HTML_SNAPSHOT",
     "PAGE_STRUCTURE_ARTIFACT",
     "DESIGN_SYSTEM_DISCOVERY_ARTIFACT",
+    "COMPONENT_RESOLUTION_ARTIFACT",
+    "DESTINATION_READINESS_ARTIFACT",
     "NORMALIZED_UI_TREE",
     "CLASSIFICATION_RESULT",
     "MATCHING_RESULT",
@@ -2971,6 +3339,14 @@ export const FigmaSourceConfigurationSchema = z.object({
   forceRefresh: z.boolean().default(false)
 });
 
+export const DestinationFigmaSourceConfigurationSchema = z.object({
+  normalizedUrl: z.url(),
+  fileKey: z.string().min(1),
+  fileLabel: z.string().min(1).optional(),
+  branchKey: z.string().min(1).optional(),
+  nodeId: z.string().min(1).optional()
+});
+
 export const AnalysisRunConfigurationSchema = z.object({
   mode: AnalysisRunModeSchema.default("FIXTURE"),
   projectId: StableIdSchema,
@@ -2979,6 +3355,7 @@ export const AnalysisRunConfigurationSchema = z.object({
   viewport: ViewportConfigurationSchema,
   authenticationReference: CaptureAuthenticationReferenceSchema.optional(),
   figmaSource: FigmaSourceConfigurationSchema,
+  destinationFigma: DestinationFigmaSourceConfigurationSchema.optional(),
   captureConfiguration: z.object({
     captureMode: CaptureModeSchema.default("VIEWPORT"),
     waitStrategy: z.enum(["load", "domcontentloaded", "networkidle"]).default(
@@ -3049,7 +3426,7 @@ export const AnalysisRunProgressSchema = z.object({
   status: AnalysisRunStatusSchema,
   currentStage: AnalysisRunStageTypeSchema.optional(),
   completedStageCount: z.number().int().nonnegative().default(0),
-  totalStageCount: z.number().int().positive().default(9),
+  totalStageCount: z.number().int().positive().default(11),
   warningCount: z.number().int().nonnegative().default(0),
   blockingIssueCount: z.number().int().nonnegative().default(0),
   reviewItemCount: z.number().int().nonnegative().default(0),
@@ -3152,6 +3529,7 @@ export const AnalysisRunSchema = z.object({
   viewport: ViewportConfigurationSchema,
   authenticationReference: CaptureAuthenticationReferenceSchema.optional(),
   figmaSource: FigmaSourceConfigurationSchema,
+  destinationFigma: DestinationFigmaSourceConfigurationSchema.optional(),
   captureConfiguration: AnalysisRunConfigurationSchema.shape.captureConfiguration,
   normalizationConfiguration: AnalysisRunConfigurationSchema.shape.normalizationConfiguration,
   classificationConfiguration: AnalysisRunConfigurationSchema.shape.classificationConfiguration,
@@ -3171,6 +3549,8 @@ export const AnalysisRunSchema = z.object({
   captureId: StableIdSchema.optional(),
   structureId: StableIdSchema.optional(),
   designSystemId: StableIdSchema.optional(),
+  componentResolutionId: StableIdSchema.optional(),
+  destinationReadinessId: StableIdSchema.optional(),
   normalizationId: StableIdSchema.optional(),
   classificationId: StableIdSchema.optional(),
   catalogId: StableIdSchema.optional(),
@@ -3358,12 +3738,84 @@ export type FigmaCatalogScanResult = z.infer<typeof FigmaCatalogScanResultSchema
 export type FigmaCatalogAuditSummary = z.infer<typeof FigmaCatalogAuditSummarySchema>;
 export type DesignSystemDiscoveryArtifact = z.infer<typeof DesignSystemDiscoveryArtifactSchema>;
 export type DesignSystemDiagnostic = z.infer<typeof DesignSystemDiagnosticSchema>;
+export type DesignSystemPublicationStatus = z.infer<typeof DesignSystemPublicationStatusSchema>;
+export type DesignSystemVariantAxis = z.infer<typeof DesignSystemVariantAxisSchema>;
+export type DesignSystemPropertyDefinition = z.infer<
+  typeof DesignSystemPropertyDefinitionSchema
+>;
+export type DesignSystemTextSlot = z.infer<typeof DesignSystemTextSlotSchema>;
+export type DesignSystemNestedInstanceReference = z.infer<
+  typeof DesignSystemNestedInstanceReferenceSchema
+>;
+export type DesignSystemComponentRecord = z.infer<typeof DesignSystemComponentRecordSchema>;
+export type DesignSystemComponentSetRecord = z.infer<
+  typeof DesignSystemComponentSetRecordSchema
+>;
+export type ComponentResolutionStatus = z.infer<typeof ComponentResolutionStatusSchema>;
+export type ComponentResolutionPropertyType = z.infer<
+  typeof ComponentResolutionPropertyTypeSchema
+>;
+export type ComponentResolutionUnresolvedReason = z.infer<
+  typeof ComponentResolutionUnresolvedReasonSchema
+>;
+export type ComponentResolutionEvidence = z.infer<
+  typeof ComponentResolutionEvidenceSchema
+>;
+export type ComponentScoreBreakdown = z.infer<typeof ComponentScoreBreakdownSchema>;
+export type ResolvedComponentProperty = z.infer<typeof ResolvedComponentPropertySchema>;
+export type ResolvedTextAssignment = z.infer<typeof ResolvedTextAssignmentSchema>;
+export type ResolvedInstanceSwapAssignment = z.infer<
+  typeof ResolvedInstanceSwapAssignmentSchema
+>;
+export type ComponentResolutionCoverage = z.infer<typeof ComponentResolutionCoverageSchema>;
+export type ResolvedComponentCandidate = z.infer<typeof ResolvedComponentCandidateSchema>;
+export type ComponentResolutionRecord = z.infer<typeof ComponentResolutionRecordSchema>;
+export type UnresolvedStructureRecord = z.infer<typeof UnresolvedStructureRecordSchema>;
+export type ComponentResolutionSummary = z.infer<typeof ComponentResolutionSummarySchema>;
+export type ComponentResolverOptions = z.infer<typeof ComponentResolverOptionsSchema>;
+export type ComponentResolutionDiagnostic = z.infer<
+  typeof ComponentResolutionDiagnosticSchema
+>;
+export type ComponentResolutionArtifact = z.infer<
+  typeof ComponentResolutionArtifactSchema
+>;
+export type DestinationAccessStatus = z.infer<typeof DestinationAccessStatusSchema>;
+export type DestinationWriteReadiness = z.infer<
+  typeof DestinationWriteReadinessSchema
+>;
+export type DestinationLibraryAvailabilityStatus = z.infer<
+  typeof DestinationLibraryAvailabilityStatusSchema
+>;
+export type DestinationComponentEligibilityStatus = z.infer<
+  typeof DestinationComponentEligibilityStatusSchema
+>;
+export type DestinationOverallReadinessStatus = z.infer<
+  typeof DestinationOverallReadinessStatusSchema
+>;
+export type DestinationReadinessPolicy = z.infer<
+  typeof DestinationReadinessPolicySchema
+>;
+export type DestinationComponentEligibilityRecord = z.infer<
+  typeof DestinationComponentEligibilityRecordSchema
+>;
+export type DestinationReadinessDiagnostic = z.infer<
+  typeof DestinationReadinessDiagnosticSchema
+>;
+export type DestinationReadinessSummary = z.infer<
+  typeof DestinationReadinessSummarySchema
+>;
+export type DestinationReadinessArtifact = z.infer<
+  typeof DestinationReadinessArtifactSchema
+>;
 export type FigmaCatalogSearchQuery = z.infer<typeof FigmaCatalogSearchQuerySchema>;
 export type FigmaCatalogSearchResult = z.infer<typeof FigmaCatalogSearchResultSchema>;
 export type FigmaDesignSystemCatalog = z.infer<typeof FigmaDesignSystemCatalogSchema>;
 export type FigmaCatalogWarning = z.infer<typeof FigmaCatalogWarningSchema>;
 export type ComponentMatchRequest = z.infer<typeof ComponentMatchRequestSchema>;
 export type ComponentMatch = z.infer<typeof ComponentMatchSchema>;
+export type DestinationFigmaSourceConfiguration = z.infer<
+  typeof DestinationFigmaSourceConfigurationSchema
+>;
 export type AnalysisRunConfiguration = z.infer<typeof AnalysisRunConfigurationSchema>;
 export type AnalysisRunRequest = z.infer<typeof AnalysisRunRequestSchema>;
 export type AnalysisRunStage = z.infer<typeof AnalysisRunStageSchema>;

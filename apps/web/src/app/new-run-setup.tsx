@@ -121,18 +121,21 @@ function SourceInput(props: {
 export default function NewRunSetup(props?: {
   initialProductionUrl?: string;
   initialFigmaLink?: string;
+  initialDestinationLink?: string;
   initialSelectedAction?: RunSetupAction;
 }) {
   const router = useRouter();
   const [isNavigating, startTransition] = useTransition();
   const [productionUrl, setProductionUrl] = useState(props?.initialProductionUrl ?? "");
   const [figmaLink, setFigmaLink] = useState(props?.initialFigmaLink ?? "");
+  const [destinationLink, setDestinationLink] = useState(props?.initialDestinationLink ?? "");
   const [selectedAction, setSelectedAction] = useState<RunSetupAction>(
     props?.initialSelectedAction ?? "ANALYZE"
   );
   const [appearance, setAppearance] = useState<Appearance>("dark");
   const [productionUrlTouched, setProductionUrlTouched] = useState(false);
   const [figmaLinkTouched, setFigmaLinkTouched] = useState(false);
+  const [destinationLinkTouched, setDestinationLinkTouched] = useState(false);
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -152,6 +155,7 @@ export default function NewRunSetup(props?: {
 
     setProductionUrl(restored.value.productionUrl);
     setFigmaLink(restored.value.figmaLink);
+    setDestinationLink(restored.value.destinationLink ?? "");
     setSelectedAction(restored.value.action);
     setDraftMessage("Previous run setup restored for editing.");
   }, []);
@@ -181,31 +185,55 @@ export default function NewRunSetup(props?: {
       ? productionUrlResult.error
       : null;
 
-  const figmaLinkResult = useMemo(() => parseFigmaDesignLink(figmaLink), [figmaLink]);
+  const figmaLinkResult = useMemo(
+    () => parseFigmaDesignLink(figmaLink, "Figma Design System"),
+    [figmaLink]
+  );
   const figmaLinkError = figmaLinkTouched && !figmaLinkResult.ok ? figmaLinkResult.error : null;
+  const destinationLinkResult = useMemo(
+    () => parseFigmaDesignLink(destinationLink, "Destination Figma File"),
+    [destinationLink]
+  );
+  const destinationLinkError =
+    destinationLinkTouched && !destinationLinkResult.ok ? destinationLinkResult.error : null;
   const productionValid = productionUrlResult.ok;
   const figmaValid = figmaLinkResult.ok;
+  const destinationValid =
+    destinationLink.trim().length > 0 && destinationLinkResult.ok && figmaLinkResult.ok
+      ? destinationLinkResult.value.fileKey !== figmaLinkResult.value.fileKey
+      : undefined;
+  const sameFileError =
+    destinationLinkTouched &&
+    figmaLinkResult.ok &&
+    destinationLinkResult.ok &&
+    figmaLinkResult.value.fileKey === destinationLinkResult.value.fileKey
+      ? "Destination Figma File must be different from the Figma Design System file."
+      : null;
 
   const draftResult = useMemo(
     () =>
       createRunSetupDraft({
         action: selectedAction,
         productionUrl,
-        figmaLink
+        figmaLink,
+        destinationLink
       }),
-    [figmaLink, productionUrl, selectedAction]
+    [destinationLink, figmaLink, productionUrl, selectedAction]
   );
 
   const validationIssues = [
     productionUrlTouched && !productionUrlResult.ok ? productionUrlResult.error : null,
     figmaLinkTouched && !figmaLinkResult.ok ? figmaLinkResult.error : null,
+    destinationLinkTouched && !destinationLinkResult.ok ? destinationLinkResult.error : null,
+    sameFileError,
     selectedAction !== "ANALYZE" ? "Only Analyze & Audit can be started in this MVP." : null
   ].filter((value): value is string => Boolean(value));
 
   const canStart = canSubmitRunSetup({
     action: selectedAction,
     productionUrl,
-    figmaLink
+    figmaLink,
+    destinationLink
   });
 
   const handleAppearanceToggle = (): void => {
@@ -222,6 +250,7 @@ export default function NewRunSetup(props?: {
   const handleSubmit = (): void => {
     setProductionUrlTouched(true);
     setFigmaLinkTouched(true);
+    setDestinationLinkTouched(true);
 
     if (!draftResult.ok || typeof window === "undefined") {
       return;
@@ -259,6 +288,9 @@ export default function NewRunSetup(props?: {
             appearance={appearance}
             productionValid={productionValid}
             figmaValid={figmaValid}
+            {...(typeof destinationValid === "boolean"
+              ? { destinationValid }
+              : {})}
           />
 
           <div className={styles.formFrame}>
@@ -299,6 +331,26 @@ export default function NewRunSetup(props?: {
                   setFigmaLinkTouched(true);
                 }}
                 error={figmaLinkError}
+              />
+              <SourceInput
+                id="destination-link"
+                icon={
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path d="M10 3.5h4a3 3 0 0 1 0 6h-4Z" />
+                    <path d="M10 9.5h4a3 3 0 0 1 0 6h-4Z" />
+                    <path d="M10 15.5h4a3 3 0 0 1 0 6h-4Z" />
+                    <path d="M10 3.5H8a3 3 0 1 0 0 6h2Z" />
+                    <path d="M10 9.5H8a3 3 0 1 0 0 6h2Z" />
+                  </svg>
+                }
+                label="Destination Figma File"
+                placeholder="https://www.figma.com/design/..."
+                value={destinationLink}
+                onChange={setDestinationLink}
+                onBlur={() => {
+                  setDestinationLinkTouched(true);
+                }}
+                error={destinationLinkError ?? sameFileError}
               />
 
               {validationIssues.length > 0 ? (

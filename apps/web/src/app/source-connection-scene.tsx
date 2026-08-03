@@ -9,10 +9,16 @@ export default function SourceConnectionScene(props: {
   appearance: Appearance;
   productionValid: boolean;
   figmaValid: boolean;
+  destinationValid?: boolean;
 }) {
-  const connectionState = props.productionValid && props.figmaValid
-    ? "connected"
-    : props.productionValid || props.figmaValid
+  const destinationConfigured = typeof props.destinationValid === "boolean";
+  const destinationConnected = props.destinationValid ?? false;
+  const requiredConnectionsValid = props.productionValid && props.figmaValid;
+  const connectionState = requiredConnectionsValid
+    ? destinationConfigured && !destinationConnected
+      ? "partial"
+      : "connected"
+    : props.productionValid || props.figmaValid || destinationConnected
       ? "partial"
       : "idle";
 
@@ -22,6 +28,7 @@ export default function SourceConnectionScene(props: {
       data-connection-state={connectionState}
       data-production-valid={props.productionValid ? "true" : "false"}
       data-figma-valid={props.figmaValid ? "true" : "false"}
+      data-destination-valid={destinationConnected ? "true" : "false"}
       aria-hidden="true"
     >
       <div className={styles.labelRow}>

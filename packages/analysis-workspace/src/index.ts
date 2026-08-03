@@ -3,6 +3,8 @@ import path from "node:path";
 
 import type { BrowserCaptureService } from "@wyndrom/browser-capture";
 import type { ComponentMatchingService } from "@wyndrom/component-matcher";
+import type { ComponentResolverService } from "../../component-resolver/src/index.js";
+import type { DestinationReadinessService } from "../../destination-readiness/src/index.js";
 import type {
   AnalysisExportRepository,
   AnalysisReviewDecisionRepository,
@@ -11,6 +13,8 @@ import type {
   CaptureRepository,
   ClassificationResultRepository,
   ComponentMatchRepository,
+  ComponentResolutionRepository,
+  DestinationReadinessRepository,
   DesignSystemDiscoveryRepository,
   FigmaCatalogAuditRepository,
   FigmaCatalogRepository,
@@ -31,7 +35,9 @@ import {
   AnalysisRunStageSchema,
   AnalysisRunSummarySchema,
   ComponentMatchRequestSchema,
+  ComponentResolutionArtifactSchema,
   ConsoleLogger,
+  DestinationReadinessArtifactSchema,
   DomainError,
   ProductContextSchema,
   createFoundationFixtureBundle,
@@ -49,7 +55,9 @@ import {
   type AppConfig,
   type CaptureArtifact,
   type ComponentMatch,
+  type ComponentResolutionArtifact,
   type DesignSystemDiscoveryArtifact,
+  type DestinationReadinessArtifact,
   type DomainError as DomainErrorType,
   type FigmaCatalogAuditSummary,
   type FigmaCatalogScanRequest,
@@ -66,6 +74,8 @@ import type { UIClassificationService } from "@wyndrom/ui-classifier";
 
 import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, buildDesignSystemDiscoveryArtifact, createFixtureScanRequest } from "@wyndrom/figma-catalog";
 import { PlaywrightBrowserCaptureService, LocalArtifactStorage, FixtureBrowserCaptureService, DEFAULT_NETWORK_POLICY } from "@wyndrom/browser-capture";
+import { DeterministicComponentResolverService } from "../../component-resolver/src/index.js";
+import { DeterministicDestinationReadinessService } from "../../destination-readiness/src/index.js";
 import { DeterministicPageStructureService } from "../../page-structure/src/index.js";
 import { FixtureUINormalizationService, ProductionUINormalizationService } from "@wyndrom/production-model";
 import { FixtureComponentMatchingService, ProductionComponentMatchingService } from "@wyndrom/component-matcher";
@@ -80,6 +90,8 @@ import {
   InMemoryClassificationResultRepository,
   InMemoryClassificationStatusRepository,
   InMemoryComponentMatchRepository,
+  InMemoryComponentResolutionRepository,
+  InMemoryDestinationReadinessRepository,
   InMemoryDesignSystemDiscoveryRepository,
   InMemoryFigmaCatalogAuditRepository,
   InMemoryFigmaCatalogRepository,
@@ -96,6 +108,8 @@ const PIPELINE_STAGE_ORDER: AnalysisRunStageType[] = [
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
   "DESIGN_SYSTEM_DISCOVERY",
+  "COMPONENT_INSTANCE_RESOLUTION",
+  "DESTINATION_FIGMA_READINESS",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -116,6 +130,8 @@ interface AnalysisWorkspacePersistence {
   normalizedPages: NormalizedPageRepository;
   classifications: ClassificationResultRepository;
   designSystems: DesignSystemDiscoveryRepository;
+  componentResolutions: ComponentResolutionRepository;
+  destinationReadiness: DestinationReadinessRepository;
   catalogs: FigmaCatalogRepository;
   catalogScans: FigmaCatalogScanRepository;
   catalogAudits: FigmaCatalogAuditRepository;
@@ -128,6 +144,8 @@ interface AnalysisWorkspaceDependencies {
   normalizationService: UINormalizationService;
   classificationService: UIClassificationService;
   figmaScanner: FigmaCatalogScannerService;
+  componentResolver: ComponentResolverService;
+  destinationReadinessService: DestinationReadinessService;
   matchingService: ComponentMatchingService;
 }
 
@@ -140,6 +158,8 @@ interface StageArtifacts {
   catalogAudit?: FigmaCatalogAuditSummary;
   catalogScan?: FigmaCatalogScanResult;
   designSystem?: DesignSystemDiscoveryArtifact;
+  componentResolution?: ComponentResolutionArtifact;
+  destinationReadiness?: DestinationReadinessArtifact;
   match?: ComponentMatch;
   report?: AnalysisRunReport;
 }
@@ -153,6 +173,8 @@ export interface AnalysisWorkspaceRunResult {
   capture?: ProductionPageCapture;
   pageStructure?: PageStructureArtifact;
   designSystem?: DesignSystemDiscoveryArtifact;
+  componentResolution?: ComponentResolutionArtifact;
+  destinationReadiness?: DestinationReadinessArtifact;
   classification?: UIClassificationResult;
   match?: ComponentMatch;
 }
@@ -166,6 +188,8 @@ export interface AnalysisWorkspaceData {
     productionCapture: Record<string, unknown> | null;
     uiStructure: Record<string, unknown> | null;
     designSystem: Record<string, unknown> | null;
+    componentResolution: Record<string, unknown> | null;
+    destinationReadiness: Record<string, unknown> | null;
     classification: Record<string, unknown> | null;
     componentMatching: Record<string, unknown> | null;
     designSystemGaps: Record<string, unknown> | null;
@@ -215,6 +239,7 @@ const createAnalysisRunFromRequest = (request: AnalysisRunRequest): AnalysisRun 
     viewport: request.configuration.viewport,
     authenticationReference: request.configuration.authenticationReference,
     figmaSource: request.configuration.figmaSource,
+    destinationFigma: request.configuration.destinationFigma,
     captureConfiguration: request.configuration.captureConfiguration,
     normalizationConfiguration: request.configuration.normalizationConfiguration,
     classificationConfiguration: request.configuration.classificationConfiguration,
@@ -498,6 +523,18 @@ export class AnalysisWorkspaceService {
       (run.designSystemId
         ? await this.persistence.designSystems.getById(run.designSystemId)
         : undefined);
+    const componentResolution =
+      artifacts.componentResolution ??
+      (run.componentResolutionId
+        ? await this.persistence.componentResolutions.getById(run.componentResolutionId)
+        : undefined);
+    const destinationReadiness =
+      artifacts.destinationReadiness ??
+      (run.destinationReadinessId
+        ? await this.persistence.destinationReadiness.getById(
+            run.destinationReadinessId
+          )
+        : undefined);
     const match =
       artifacts.match ??
       (run.matchId ? await this.persistence.matches.getById(run.matchId) : undefined);
@@ -527,6 +564,8 @@ export class AnalysisWorkspaceService {
       ...(capture ? { capture } : {}),
       ...(pageStructure ? { pageStructure } : {}),
       ...(designSystem ? { designSystem } : {}),
+      ...(componentResolution ? { componentResolution } : {}),
+      ...(destinationReadiness ? { destinationReadiness } : {}),
       ...(classification ? { classification } : {}),
       ...(match ? { match } : {})
     });
@@ -680,7 +719,7 @@ export class AnalysisWorkspaceService {
       );
     }
 
-    const [report, reviewDecisions, capture, pageStructure, designSystem, _normalizedPage, classification, match] =
+    const [report, reviewDecisions, capture, pageStructure, designSystem, componentResolution, destinationReadiness, _normalizedPage, classification, match] =
       await Promise.all([
         this.persistence.reports.getByAnalysisRunId(analysisRunId),
         this.persistence.reviewDecisions.listByAnalysisRunId(analysisRunId),
@@ -690,6 +729,12 @@ export class AnalysisWorkspaceService {
           : Promise.resolve(undefined),
         run.designSystemId
           ? this.persistence.designSystems.getById(run.designSystemId)
+          : Promise.resolve(undefined),
+        run.componentResolutionId
+          ? this.persistence.componentResolutions.getById(run.componentResolutionId)
+          : Promise.resolve(undefined),
+        run.destinationReadinessId
+          ? this.persistence.destinationReadiness.getById(run.destinationReadinessId)
           : Promise.resolve(undefined),
         run.normalizationId
           ? this.persistence.normalizedPages.getById(run.normalizationId)
@@ -709,6 +754,7 @@ export class AnalysisWorkspaceService {
           productionUrl: run.productionUrl,
           viewport: run.viewport,
           figmaSource: run.figmaSource,
+          destinationFigma: run.destinationFigma ?? null,
           status: run.status,
           durationMs: report?.summary.durationMs ?? 0,
           reviewItemCount: report?.summary.reviewItemCount ?? 0,
@@ -754,6 +800,18 @@ export class AnalysisWorkspaceService {
                 .map((diagnostic) => diagnostic.code)
             }
           : null,
+        componentResolution: componentResolution
+          ? {
+              resolved: componentResolution.summary.resolved,
+              reviewRequired: componentResolution.summary.reviewRequired,
+              unresolved: componentResolution.summary.unresolved,
+              crossFileEligible: componentResolution.summary.crossFileEligible,
+              averageConfidence: componentResolution.summary.averageConfidence,
+              warnings: componentResolution.diagnostics
+                .filter((diagnostic) => diagnostic.severity !== "INFO")
+                .map((diagnostic) => diagnostic.code)
+            }
+          : null,
         classification: classification
           ? {
               categories: classification.elementClassifications.map((item) => ({
@@ -768,6 +826,23 @@ export class AnalysisWorkspaceService {
                 confidence: item.confidenceLevel
               })),
               reviewItems: classification.reviewItems.length
+            }
+          : null,
+        destinationReadiness: destinationReadiness
+          ? {
+              overallStatus: destinationReadiness.summary.overallStatus,
+              readableDestination:
+                destinationReadiness.summary.readableDestination,
+              sameAsDesignSystem:
+                destinationReadiness.summary.sameAsDesignSystem,
+              readyComponents: destinationReadiness.summary.readyComponents,
+              blockedLocalOnly:
+                destinationReadiness.summary.blockedLocalOnly,
+              blockedMissingComponentKey:
+                destinationReadiness.summary.blockedMissingComponentKey,
+              warnings: destinationReadiness.diagnostics
+                .filter((diagnostic) => diagnostic.severity !== "INFO")
+                .map((diagnostic) => diagnostic.code)
             }
           : null,
         componentMatching: match
@@ -859,6 +934,10 @@ export class AnalysisWorkspaceService {
         return this.executePageStructure(run, artifacts);
       case "DESIGN_SYSTEM_DISCOVERY":
         return this.executeDesignSystemDiscovery(run, artifacts);
+      case "COMPONENT_INSTANCE_RESOLUTION":
+        return this.executeComponentResolution(run, artifacts);
+      case "DESTINATION_FIGMA_READINESS":
+        return this.executeDestinationReadiness(run, artifacts);
       case "UI_NORMALIZATION":
         return this.executeNormalization(run, artifacts);
       case "UI_CLASSIFICATION":
@@ -1152,6 +1231,255 @@ export class AnalysisWorkspaceService {
     });
   }
 
+  private async executeComponentResolution(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
+    const pageStructure =
+      artifacts.pageStructure ??
+      (run.structureId
+        ? await this.persistence.pageStructures.getById(run.structureId)
+        : undefined);
+    const designSystem =
+      artifacts.designSystem ??
+      (run.designSystemId
+        ? await this.persistence.designSystems.getById(run.designSystemId)
+        : undefined);
+
+    if (!pageStructure || !designSystem) {
+      return err(
+        new DomainError({
+          code: "MATCHING_ERROR",
+          message:
+            "Component instance resolution requires both the page structure and design-system discovery artifacts."
+        })
+      );
+    }
+
+    const result = await this.dependencies.componentResolver.resolve({
+      runId: run.id,
+      pageStructure,
+      designSystem
+    });
+    if (!result.ok) {
+      return result;
+    }
+
+    const artifact = ComponentResolutionArtifactSchema.parse(result.value);
+    artifacts.componentResolution = artifact;
+    await this.persistence.componentResolutions.save(artifact);
+    await this.updateRun(run, {
+      componentResolutionId: artifact.id,
+      artifactReferences: [
+        ...run.artifactReferences,
+        {
+          id: createStableId("asset", artifact.id.replace("component_resolution_", "resolutionartifact")),
+          artifactType: "COMPONENT_RESOLUTION_ARTIFACT",
+          referenceId: artifact.id,
+          label: "Component resolution artifact",
+          contentType: "application/json",
+          createdAt: artifact.generatedAt
+        }
+      ]
+    });
+
+    return ok({
+      status:
+        artifact.truncated ||
+        artifact.summary.reviewRequired > 0 ||
+        artifact.summary.unresolved > 0
+          ? "PARTIALLY_COMPLETED"
+          : "COMPLETED",
+      outputReferences: [artifact.id],
+      warnings: artifact.diagnostics
+        .filter((diagnostic) => diagnostic.severity !== "INFO")
+        .map((diagnostic) => diagnostic.code),
+      retryable: false
+    });
+  }
+
+  private async executeDestinationReadiness(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<
+    Result<
+      {
+        status: AnalysisRunStage["status"];
+        outputReferences: string[];
+        warnings: string[];
+        retryable: boolean;
+      },
+      DomainErrorType
+    >
+  > {
+    const designSystem =
+      artifacts.designSystem ??
+      (run.designSystemId
+        ? await this.persistence.designSystems.getById(run.designSystemId)
+        : undefined);
+    const componentResolution =
+      artifacts.componentResolution ??
+      (run.componentResolutionId
+        ? await this.persistence.componentResolutions.getById(
+            run.componentResolutionId
+          )
+        : undefined);
+
+    if (!designSystem || !componentResolution) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message:
+            "Destination readiness requires both the design-system discovery and component-resolution artifacts."
+        })
+      );
+    }
+
+    if (!run.destinationFigma) {
+      const artifact = DestinationReadinessArtifactSchema.parse({
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        id: createStableId(
+          "destination_readiness",
+          run.id.replace("analysis_", "")
+        ),
+        version: "1",
+        runId: run.id,
+        generatedAt: new Date().toISOString(),
+        designSystemId: designSystem.id,
+        componentResolutionId: componentResolution.id,
+        policy: {
+          requireReadableDestination: true,
+          requireDifferentSourceAndDestination: true,
+          requirePublishedComponentKeys: true,
+          requireVerifiedLibraryAvailability: false,
+          allowUnverifiedLibraryAvailability: true,
+          unresolvedBlockingThreshold: 1,
+          reviewRequiredBlockingThreshold: 2
+        },
+        destination: {
+          normalizedUrl: "https://www.figma.com/design/not-configured",
+          fileKey: "notconfigured",
+          accessStatus: "UNKNOWN",
+          writeReadiness: "NOT_AVAILABLE",
+          readable: false,
+          sameAsDesignSystem: false
+        },
+        sourceLibrary: {
+          designSystemFileKey: designSystem.source.fileKey,
+          publicationStatus: designSystem.library.status,
+          publishedComponents: designSystem.library.publishedComponents,
+          publishedComponentSets: designSystem.library.publishedComponentSets,
+          crossFilePotential: designSystem.library.crossFileInstanceReady
+        },
+        libraryAvailability: {
+          status: "NOT_APPLICABLE",
+          verified: false,
+          explanation:
+            "Destination file is not configured for this run, so readiness could not be evaluated."
+        },
+        componentEligibility: [],
+        summary: {
+          overallStatus: "NOT_CONFIGURED",
+          readyComponents: 0,
+          readyWithUnverifiedLibraryAccess: 0,
+          blockedLocalOnly: 0,
+          blockedMissingComponentKey: 0,
+          blockedLibraryUnavailable: 0,
+          reviewRequired: 0,
+          unresolved: 0,
+          notApplicable: 0,
+          eligibleResolutionCount: 0,
+          readableDestination: false,
+          sameAsDesignSystem: false,
+          sourcePublishedComponents: designSystem.library.publishedComponents,
+          sourcePublishedComponentSets: designSystem.library.publishedComponentSets,
+          crossFilePotential: designSystem.library.crossFileInstanceReady,
+          truncated: false
+        },
+        diagnostics: [
+          {
+            code: "DESTINATION_URL_MISSING",
+            severity: "WARNING",
+            stage: "URL_VALIDATION",
+            message:
+              "Destination Figma File is not configured for this run. Older runs remain compatible.",
+            retryable: false
+          }
+        ],
+        truncated: false
+      });
+
+      artifacts.destinationReadiness = artifact;
+      await this.persistence.destinationReadiness.save(artifact);
+      await this.updateRun(run, {
+        destinationReadinessId: artifact.id
+      });
+
+      return ok({
+        status: "PARTIALLY_COMPLETED",
+        outputReferences: [artifact.id],
+        warnings: ["DESTINATION_URL_MISSING"],
+        retryable: false
+      });
+    }
+
+    const metadata = await this.loadDestinationMetadata(run);
+    if (!metadata.ok) {
+      return metadata;
+    }
+
+    const result =
+      await this.dependencies.destinationReadinessService.resolve({
+        runId: run.id,
+        destination: run.destinationFigma,
+        designSystem,
+        componentResolution,
+        metadata: metadata.value
+      });
+
+    if (!result.ok) {
+      return result;
+    }
+
+    const artifact = DestinationReadinessArtifactSchema.parse(result.value);
+    artifacts.destinationReadiness = artifact;
+    await this.persistence.destinationReadiness.save(artifact);
+    await this.updateRun(run, {
+      destinationReadinessId: artifact.id,
+      artifactReferences: [
+        ...run.artifactReferences,
+        {
+          id: createStableId(
+            "asset",
+            artifact.id.replace(
+              "destination_readiness_",
+              "destinationreadinessartifact"
+            )
+          ),
+          artifactType: "DESTINATION_READINESS_ARTIFACT",
+          referenceId: artifact.id,
+          label: "Destination readiness artifact",
+          contentType: "application/json",
+          createdAt: artifact.generatedAt
+        }
+      ]
+    });
+
+    return ok({
+      status:
+        artifact.summary.overallStatus === "READY"
+          ? "COMPLETED"
+          : artifact.summary.overallStatus === "BLOCKED"
+            ? "FAILED"
+            : "PARTIALLY_COMPLETED",
+      outputReferences: [artifact.id],
+      warnings: artifact.diagnostics
+        .filter((diagnostic) => diagnostic.severity !== "INFO")
+        .map((diagnostic) => diagnostic.code),
+      retryable: artifact.diagnostics.some((diagnostic) => diagnostic.retryable)
+    });
+  }
+
   private async executeCatalogLoading(
     run: AnalysisRun,
     artifacts: StageArtifacts
@@ -1427,6 +1755,188 @@ export class AnalysisWorkspaceService {
     };
   }
 
+  private async loadDestinationMetadata(
+    run: AnalysisRun
+  ): Promise<
+    Result<
+      {
+        accessStatus:
+          | "READABLE"
+          | "NOT_FOUND"
+          | "PERMISSION_DENIED"
+          | "AUTHENTICATION_FAILED"
+          | "RATE_LIMITED"
+          | "TIMEOUT"
+          | "UNAVAILABLE"
+          | "UNKNOWN";
+        writeReadiness: "VERIFIED" | "UNVERIFIED" | "NOT_AVAILABLE" | "UNKNOWN";
+        readable: boolean;
+        fileName?: string;
+        lastModified?: string;
+        version?: string;
+        libraryAvailabilityStatus?:
+          | "VERIFIED_AVAILABLE"
+          | "VERIFIED_UNAVAILABLE"
+          | "POTENTIALLY_AVAILABLE"
+          | "UNVERIFIED"
+          | "NOT_APPLICABLE"
+          | "UNKNOWN";
+        libraryAvailabilityVerified?: boolean;
+        libraryAvailabilityExplanation?: string;
+      },
+      DomainErrorType
+    >
+  > {
+    if (!run.destinationFigma) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: "Destination Figma source is missing."
+        })
+      );
+    }
+
+    if (run.mode === "FIXTURE") {
+      return ok({
+        accessStatus: "READABLE",
+        writeReadiness: "UNVERIFIED",
+        readable: true,
+        fileName: run.destinationFigma.fileLabel ?? "Fixture Destination File",
+        lastModified: "2026-08-03T09:00:00.000Z",
+        version: "fixture-destination-v1",
+        libraryAvailabilityStatus: "VERIFIED_AVAILABLE",
+        libraryAvailabilityVerified: true,
+        libraryAvailabilityExplanation:
+          "Fixture destination file is configured as subscribed to the fixture design system."
+      });
+    }
+
+    if (!this.config.figma.accessToken) {
+      return ok({
+        accessStatus: "AUTHENTICATION_FAILED",
+        writeReadiness: "UNKNOWN",
+        readable: false,
+        libraryAvailabilityStatus: "UNKNOWN",
+        libraryAvailabilityVerified: false,
+        libraryAvailabilityExplanation:
+          "Destination readiness could not verify Figma access because no server-side token is configured."
+      });
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      this.config.figma.requestTimeoutMs
+    );
+
+    try {
+      const response = await fetch(
+        `${this.config.figma.apiBaseUrl}/v1/files/${run.destinationFigma.fileKey}?depth=1`,
+        {
+          method: "GET",
+          headers: {
+            "X-Figma-Token": this.config.figma.accessToken
+          },
+          signal: controller.signal
+        }
+      );
+
+      if (response.status === 401 || response.status === 403) {
+        return ok({
+          accessStatus:
+            response.status === 401
+              ? "AUTHENTICATION_FAILED"
+              : "PERMISSION_DENIED",
+          writeReadiness: "UNKNOWN",
+          readable: false,
+          libraryAvailabilityStatus: "UNKNOWN",
+          libraryAvailabilityVerified: false,
+          libraryAvailabilityExplanation:
+            "Destination file access could not be verified with the current server-side credential."
+        });
+      }
+
+      if (response.status === 404) {
+        return ok({
+          accessStatus: "NOT_FOUND",
+          writeReadiness: "NOT_AVAILABLE",
+          readable: false,
+          libraryAvailabilityStatus: "NOT_APPLICABLE",
+          libraryAvailabilityVerified: false,
+          libraryAvailabilityExplanation:
+            "Destination file could not be found."
+        });
+      }
+
+      if (response.status === 429) {
+        return ok({
+          accessStatus: "RATE_LIMITED",
+          writeReadiness: "UNKNOWN",
+          readable: false,
+          libraryAvailabilityStatus: "UNKNOWN",
+          libraryAvailabilityVerified: false,
+          libraryAvailabilityExplanation:
+            "Destination validation was rate-limited by Figma."
+        });
+      }
+
+      if (!response.ok) {
+        return ok({
+          accessStatus: "UNAVAILABLE",
+          writeReadiness: "UNKNOWN",
+          readable: false,
+          libraryAvailabilityStatus: "UNKNOWN",
+          libraryAvailabilityVerified: false,
+          libraryAvailabilityExplanation:
+            "Destination file metadata could not be loaded from Figma."
+        });
+      }
+
+      const payload = (await response.json()) as {
+        name?: string;
+        version?: string;
+        lastModified?: string;
+        editorType?: string;
+      };
+
+      return ok({
+        accessStatus:
+          payload.editorType && payload.editorType !== "figma"
+            ? "UNAVAILABLE"
+            : "READABLE",
+        writeReadiness: "UNVERIFIED",
+        readable: payload.editorType ? payload.editorType === "figma" : true,
+        ...(typeof payload.name === "string" && payload.name.trim()
+          ? { fileName: payload.name.trim().slice(0, 120) }
+          : {}),
+        ...(typeof payload.lastModified === "string"
+          ? { lastModified: payload.lastModified }
+          : {}),
+        ...(typeof payload.version === "string"
+          ? { version: payload.version }
+          : {}),
+        libraryAvailabilityStatus: "UNVERIFIED",
+        libraryAvailabilityVerified: false,
+        libraryAvailabilityExplanation:
+          "Destination file is readable, but library subscription availability cannot be verified with the current bounded API checks."
+      });
+    } catch (error) {
+      const aborted = error instanceof Error && error.name === "AbortError";
+      return ok({
+        accessStatus: aborted ? "TIMEOUT" : "UNAVAILABLE",
+        writeReadiness: "UNKNOWN",
+        readable: false,
+        libraryAvailabilityStatus: "UNKNOWN",
+        libraryAvailabilityVerified: false,
+        libraryAvailabilityExplanation: aborted
+          ? "Destination metadata request timed out."
+          : "Destination metadata request failed."
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   private captureArtifactsToReferences(artifacts: CaptureArtifact[]): AnalysisRun["artifactReferences"] {
     return artifacts.map((artifact) => ({
       id: createStableId("asset", artifact.id.replace("asset_", "")),
@@ -1583,6 +2093,11 @@ export const createFixtureAnalysisRunRequest = (config: AppConfig): AnalysisRunR
         allowCachedCatalog: true,
         forceRefresh: false
       },
+      destinationFigma: {
+        normalizedUrl: "https://www.figma.com/design/fixturedestination/FleetOps-Generated",
+        fileKey: "fixturedestination",
+        fileLabel: "FleetOps Generated"
+      },
       captureConfiguration: {
         captureMode: fixtures.captureRequest.captureMode,
         waitStrategy: fixtures.captureRequest.waitStrategy,
@@ -1626,6 +2141,13 @@ export const createRealAnalysisRunRequest = (
     productId: string;
     productionUrl: string;
     figmaFileKey: string;
+    destinationFigma?: {
+      normalizedUrl: string;
+      fileKey: string;
+      fileLabel?: string;
+      branchKey?: string;
+      nodeId?: string;
+    };
     viewportWidth: number;
     viewportHeight: number;
     authenticationReferenceId?: string;
@@ -1667,6 +2189,11 @@ export const createRealAnalysisRunRequest = (
         allowCachedCatalog: config.figma.allowCachedCatalog,
         forceRefresh: false
       },
+      ...(input.destinationFigma
+        ? {
+            destinationFigma: input.destinationFigma
+          }
+        : {}),
       captureConfiguration: {
         captureMode: "VIEWPORT",
         waitStrategy: input.captureWaitStrategy,
@@ -1728,6 +2255,8 @@ export const createFixtureAnalysisWorkspace = (
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
     designSystems: new InMemoryDesignSystemDiscoveryRepository(),
+    componentResolutions: new InMemoryComponentResolutionRepository(),
+    destinationReadiness: new InMemoryDestinationReadinessRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
@@ -1752,6 +2281,8 @@ export const createFixtureAnalysisWorkspace = (
       scans: persistence.catalogScans,
       audits: persistence.catalogAudits
     }),
+    componentResolver: new DeterministicComponentResolverService(),
+    destinationReadinessService: new DeterministicDestinationReadinessService(),
     matchingService: new FixtureComponentMatchingService({
       requests: persistence.matches,
       results: persistence.matches
@@ -1789,6 +2320,8 @@ export const createRealAnalysisWorkspace = (
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
     designSystems: new InMemoryDesignSystemDiscoveryRepository(),
+    componentResolutions: new InMemoryComponentResolutionRepository(),
+    destinationReadiness: new InMemoryDestinationReadinessRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
@@ -1839,6 +2372,8 @@ export const createRealAnalysisWorkspace = (
         audits: persistence.catalogAudits
       }
     ),
+    componentResolver: new DeterministicComponentResolverService(),
+    destinationReadinessService: new DeterministicDestinationReadinessService(),
     matchingService: new ProductionComponentMatchingService({
       requests: persistence.matches,
       results: persistence.matches

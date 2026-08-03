@@ -1,5 +1,5 @@
 export const RUN_SETUP_DRAFT_STORAGE_KEY = "wyndrom-ui.run-setup-draft";
-const RUN_SETUP_DRAFT_VERSION = 1;
+const RUN_SETUP_DRAFT_VERSION = 2;
 const MAX_PRODUCTION_URL_LENGTH = 2048;
 const MAX_FIGMA_LINK_LENGTH = 2048;
 const MAX_FIGMA_NAME_LENGTH = 80;
@@ -19,6 +19,9 @@ export interface RunSetupDraft {
   figmaLink: string;
   figmaFileKey: string;
   figmaFileLabel?: string;
+  destinationLink?: string;
+  destinationFileKey?: string;
+  destinationFileLabel?: string;
 }
 
 export interface RunSetupStorage {
@@ -49,6 +52,8 @@ export interface ParsedFigmaLink {
   link: string;
   fileKey: string;
   fileLabel?: string;
+  nodeId?: string;
+  branchKey?: string;
 }
 
 const boundText = (value: string, maximumLength: number): string =>
@@ -237,14 +242,15 @@ export const validateFigmaFileKey = (
 };
 
 export const parseFigmaDesignLink = (
-  input: string
+  input: string,
+  label: string = "Figma Design System"
 ): ValidationResult<ParsedFigmaLink> => {
   const trimmed = boundText(input, MAX_FIGMA_LINK_LENGTH);
 
   if (!trimmed) {
     return {
       ok: false,
-      error: "Figma Design System link is required."
+      error: `${label} link is required.`
     };
   }
 
@@ -255,14 +261,14 @@ export const parseFigmaDesignLink = (
   } catch {
     return {
       ok: false,
-      error: "Enter a valid Figma design or file link."
+      error: `Enter a valid ${label} design or file link.`
     };
   }
 
   if (!["http:", "https:"].includes(parsed.protocol)) {
     return {
       ok: false,
-      error: "Only HTTP and HTTPS Figma links are supported."
+      error: `Only HTTP and HTTPS ${label} links are supported.`
     };
   }
 
@@ -270,7 +276,7 @@ export const parseFigmaDesignLink = (
   if (!FIGMA_ALLOWED_HOSTS.has(hostname)) {
     return {
       ok: false,
-      error: "Only supported figma.com design or file links are allowed."
+      error: `Only supported figma.com design or file links are allowed for ${label}.`
     };
   }
 
@@ -278,7 +284,7 @@ export const parseFigmaDesignLink = (
   if (pathParts.length < 2 || !FIGMA_ALLOWED_PATH_PREFIXES.has(pathParts[0] ?? "")) {
     return {
       ok: false,
-      error: "Only supported Figma design or file links are allowed."
+      error: `Only supported Figma design or file links are allowed for ${label}.`
     };
   }
 
@@ -290,14 +296,35 @@ export const parseFigmaDesignLink = (
   parsed.search = "";
   parsed.hash = "";
   const fileLabel = decodeFigmaName(pathParts[2]);
+  const nodeId = boundText(parsed.searchParams.get("node-id") ?? "", 128);
+  const branchKey = boundText(parsed.searchParams.get("branch") ?? "", 128);
 
   return {
     ok: true,
     value: {
       link: parsed.toString(),
       fileKey: fileKeyResult.value,
-      ...(fileLabel ? { fileLabel } : {})
+      ...(fileLabel ? { fileLabel } : {}),
+      ...(nodeId ? { nodeId } : {}),
+      ...(branchKey ? { branchKey } : {})
     }
+  };
+};
+
+export const validateDistinctFigmaFiles = (
+  sourceFileKey: string,
+  destinationFileKey: string
+): ValidationResult<true> => {
+  if (sourceFileKey.trim() === destinationFileKey.trim()) {
+    return {
+      ok: false,
+      error: "Destination Figma File must be different from the Figma Design System file."
+    };
+  }
+
+  return {
+    ok: true,
+    value: true
   };
 };
 
@@ -314,6 +341,8 @@ export const createRunSetupDraft = (input: {
   action: RunSetupAction;
   productionUrl: string;
   figmaLink: string;
+  destinationLink?: string;
+  allowMissingDestination?: boolean;
 }): ValidationResult<RunSetupDraft> => {
   if (!isAvailableRunSetupAction(input.action)) {
     return {
@@ -327,9 +356,37 @@ export const createRunSetupDraft = (input: {
     return productionUrl;
   }
 
-  const figmaLink = parseFigmaDesignLink(input.figmaLink);
+  const figmaLink = parseFigmaDesignLink(input.figmaLink, "Figma Design System");
   if (!figmaLink.ok) {
     return figmaLink;
+  }
+
+  const allowMissingDestination = input.allowMissingDestination ?? true;
+  const destinationLink = input.destinationLink?.trim().length
+    ? parseFigmaDesignLink(input.destinationLink, "Destination Figma File")
+    : allowMissingDestination
+      ? ({
+          ok: true,
+          value: undefined
+        } as const)
+      : ({
+          ok: false,
+          error: "Destination Figma File link is required."
+        } as const);
+
+  if (!destinationLink.ok) {
+    return destinationLink;
+  }
+
+  if (destinationLink.value) {
+    const distinctFiles = validateDistinctFigmaFiles(
+      figmaLink.value.fileKey,
+      destinationLink.value.fileKey
+    );
+
+    if (!distinctFiles.ok) {
+      return distinctFiles;
+    }
   }
 
   return {
@@ -341,7 +398,16 @@ export const createRunSetupDraft = (input: {
       productionUrl: productionUrl.value.url,
       figmaLink: figmaLink.value.link,
       figmaFileKey: figmaLink.value.fileKey,
-      ...(figmaLink.value.fileLabel ? { figmaFileLabel: figmaLink.value.fileLabel } : {})
+      ...(figmaLink.value.fileLabel ? { figmaFileLabel: figmaLink.value.fileLabel } : {}),
+      ...(destinationLink.value
+        ? {
+            destinationLink: destinationLink.value.link,
+            destinationFileKey: destinationLink.value.fileKey,
+            ...(destinationLink.value.fileLabel
+              ? { destinationFileLabel: destinationLink.value.fileLabel }
+              : {})
+          }
+        : {})
     }
   };
 };
@@ -361,7 +427,7 @@ export const readRunSetupDraft = (
   try {
     const parsed = JSON.parse(raw) as Partial<RunSetupDraft>;
     if (
-      parsed.version !== RUN_SETUP_DRAFT_VERSION ||
+      ![1, RUN_SETUP_DRAFT_VERSION].includes(parsed.version ?? 0) ||
       parsed.source !== "run-setup" ||
       parsed.action !== "ANALYZE" ||
       typeof parsed.productionUrl !== "string" ||
@@ -374,7 +440,11 @@ export const readRunSetupDraft = (
     const draftResult = createRunSetupDraft({
       action: parsed.action,
       productionUrl: parsed.productionUrl,
-      figmaLink: parsed.figmaLink
+      figmaLink: parsed.figmaLink,
+      ...(typeof parsed.destinationLink === "string"
+        ? { destinationLink: parsed.destinationLink }
+        : {}),
+      allowMissingDestination: true
     });
 
     if (!draftResult.ok) {
@@ -385,12 +455,30 @@ export const readRunSetupDraft = (
       throw new Error("invalid-draft-key");
     }
 
+    if (
+      typeof parsed.destinationFileKey === "string" &&
+      draftResult.value.destinationFileKey &&
+      draftResult.value.destinationFileKey !==
+        boundText(parsed.destinationFileKey, MAX_FILE_KEY_LENGTH)
+    ) {
+      throw new Error("invalid-destination-key");
+    }
+
     return {
       ok: true,
       value: {
         ...draftResult.value,
         ...(typeof parsed.figmaFileLabel === "string" && parsed.figmaFileLabel.trim()
           ? { figmaFileLabel: boundText(parsed.figmaFileLabel, MAX_FIGMA_NAME_LENGTH) }
+          : {}),
+        ...(typeof parsed.destinationFileLabel === "string" &&
+        parsed.destinationFileLabel.trim()
+          ? {
+              destinationFileLabel: boundText(
+                parsed.destinationFileLabel,
+                MAX_FIGMA_NAME_LENGTH
+              )
+            }
           : {})
       }
     };
@@ -416,7 +504,12 @@ export const writeRunSetupDraft = (
       productionUrl: draft.productionUrl,
       figmaLink: draft.figmaLink,
       figmaFileKey: draft.figmaFileKey,
-      ...(draft.figmaFileLabel ? { figmaFileLabel: draft.figmaFileLabel } : {})
+      ...(draft.figmaFileLabel ? { figmaFileLabel: draft.figmaFileLabel } : {}),
+      ...(draft.destinationLink ? { destinationLink: draft.destinationLink } : {}),
+      ...(draft.destinationFileKey ? { destinationFileKey: draft.destinationFileKey } : {}),
+      ...(draft.destinationFileLabel
+        ? { destinationFileLabel: draft.destinationFileLabel }
+        : {})
     })
   );
 };
@@ -429,6 +522,7 @@ export const canSubmitRunSetup = (input: {
   action: RunSetupAction;
   productionUrl: string;
   figmaLink: string;
+  destinationLink?: string;
 }): boolean =>
   createRunSetupDraft(input).ok;
 

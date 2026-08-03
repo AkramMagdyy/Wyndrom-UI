@@ -49,4 +49,27 @@ describe("real preflight route", () => {
       figmaFileKey: "AbC123xyz987654"
     });
   });
+
+  it("forwards optional destination file overrides for readiness preflight", async () => {
+    const { GET } = await import("../apps/web/src/app/api/analysis/preflight/route");
+    const { getRealModePreflightReport } = await import(
+      "../apps/web/src/lib/analysis-dashboard"
+    );
+
+    vi.mocked(getRealModePreflightReport).mockResolvedValue(createPreflight());
+
+    const response = await GET(
+      new Request(
+        "http://localhost:3000/api/analysis/preflight?productionUrl=https%3A%2F%2Fapp.example.com%2Fdashboard&figmaFileKey=AbC123xyz987654&destinationLink=https%3A%2F%2Fwww.figma.com%2Fdesign%2FZyX987654321%2FFleetOps-Generated&destinationFileKey=ZyX987654321"
+      )
+    );
+
+    expect(response.status).toBe(200);
+    expect(getRealModePreflightReport).toHaveBeenCalledWith({
+      productionUrl: "https://app.example.com/dashboard",
+      figmaFileKey: "AbC123xyz987654",
+      destinationLink: "https://www.figma.com/design/ZyX987654321/FleetOps-Generated",
+      destinationFileKey: "ZyX987654321"
+    });
+  });
 });

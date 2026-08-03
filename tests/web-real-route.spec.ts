@@ -182,6 +182,67 @@ describe("real analysis route", () => {
     expect(body.productId).not.toBe("product_localhostweb");
   });
 
+  it("forwards optional destination file inputs into real execution", async () => {
+    const { GET } = await import("../apps/web/src/app/api/analysis/real/route");
+    const { getRealDashboardSnapshot, prepareRealModeExecution } = await import(
+      "../apps/web/src/lib/analysis-dashboard"
+    );
+    const input: RealAnalysisInput = {
+      projectId: "project_prod_dashboard",
+      productId: "product_prod_dashboard",
+      productionUrl: "https://example.com/dashboard",
+      figmaFileKey: "FileKey123",
+      viewportWidth: 1600,
+      viewportHeight: 900,
+      captureWaitStrategy: "domcontentloaded",
+      captureTimeoutMs: 45000,
+      captureFixedDelayMs: 2000,
+      destinationLink: "https://www.figma.com/design/ZyX987654321/FleetOps-Generated",
+      destinationFileKey: "ZyX987654321"
+    };
+    const preparation: RealModeExecutionPreparation = {
+      input,
+      preflight: {
+        ready: true,
+        checks: [],
+        resolvedInput: {
+          projectId: input.projectId,
+          productId: input.productId,
+          productionUrl: input.productionUrl,
+          figmaFileKey: input.figmaFileKey,
+          viewportWidth: input.viewportWidth,
+          viewportHeight: input.viewportHeight,
+          captureWaitStrategy: input.captureWaitStrategy,
+          captureTimeoutMs: input.captureTimeoutMs,
+          captureFixedDelayMs: input.captureFixedDelayMs,
+          authenticationReferenceConfigured: false
+        }
+      }
+    };
+    const snapshot = createSnapshot(input);
+
+    vi.mocked(prepareRealModeExecution).mockResolvedValue(preparation);
+    vi.mocked(getRealDashboardSnapshot).mockResolvedValue(snapshot);
+
+    const response = await GET(
+      new Request(
+        "http://localhost:3000/api/analysis/real?destinationLink=https%3A%2F%2Fwww.figma.com%2Fdesign%2FZyX987654321%2FFleetOps-Generated&destinationFileKey=ZyX987654321"
+      )
+    );
+
+    expect(response.status).toBe(200);
+    expect(prepareRealModeExecution).toHaveBeenCalledWith({
+      destinationLink: "https://www.figma.com/design/ZyX987654321/FleetOps-Generated",
+      destinationFileKey: "ZyX987654321"
+    });
+    expect(getRealDashboardSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destinationLink: "https://www.figma.com/design/ZyX987654321/FleetOps-Generated",
+        destinationFileKey: "ZyX987654321"
+      })
+    );
+  });
+
   it("does not expose authentication references when execution fails", async () => {
     const { GET } = await import("../apps/web/src/app/api/analysis/real/route");
     const { getRealDashboardSnapshot, prepareRealModeExecution } = await import(

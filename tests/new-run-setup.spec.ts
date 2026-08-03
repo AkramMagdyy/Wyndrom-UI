@@ -21,6 +21,7 @@ import {
   createRunSetupDraft,
   parseFigmaDesignLink,
   readRunSetupDraft,
+  validateDistinctFigmaFiles,
   validateProductionUrl,
   writeRunSetupDraft,
   type RunSetupDraft
@@ -94,6 +95,42 @@ describe("new run setup helpers", () => {
   it("rejects non-Figma links and unsupported Figma paths", () => {
     expect(parseFigmaDesignLink("https://example.com/design/abc").ok).toBe(false);
     expect(parseFigmaDesignLink("https://www.figma.com/proto/abc/demo").ok).toBe(false);
+  });
+
+  it("keeps the destination file optional and validates it safely when present", () => {
+    const withoutDestination = createRunSetupDraft({
+      action: "ANALYZE",
+      productionUrl: "https://app.example.com/login",
+      figmaLink: "https://www.figma.com/design/AbC123xyz987654/Product-Design-System"
+    });
+    const withDestination = createRunSetupDraft({
+      action: "ANALYZE",
+      productionUrl: "https://app.example.com/login",
+      figmaLink: "https://www.figma.com/design/AbC123xyz987654/Product-Design-System",
+      destinationLink: "https://www.figma.com/design/ZyX987654321/FleetOps-Generated"
+    });
+
+    expect(withoutDestination.ok).toBe(true);
+    expect(withDestination.ok).toBe(true);
+    if (withDestination.ok) {
+      expect(withDestination.value.destinationFileKey).toBe("ZyX987654321");
+    }
+  });
+
+  it("rejects destination files that reuse the design-system file key", () => {
+    expect(validateDistinctFigmaFiles("AbC123xyz987654", "AbC123xyz987654").ok).toBe(
+      false
+    );
+    expect(
+      createRunSetupDraft({
+        action: "ANALYZE",
+        productionUrl: "https://app.example.com/login",
+        figmaLink:
+          "https://www.figma.com/design/AbC123xyz987654/Product-Design-System",
+        destinationLink:
+          "https://www.figma.com/design/AbC123xyz987654/FleetOps-Generated"
+      }).ok
+    ).toBe(false);
   });
 
   it("stores a safe session draft without secrets and clears invalid drafts safely", () => {
@@ -232,6 +269,21 @@ describe("new run setup UI", () => {
     expect(markup).toContain('data-connection-state="connected"');
     expect(markup).toContain('data-production-valid="true"');
     expect(markup).toContain('data-figma-valid="true"');
+  });
+
+  it("renders the destination field without making it mandatory for the initial setup flow", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(NewRunSetup, {
+        initialProductionUrl: "https://app.example.com/login",
+        initialFigmaLink:
+          "https://www.figma.com/design/AbC123xyz987654/Product-Design-System"
+      })
+    );
+
+    expect(markup).toContain("Destination Figma File");
+    expect(markup).toContain('id="destination-link"');
+    expect(markup).toContain('data-destination-valid="false"');
+    expect(markup).toContain('data-connection-state="connected"');
   });
 
   it("keeps Continue disabled until the configuration is valid", () => {

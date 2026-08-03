@@ -51,6 +51,7 @@ describe("analysis MVP workspace", () => {
 
     expect(workspaceData.value.sections.designSystem).not.toBeNull();
     expect(workspaceData.value.sections.componentMatching).not.toBeNull();
+    expect(workspaceData.value.sections.destinationReadiness).not.toBeNull();
     expect(workspaceData.value.sections.reviewQueue).toBeDefined();
   });
 

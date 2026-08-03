@@ -20,12 +20,16 @@ const resolveOverridesFromRequest = (
   const url = new URL(request.url);
   const productionUrl = url.searchParams.get("productionUrl");
   const figmaFileKey = url.searchParams.get("figmaFileKey");
+  const destinationLink = url.searchParams.get("destinationLink");
+  const destinationFileKey = url.searchParams.get("destinationFileKey");
   const viewportWidth = parseInteger(url.searchParams.get("viewportWidth"));
   const viewportHeight = parseInteger(url.searchParams.get("viewportHeight"));
 
   return {
     ...(productionUrl ? { productionUrl } : {}),
     ...(figmaFileKey ? { figmaFileKey } : {}),
+    ...(destinationLink ? { destinationLink } : {}),
+    ...(destinationFileKey ? { destinationFileKey } : {}),
     ...(typeof viewportWidth === "number" ? { viewportWidth } : {}),
     ...(typeof viewportHeight === "number" ? { viewportHeight } : {})
   };

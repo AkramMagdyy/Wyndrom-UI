@@ -6,12 +6,19 @@ import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analy
 import type {
   AnalysisRunFailure,
   ComponentMatch,
+  ComponentResolutionArtifact,
   DesignSystemDiscoveryArtifact,
+  DestinationReadinessArtifact,
   PageStructureArtifact,
   ProductionPageCapture,
   UIClassificationResult
 } from "../../../../dist/packages/shared-types/src/index.js";
-import { validateFigmaFileKey, validateProductionUrl } from "./run-setup";
+import {
+  parseFigmaDesignLink,
+  validateDistinctFigmaFiles,
+  validateFigmaFileKey,
+  validateProductionUrl
+} from "./run-setup";
 
 const isServerlessRuntime = (
   env: Record<string, string | undefined>
@@ -82,6 +89,10 @@ export interface DashboardSnapshot {
   }>;
   capturedUiElements?: CapturedUiElementSnapshot[];
   classifiedUiElements?: ClassifiedUiElementSnapshot[];
+  componentResolutionSummary?: ComponentResolutionSummarySnapshot;
+  componentResolutionResults?: ComponentResolutionResultSnapshot[];
+  destinationReadinessSummary?: DestinationReadinessSummarySnapshot;
+  destinationReadinessResults?: DestinationReadinessResultSnapshot[];
   componentMatchResults?: ComponentMatchResultSnapshot[];
   reviewQueueItems?: ReviewQueueItemSnapshot[];
   designSystemGapItems?: DesignSystemGapItemSnapshot[];
@@ -373,6 +384,63 @@ export interface ClassifiedUiElementSnapshot {
   sourceOrder: number;
 }
 
+export interface ComponentResolutionSummarySnapshot {
+  eligibleStructureNodes: number;
+  resolved: number;
+  reviewRequired: number;
+  unresolved: number;
+  notApplicable: number;
+  crossFileEligible: number;
+  localOnlyMatches: number;
+  averageConfidence: number;
+  variantAssignments: number;
+  textAssignments: number;
+  booleanAssignments: number;
+  instanceSwapAssignments: number;
+  compositeResolutions: number;
+  truncated: boolean;
+}
+
+export interface ComponentResolutionResultSnapshot {
+  id: string;
+  structureNodeId: string;
+  structureKind: string;
+  structureName: string;
+  sourceCapturedNodeIds: string[];
+  status: "RESOLVED" | "REVIEW_REQUIRED" | "UNRESOLVED" | "NOT_APPLICABLE";
+  selectedComponentId?: string;
+  selectedComponentName?: string;
+  selectedComponentSetName?: string;
+  publicationStatus?: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  crossFileEligible: boolean;
+  confidence: number;
+  confidenceLabel: "High" | "Medium" | "Low" | "Unknown";
+  selectedVariantSummary: string[];
+  componentPropertySummary: string[];
+  textAssignmentSummary: string[];
+  instanceSwapSummary: string[];
+  evidenceSummary: string[];
+  contradictionSummary: string[];
+  warningSummary: string[];
+  alternativeComponents: string[];
+  unresolvedReason?: string;
+  unresolvedSuggestedAction?: string;
+  geometry: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  layoutSummary: string[];
+  childSignature: string[];
+  coveredStructureNodeIds: string[];
+  unrepresentedStructureNodeIds: string[];
+  componentKeyAvailable: boolean;
+  componentSetKeyAvailable: boolean;
+  availableVariantAxes: string[];
+  sourceOrder: number;
+}
+
 export interface ComponentMatchResultSnapshot {
   id: string;
   capturedElementId: string;
@@ -393,6 +461,80 @@ export interface ComponentMatchResultSnapshot {
   alternativeComponents: string[];
   recommendedAction?: string;
   designSystemGapId?: string;
+  sourceOrder: number;
+}
+
+export interface DestinationReadinessSummarySnapshot {
+  overallStatus:
+    | "READY"
+    | "READY_WITH_WARNINGS"
+    | "BLOCKED"
+    | "UNVERIFIED"
+    | "NOT_CONFIGURED";
+  destinationFileName?: string;
+  normalizedUrl: string;
+  readAccess:
+    | "READABLE"
+    | "NOT_FOUND"
+    | "PERMISSION_DENIED"
+    | "AUTHENTICATION_FAILED"
+    | "RATE_LIMITED"
+    | "TIMEOUT"
+    | "UNAVAILABLE"
+    | "UNKNOWN";
+  writeReadiness: "VERIFIED" | "UNVERIFIED" | "NOT_AVAILABLE" | "UNKNOWN";
+  sameAsDesignSystem: boolean;
+  sourceLibraryStatus: string;
+  destinationLibraryAvailability:
+    | "VERIFIED_AVAILABLE"
+    | "VERIFIED_UNAVAILABLE"
+    | "POTENTIALLY_AVAILABLE"
+    | "UNVERIFIED"
+    | "NOT_APPLICABLE"
+    | "UNKNOWN";
+  destinationLibraryVerified: boolean;
+  destinationLibraryExplanation: string;
+  readyComponents: number;
+  readyWithUnverifiedLibraryAccess: number;
+  blockedLocalOnly: number;
+  blockedMissingComponentKey: number;
+  blockedLibraryUnavailable: number;
+  reviewRequired: number;
+  unresolved: number;
+  notApplicable: number;
+  readableDestination: boolean;
+  crossFilePotential: boolean;
+  truncated: boolean;
+  diagnostics: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
+}
+
+export interface DestinationReadinessResultSnapshot {
+  resolutionId: string;
+  structureNodeId: string;
+  structureName: string;
+  componentName?: string;
+  componentSetName?: string;
+  componentKeyAvailable: boolean;
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  phase4CrossFileEligible: boolean;
+  destinationStatus:
+    | "READY"
+    | "READY_WITH_UNVERIFIED_LIBRARY_ACCESS"
+    | "REVIEW_REQUIRED"
+    | "BLOCKED_LOCAL_ONLY"
+    | "BLOCKED_MISSING_COMPONENT_KEY"
+    | "BLOCKED_LIBRARY_UNAVAILABLE"
+    | "BLOCKED_RESOLUTION_UNRESOLVED"
+    | "NOT_APPLICABLE";
+  blockingReasons: string[];
+  warnings: string[];
+  searchableText: string;
   sourceOrder: number;
 }
 
@@ -450,6 +592,8 @@ export interface RealAnalysisInput {
   productId: string;
   productionUrl: string;
   figmaFileKey: string;
+  destinationLink?: string;
+  destinationFileKey?: string;
   viewportWidth: number;
   viewportHeight: number;
   authenticationReferenceId?: string;
@@ -538,6 +682,7 @@ const stageTitles: Record<string, string> = {
   PRODUCTION_CAPTURE: "Production Capture",
   PAGE_STRUCTURE_UNDERSTANDING: "Page Structure Understanding",
   DESIGN_SYSTEM_DISCOVERY: "Design System Discovery",
+  COMPONENT_INSTANCE_RESOLUTION: "Component Instance Resolution",
   UI_NORMALIZATION: "UI Normalization",
   UI_CLASSIFICATION: "UI Classification",
   FIGMA_CATALOG_LOADING: "Figma Catalog Loading",
@@ -1853,6 +1998,237 @@ const projectComponentMatchResults = (
   });
 };
 
+const projectComponentResolutionResults = (
+  artifact: ComponentResolutionArtifact,
+  pageStructure: PageStructureArtifact
+): ComponentResolutionResultSnapshot[] => {
+  const nodeById = new Map(
+    pageStructure.flatNodes.map((node, index) => [node.id, { node, index }] as const)
+  );
+  const unresolvedByNodeId = new Map(
+    artifact.unresolved.map((item) => [item.structureNodeId, item] as const)
+  );
+
+  return artifact.resolutions.map((resolution, index) => {
+    const linked = nodeById.get(resolution.structureNodeId);
+    const unresolved = unresolvedByNodeId.get(resolution.structureNodeId);
+    const selectedCandidate = resolution.selectedCandidate;
+    const layoutSummary = [
+      linked?.node.layout.mode ? `Mode: ${linked.node.layout.mode}` : undefined,
+      typeof linked?.node.layout.gap === "number" ? `Gap: ${linked.node.layout.gap}` : undefined,
+      linked?.node.layout.padding
+        ? `Padding: ${formatPaddingSummary(linked.node.layout.padding)}`
+        : undefined,
+      linked?.node.layout.sizing
+        ? `Sizing: ${formatSizingSummary(linked.node.layout.sizing)}`
+        : undefined
+    ].filter((value): value is string => Boolean(value));
+
+    const childSignature = linked
+      ? linked.node.childIds.flatMap((childId) => {
+          const kind = nodeById.get(childId)?.node.kind;
+          return typeof kind === "string" && kind.length > 0 ? [kind] : [];
+        })
+      : [];
+
+    return {
+      id: resolution.id,
+      structureNodeId: resolution.structureNodeId,
+      structureKind: resolution.structureKind,
+      structureName: sanitizeSafeLabel(resolution.structureName, 100) ?? resolution.structureName,
+      sourceCapturedNodeIds: resolution.sourceCapturedNodeIds.slice(0, 12),
+      status: resolution.status,
+      ...(selectedCandidate?.discoveryComponentId
+        ? { selectedComponentId: selectedCandidate.discoveryComponentId }
+        : {}),
+      ...(selectedCandidate?.componentName
+        ? {
+            selectedComponentName:
+              sanitizeSafeLabel(selectedCandidate.componentName, 100) ??
+              selectedCandidate.componentName
+          }
+        : {}),
+      ...(selectedCandidate?.componentSetName
+        ? {
+            selectedComponentSetName:
+              sanitizeSafeLabel(selectedCandidate.componentSetName, 100) ??
+              selectedCandidate.componentSetName
+          }
+        : {}),
+      ...(selectedCandidate?.publicationStatus
+        ? { publicationStatus: selectedCandidate.publicationStatus }
+        : {}),
+      crossFileEligible: selectedCandidate?.crossFileInstanceEligible ?? false,
+      confidence: resolution.confidence,
+      confidenceLabel:
+        resolution.status === "NOT_APPLICABLE"
+          ? "Unknown"
+          : toConfidenceLabel(resolution.confidence),
+      selectedVariantSummary: selectedCandidate
+        ? Object.entries(selectedCandidate.variantProperties)
+            .map(([key, value]) =>
+              sanitizeSafeLabel(`${key}: ${value}`, MAX_REASONING_SUMMARY_LENGTH)
+            )
+            .filter((value): value is string => Boolean(value))
+            .slice(0, MAX_MATCH_PROPERTY_ITEMS)
+        : [],
+      componentPropertySummary: selectedCandidate
+        ? selectedCandidate.componentProperties
+            .map((property) =>
+              sanitizeSafeLabel(
+                `${property.propertyName}: ${String(property.value)}`,
+                MAX_REASONING_SUMMARY_LENGTH
+              )
+            )
+            .filter((value): value is string => Boolean(value))
+            .slice(0, MAX_MATCH_PROPERTY_ITEMS)
+        : [],
+      textAssignmentSummary: selectedCandidate
+        ? selectedCandidate.textAssignments
+            .map((assignment) =>
+              sanitizeSafeLabel(
+                `${assignment.targetName}: ${assignment.text}`,
+                MAX_REASONING_SUMMARY_LENGTH
+              )
+            )
+            .filter((value): value is string => Boolean(value))
+            .slice(0, MAX_MATCH_PROPERTY_ITEMS)
+        : [],
+      instanceSwapSummary: selectedCandidate
+        ? selectedCandidate.instanceSwapAssignments
+            .map((assignment) =>
+              sanitizeSafeLabel(
+                `${assignment.propertyName}: ${assignment.preferredComponentName ?? "Recommended"}`,
+                MAX_REASONING_SUMMARY_LENGTH
+              )
+            )
+            .filter((value): value is string => Boolean(value))
+            .slice(0, MAX_MATCH_PROPERTY_ITEMS)
+        : [],
+      evidenceSummary: resolution.evidence
+        .map((evidence) => sanitizeSafeLabel(evidence.description, MAX_REASONING_SUMMARY_LENGTH))
+        .filter((value): value is string => Boolean(value))
+        .slice(0, MAX_REVIEW_EVIDENCE_ITEMS + 2),
+      contradictionSummary: resolution.contradictions.slice(0, MAX_REVIEW_EVIDENCE_ITEMS),
+      warningSummary: resolution.warnings.slice(0, MAX_REVIEW_EVIDENCE_ITEMS),
+      alternativeComponents: resolution.alternatives
+        .map((candidate) => sanitizeSafeLabel(candidate.componentName, 80))
+        .filter((value): value is string => Boolean(value))
+        .slice(0, MAX_ALTERNATIVE_COMPONENTS + 2),
+      ...(unresolved?.reason ? { unresolvedReason: unresolved.reason } : {}),
+      ...(unresolved?.suggestedAction
+        ? {
+            unresolvedSuggestedAction:
+              sanitizeSafeLabel(unresolved.suggestedAction, MAX_REASONING_SUMMARY_LENGTH) ??
+              unresolved.suggestedAction
+          }
+        : {}),
+      geometry: linked?.node.geometry ?? {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0
+      },
+      layoutSummary,
+      childSignature,
+      coveredStructureNodeIds: resolution.coverage.coveredStructureNodeIds.slice(0, 24),
+      unrepresentedStructureNodeIds: resolution.coverage.unrepresentedStructureNodeIds.slice(
+        0,
+        24
+      ),
+      componentKeyAvailable: Boolean(selectedCandidate?.componentKey),
+      componentSetKeyAvailable: Boolean(selectedCandidate?.componentSetKey),
+      availableVariantAxes:
+        selectedCandidate?.availableVariantAxes.map((axis) => axis.name).slice(0, 8) ?? [],
+      sourceOrder: linked ? linked.index + 1 : index + 1
+    };
+  });
+};
+
+const projectDestinationReadinessSummary = (
+  artifact: DestinationReadinessArtifact
+): DestinationReadinessSummarySnapshot => ({
+  overallStatus: artifact.summary.overallStatus,
+  ...(artifact.destination.fileName
+    ? { destinationFileName: sanitizeSafeLabel(artifact.destination.fileName, 120) ?? artifact.destination.fileName }
+    : {}),
+  normalizedUrl: artifact.destination.normalizedUrl,
+  readAccess: artifact.destination.accessStatus,
+  writeReadiness: artifact.destination.writeReadiness,
+  sameAsDesignSystem: artifact.destination.sameAsDesignSystem,
+  sourceLibraryStatus: artifact.sourceLibrary.publicationStatus,
+  destinationLibraryAvailability: artifact.libraryAvailability.status,
+  destinationLibraryVerified: artifact.libraryAvailability.verified,
+  destinationLibraryExplanation:
+    sanitizeSafeLabel(artifact.libraryAvailability.explanation, 220) ??
+    artifact.libraryAvailability.explanation,
+  readyComponents: artifact.summary.readyComponents,
+  readyWithUnverifiedLibraryAccess:
+    artifact.summary.readyWithUnverifiedLibraryAccess,
+  blockedLocalOnly: artifact.summary.blockedLocalOnly,
+  blockedMissingComponentKey: artifact.summary.blockedMissingComponentKey,
+  blockedLibraryUnavailable: artifact.summary.blockedLibraryUnavailable,
+  reviewRequired: artifact.summary.reviewRequired,
+  unresolved: artifact.summary.unresolved,
+  notApplicable: artifact.summary.notApplicable,
+  readableDestination: artifact.summary.readableDestination,
+  crossFilePotential: artifact.summary.crossFilePotential,
+  truncated: artifact.summary.truncated,
+  diagnostics: artifact.diagnostics.map((diagnostic) => ({
+    code: diagnostic.code,
+    severity: diagnostic.severity,
+    stage: diagnostic.stage,
+    message: sanitizeSafeLabel(diagnostic.message, 220) ?? diagnostic.message,
+    retryable: diagnostic.retryable
+  }))
+});
+
+const projectDestinationReadinessResults = (
+  artifact: DestinationReadinessArtifact,
+  pageStructure?: PageStructureArtifact
+): DestinationReadinessResultSnapshot[] => {
+  const structureNames = new Map<string, string>(
+    pageStructure?.flatNodes.map((node) => [node.id, node.name] as const) ?? []
+  );
+
+  return artifact.componentEligibility.map((item, index) => ({
+    resolutionId: item.resolutionId,
+    structureNodeId: item.structureNodeId,
+    structureName:
+      sanitizeSafeLabel(structureNames.get(item.structureNodeId) ?? item.structureNodeId, 100) ??
+      structureNames.get(item.structureNodeId) ??
+      item.structureNodeId,
+    ...(item.componentName
+      ? {
+          componentName:
+            sanitizeSafeLabel(item.componentName, 100) ?? item.componentName
+        }
+      : {}),
+    ...(item.componentSetName
+      ? {
+          componentSetName:
+            sanitizeSafeLabel(item.componentSetName, 100) ?? item.componentSetName
+        }
+      : {}),
+    componentKeyAvailable: item.componentKeyAvailable,
+    publicationStatus: item.publicationStatus,
+    phase4CrossFileEligible: item.phase4CrossFileEligible,
+    destinationStatus: item.destinationStatus,
+    blockingReasons: item.blockingReasons.slice(0, 4),
+    warnings: item.warnings.slice(0, 4),
+    searchableText: [
+      structureNames.get(item.structureNodeId) ?? "",
+      item.componentName ?? "",
+      item.componentSetName ?? "",
+      item.destinationStatus
+    ]
+      .join(" ")
+      .trim()
+      .toLowerCase(),
+    sourceOrder: index + 1
+  }));
+};
+
 const projectReviewQueueItems = (
   match: Pick<ComponentMatch, "elementMatches" | "designSystemGaps" | "reviewItems">,
   capturedElements: CapturedUiElementSnapshot[],
@@ -2034,6 +2410,19 @@ const resolveRealAnalysisInput = (
     process.env.WYNDROM_TEST_FIGMA_FILE_KEY ??
     process.env.ANALYSIS_FIGMA_FILE_KEY ??
     "";
+  const destinationLink =
+    overrides.destinationLink ??
+    process.env.WYNDROM_TEST_DESTINATION_FIGMA_URL ??
+    process.env.ANALYSIS_DESTINATION_FIGMA_URL ??
+    undefined;
+  const parsedDestinationLink = destinationLink
+    ? parseFigmaDesignLink(destinationLink, "Destination Figma File")
+    : null;
+  const destinationFileKey =
+    overrides.destinationFileKey ??
+    (parsedDestinationLink?.ok
+      ? parsedDestinationLink.value.fileKey
+      : undefined);
   const authenticationReferenceId =
     overrides.authenticationReferenceId ??
     process.env.WYNDROM_TEST_AUTH_REFERENCE_ID ??
@@ -2072,6 +2461,8 @@ const resolveRealAnalysisInput = (
       "",
     productionUrl,
     figmaFileKey,
+    ...(destinationLink ? { destinationLink } : {}),
+    ...(destinationFileKey ? { destinationFileKey } : {}),
     viewportWidth:
       overrides.viewportWidth ??
       parsePositiveInteger(
@@ -2325,7 +2716,7 @@ const projectDesignSystemSnapshot = (
   }))
 });
 
-const toDashboardSnapshot = async (
+export const projectDashboardSnapshot = async (
   result: AnalysisWorkspaceRunResult
 ): Promise<DashboardSnapshot> => {
   const capturedUiElements = result.capture
@@ -2339,6 +2730,31 @@ const toDashboardSnapshot = async (
     : undefined;
   const designSystem = result.designSystem
     ? projectDesignSystemSnapshot(result.designSystem)
+    : undefined;
+  const componentResolutionSummary = result.componentResolution
+    ? {
+        eligibleStructureNodes:
+          result.componentResolution.summary.eligibleStructureNodes,
+        resolved: result.componentResolution.summary.resolved,
+        reviewRequired: result.componentResolution.summary.reviewRequired,
+        unresolved: result.componentResolution.summary.unresolved,
+        notApplicable:
+          result.componentResolution.summary.notApplicableStructureNodes,
+        crossFileEligible: result.componentResolution.summary.crossFileEligible,
+        localOnlyMatches: result.componentResolution.summary.localOnlyMatches,
+        averageConfidence: result.componentResolution.summary.averageConfidence,
+        variantAssignments: result.componentResolution.summary.variantAssignments,
+        textAssignments: result.componentResolution.summary.textAssignments,
+        booleanAssignments: result.componentResolution.summary.booleanAssignments,
+        instanceSwapAssignments:
+          result.componentResolution.summary.instanceSwapAssignments,
+        compositeResolutions:
+          result.componentResolution.summary.compositeResolutions,
+        truncated: result.componentResolution.summary.truncated
+      }
+    : undefined;
+  const destinationReadinessSummary = result.destinationReadiness
+    ? projectDestinationReadinessSummary(result.destinationReadiness)
     : undefined;
   const blockingIssueItems = result.run.stages.flatMap((stage) =>
     stage.failures.map((failure, index) =>
@@ -2357,6 +2773,19 @@ const toDashboardSnapshot = async (
           classifiedUiElements
         )
       : undefined;
+  const componentResolutionResults =
+    result.componentResolution && result.pageStructure
+      ? projectComponentResolutionResults(
+          result.componentResolution,
+          result.pageStructure
+        )
+      : undefined;
+  const destinationReadinessResults = result.destinationReadiness
+    ? projectDestinationReadinessResults(
+        result.destinationReadiness,
+        result.pageStructure
+      )
+    : undefined;
   const reviewQueueItems =
     result.match && capturedUiElements && classifiedUiElements && componentMatchResults
       ? projectReviewQueueItems(
@@ -2390,6 +2819,8 @@ const toDashboardSnapshot = async (
     ...(captureOverview ? { captureOverview } : {}),
     ...(pageStructure ? { pageStructure } : {}),
     ...(designSystem ? { designSystem } : {}),
+    ...(componentResolutionSummary ? { componentResolutionSummary } : {}),
+    ...(destinationReadinessSummary ? { destinationReadinessSummary } : {}),
     stageStatuses: result.run.stages.map((stage) => ({
       stage: stage.stageType,
       status: stage.status,
@@ -2404,6 +2835,8 @@ const toDashboardSnapshot = async (
     })),
     ...(capturedUiElements ? { capturedUiElements } : {}),
     ...(classifiedUiElements ? { classifiedUiElements } : {}),
+    ...(componentResolutionResults ? { componentResolutionResults } : {}),
+    ...(destinationReadinessResults ? { destinationReadinessResults } : {}),
     ...(componentMatchResults ? { componentMatchResults } : {}),
     ...(reviewQueueItems ? { reviewQueueItems } : {}),
     ...(designSystemGapItems ? { designSystemGapItems } : {}),
@@ -2445,7 +2878,7 @@ export const getFixtureDashboardSnapshot = async (): Promise<DashboardSnapshot> 
     throw result.error;
   }
 
-  return toDashboardSnapshot(result.value);
+  return projectDashboardSnapshot(result.value);
 };
 
 export const getRealDashboardSnapshot = async (
@@ -2458,7 +2891,17 @@ export const getRealDashboardSnapshot = async (
     ]);
   const config = parseConfig(getResolvedConfigEnv(input.productionUrl));
   const workspace = createRealAnalysisWorkspace(config);
-  const request = createRealAnalysisRunRequest(config, input);
+  const request = createRealAnalysisRunRequest(config, {
+    ...input,
+    ...(input.destinationLink && input.destinationFileKey
+      ? {
+          destinationFigma: {
+            normalizedUrl: input.destinationLink,
+            fileKey: input.destinationFileKey
+          }
+        }
+      : {})
+  });
   const created = await workspace.createRun(request);
 
   if (!created.ok) {
@@ -2471,7 +2914,7 @@ export const getRealDashboardSnapshot = async (
     throw result.error;
   }
 
-  return toDashboardSnapshot(result.value);
+  return projectDashboardSnapshot(result.value);
 };
 
 const buildRealModePreflightReport = async (
@@ -2485,6 +2928,9 @@ const buildRealModePreflightReport = async (
   const checks: PreflightCheck[] = [];
   const validatedProductionUrl = validateProductionUrl(input.productionUrl);
   const validatedFigmaFileKey = validateFigmaFileKey(input.figmaFileKey);
+  const parsedDestinationLink = input.destinationLink
+    ? parseFigmaDesignLink(input.destinationLink, "Destination Figma File")
+    : null;
   const parsedProductionUrl = validatedProductionUrl.ok
     ? tryParseUrl(validatedProductionUrl.value.url)
     : null;
@@ -2610,6 +3056,63 @@ const buildRealModePreflightReport = async (
   }
 
   checks.push({
+    name: "Destination Figma URL",
+    status: !input.destinationLink
+      ? "warning"
+      : parsedDestinationLink?.ok
+        ? "pass"
+        : "fail",
+    detail: !input.destinationLink
+      ? "Destination Figma File is not configured yet."
+      : parsedDestinationLink?.ok
+        ? "A destination Figma Design file URL is configured."
+        : parsedDestinationLink?.error ?? "Destination Figma File is invalid."
+  });
+
+  if (parsedDestinationLink?.ok && validatedFigmaFileKey.ok) {
+    const distinct = validateDistinctFigmaFiles(
+      validatedFigmaFileKey.value,
+      parsedDestinationLink.value.fileKey
+    );
+
+    checks.push({
+      name: "Destination differs from Design System",
+      status: distinct.ok ? "pass" : "fail",
+      detail: distinct.ok
+        ? "Destination file is different from the Design System source."
+        : distinct.error
+    });
+  }
+
+  if (config.figma.accessToken && parsedDestinationLink?.ok) {
+    checks.push(
+      await validateFigmaSourceAccess({
+        apiBaseUrl: config.figma.apiBaseUrl,
+        fileKey: parsedDestinationLink.value.fileKey,
+        accessToken: config.figma.accessToken
+      }).then((check) => ({
+        ...check,
+        name: "Destination file access"
+      }))
+    );
+  } else if (input.destinationLink) {
+    checks.push({
+      name: "Destination file access",
+      status: "warning",
+      detail:
+        "Destination file access could not be verified because a valid destination file reference is not fully configured."
+    });
+  }
+
+  checks.push({
+    name: "Destination write readiness",
+    status: "warning",
+    detail: parsedDestinationLink?.ok
+      ? "Destination file readability can be checked now, but write capability remains intentionally unverified because this phase performs no Figma write operations."
+      : "Configure a destination file before write-readiness can be discussed."
+  });
+
+  checks.push({
     name: "Figma access mode",
     status: "pass",
     detail:
@@ -2647,6 +3150,10 @@ const buildRealModePreflightReport = async (
       productId: input.productId,
       productionUrl: input.productionUrl,
       figmaFileKey: input.figmaFileKey,
+      ...(input.destinationLink ? { destinationLink: input.destinationLink } : {}),
+      ...(input.destinationFileKey
+        ? { destinationFileKey: input.destinationFileKey }
+        : {}),
       viewportWidth: input.viewportWidth,
       viewportHeight: input.viewportHeight,
       captureWaitStrategy: input.captureWaitStrategy,

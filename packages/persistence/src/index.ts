@@ -6,6 +6,8 @@ import {
   type AnalysisRunRequest,
   type ComponentMatch,
   type ComponentMatchRequest,
+  type ComponentResolutionArtifact,
+  type DestinationReadinessArtifact,
   type DesignSystemDiscoveryArtifact,
   type MatchOverride,
   type PageStructureArtifact,
@@ -114,6 +116,18 @@ export interface DesignSystemDiscoveryRepository {
   save(artifact: DesignSystemDiscoveryArtifact): Promise<void>;
   getById(id: string): Promise<DesignSystemDiscoveryArtifact | undefined>;
   getByRunId(runId: string): Promise<DesignSystemDiscoveryArtifact | undefined>;
+}
+
+export interface ComponentResolutionRepository {
+  save(artifact: ComponentResolutionArtifact): Promise<void>;
+  getById(id: string): Promise<ComponentResolutionArtifact | undefined>;
+  getByRunId(runId: string): Promise<ComponentResolutionArtifact | undefined>;
+}
+
+export interface DestinationReadinessRepository {
+  save(artifact: DestinationReadinessArtifact): Promise<void>;
+  getById(id: string): Promise<DestinationReadinessArtifact | undefined>;
+  getByRunId(runId: string): Promise<DestinationReadinessArtifact | undefined>;
 }
 
 export interface ComponentMatchRepository {
@@ -619,6 +633,52 @@ export class InMemoryComponentMatchRepository
 
   public async list(): Promise<ComponentMatch[]> {
     return this.store.list();
+  }
+}
+
+export class InMemoryComponentResolutionRepository
+  implements ComponentResolutionRepository
+{
+  private readonly store = new InMemoryStore<ComponentResolutionArtifact>();
+
+  public async save(artifact: ComponentResolutionArtifact): Promise<void> {
+    await this.store.save(artifact);
+  }
+
+  public async getById(
+    id: string
+  ): Promise<ComponentResolutionArtifact | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByRunId(
+    runId: string
+  ): Promise<ComponentResolutionArtifact | undefined> {
+    const all = await this.store.list();
+    return all.find((artifact) => artifact.runId === runId);
+  }
+}
+
+export class InMemoryDestinationReadinessRepository
+  implements DestinationReadinessRepository
+{
+  private readonly store = new InMemoryStore<DestinationReadinessArtifact>();
+
+  public async save(artifact: DestinationReadinessArtifact): Promise<void> {
+    await this.store.save(artifact);
+  }
+
+  public async getById(
+    id: string
+  ): Promise<DestinationReadinessArtifact | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByRunId(
+    runId: string
+  ): Promise<DestinationReadinessArtifact | undefined> {
+    const all = await this.store.list();
+    return all.find((artifact) => artifact.runId === runId);
   }
 }
 

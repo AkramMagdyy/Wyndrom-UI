@@ -22,6 +22,7 @@
       "@wyndrom/analyzer": ["apps/analyzer/src/index.ts"],
       "@wyndrom/browser-capture": ["packages/browser-capture/src/index.ts"],
       "@wyndrom/component-matcher": ["packages/component-matcher/src/index.ts"],
+      "@wyndrom/component-resolver": ["packages/component-resolver/src/index.ts"],
       "@wyndrom/design-system-governance": ["packages/design-system-governance/src/index.ts"],
       "@wyndrom/figma-catalog": ["packages/figma-catalog/src/index.ts"],
       "@wyndrom/persistence": ["packages/persistence/src/index.ts"],

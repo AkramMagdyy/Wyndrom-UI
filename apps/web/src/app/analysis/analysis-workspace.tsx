@@ -7,6 +7,8 @@ import {
   AnalysisRequestManager,
   buildRealModeRequestPath,
   canRunAnalysis,
+  filterDestinationReadinessResults,
+  filterComponentResolutionResults,
   filterDesignSystemGapItems,
   filterDesignSystemComponents,
   filterDesignSystemComponentSets,
@@ -22,10 +24,15 @@ import {
   getDesignSystemGapForCapturedElement,
   getDesignSystemGapForClassification,
   getDesignSystemGapItems,
+  getDestinationReadinessResults,
+  getDestinationReadinessSummary,
   getComponentMatchForCapturedElement,
   getComponentMatchForClassification,
   getComponentMatchResults,
   getComponentMatchTypeOptions,
+  getComponentResolutionComponentFamilyOptions,
+  getComponentResolutionResults,
+  getComponentResolutionStructureKindOptions,
   formatDuration,
   formatPercentage,
   getBlockingChecks,
@@ -36,10 +43,12 @@ import {
   getCapturedUiElements,
   getEnvironmentLabel,
   getSelectedDesignSystemGapItem,
+  getSelectedDestinationReadinessResult,
   getPreflightStatusLabel,
   getReviewQueueItems,
   getResultHeadline,
   getAnalysisSourceSummary,
+  getSelectedComponentResolutionResult,
   getSelectedReviewQueueItem,
   getSelectedComponentMatchResult,
   getSelectedDesignSystemComponent,
@@ -53,7 +62,11 @@ import {
   type AnalysisUiError,
   type ClassificationConfidenceFilter,
   type ComponentMatchTypeFilter,
+  type ComponentResolutionPublicationFilter,
+  type ComponentResolutionStatusFilter,
   type CapturedUiVisibilityFilter,
+  type DestinationReadinessPublicationFilter,
+  type DestinationReadinessStatusFilter,
   type DesignSystemDiscoveryItemTypeFilter,
   type DesignSystemDiscoveryPublicationFilter,
   type DesignSystemGapStatusFilter,
@@ -75,6 +88,8 @@ type ResultTab =
   | "captured-ui"
   | "page-structure"
   | "design-system"
+  | "component-resolution"
+  | "destination-readiness"
   | "classification"
   | "component-matches"
   | "review-queue"
@@ -86,6 +101,8 @@ const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
   { id: "captured-ui", label: "Captured UI" },
   { id: "page-structure", label: "Page Structure" },
   { id: "design-system", label: "Design System" },
+  { id: "component-resolution", label: "Component Resolution" },
+  { id: "destination-readiness", label: "Destination Readiness" },
   { id: "classification", label: "Classification" },
   { id: "component-matches", label: "Component Matches" },
   { id: "review-queue", label: "Review Queue" },
@@ -245,6 +262,18 @@ export default function AnalysisWorkspace(props: {
   initialComponentMatchReviewRequiredOnly?: boolean;
   initialComponentMatchHasSuggestionOnly?: boolean;
   initialSelectedComponentMatchId?: string | null;
+  initialComponentResolutionSearchQuery?: string;
+  initialComponentResolutionStatus?: ComponentResolutionStatusFilter;
+  initialComponentResolutionPublication?: ComponentResolutionPublicationFilter;
+  initialComponentResolutionStructureKind?: string;
+  initialComponentResolutionComponentFamily?: string;
+  initialComponentResolutionCrossFileEligibleOnly?: boolean;
+  initialSelectedComponentResolutionId?: string | null;
+  initialDestinationReadinessSearchQuery?: string;
+  initialDestinationReadinessStatus?: DestinationReadinessStatusFilter;
+  initialDestinationReadinessPublication?: DestinationReadinessPublicationFilter;
+  initialDestinationReadinessBlockingOnly?: boolean;
+  initialSelectedDestinationReadinessId?: string | null;
   initialReviewQueueSearchQuery?: string;
   initialReviewQueueType?: ReviewQueueTypeFilter;
   initialReviewQueuePriority?: ReviewQueuePriorityFilter;
@@ -344,6 +373,38 @@ export default function AnalysisWorkspace(props: {
   const [selectedClassificationId, setSelectedClassificationId] = useState<
     string | null
   >(props.initialSelectedClassificationId ?? null);
+  const [componentResolutionSearchQuery, setComponentResolutionSearchQuery] =
+    useState(props.initialComponentResolutionSearchQuery ?? "");
+  const [componentResolutionStatus, setComponentResolutionStatus] =
+    useState<ComponentResolutionStatusFilter>(
+      props.initialComponentResolutionStatus ?? "all"
+    );
+  const [componentResolutionPublication, setComponentResolutionPublication] =
+    useState<ComponentResolutionPublicationFilter>(
+      props.initialComponentResolutionPublication ?? "all"
+    );
+  const [componentResolutionStructureKind, setComponentResolutionStructureKind] =
+    useState(props.initialComponentResolutionStructureKind ?? "all");
+  const [componentResolutionComponentFamily, setComponentResolutionComponentFamily] =
+    useState(props.initialComponentResolutionComponentFamily ?? "all");
+  const [componentResolutionCrossFileEligibleOnly, setComponentResolutionCrossFileEligibleOnly] =
+    useState(props.initialComponentResolutionCrossFileEligibleOnly ?? false);
+  const [selectedComponentResolutionId, setSelectedComponentResolutionId] =
+    useState<string | null>(props.initialSelectedComponentResolutionId ?? null);
+  const [destinationReadinessSearchQuery, setDestinationReadinessSearchQuery] =
+    useState(props.initialDestinationReadinessSearchQuery ?? "");
+  const [destinationReadinessStatus, setDestinationReadinessStatus] =
+    useState<DestinationReadinessStatusFilter>(
+      props.initialDestinationReadinessStatus ?? "all"
+    );
+  const [destinationReadinessPublication, setDestinationReadinessPublication] =
+    useState<DestinationReadinessPublicationFilter>(
+      props.initialDestinationReadinessPublication ?? "all"
+    );
+  const [destinationReadinessBlockingOnly, setDestinationReadinessBlockingOnly] =
+    useState(props.initialDestinationReadinessBlockingOnly ?? false);
+  const [selectedDestinationReadinessResolutionId, setSelectedDestinationReadinessResolutionId] =
+    useState<string | null>(props.initialSelectedDestinationReadinessId ?? null);
   const [componentMatchSearchQuery, setComponentMatchSearchQuery] = useState(
     props.initialComponentMatchSearchQuery ?? ""
   );
@@ -466,7 +527,13 @@ export default function AnalysisWorkspace(props: {
   const runtimeOverrides = setupDraft
     ? {
         productionUrl: setupDraft.productionUrl,
-        figmaFileKey: setupDraft.figmaFileKey
+        figmaFileKey: setupDraft.figmaFileKey,
+        ...(setupDraft.destinationLink
+          ? { destinationLink: setupDraft.destinationLink }
+          : {}),
+        ...(setupDraft.destinationFileKey
+          ? { destinationFileKey: setupDraft.destinationFileKey }
+          : {})
       }
     : null;
   const stageViewModels = getStageViewModels({
@@ -650,6 +717,9 @@ export default function AnalysisWorkspace(props: {
   const designSystemComponents = getDesignSystemComponents(snapshot);
   const designSystemComponentSets = getDesignSystemComponentSets(snapshot);
   const classifiedUiElements = getClassifiedUiElements(snapshot);
+  const componentResolutionResults = getComponentResolutionResults(snapshot);
+  const destinationReadinessSummary = getDestinationReadinessSummary(snapshot);
+  const destinationReadinessResults = getDestinationReadinessResults(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
   const reviewQueueItems = getReviewQueueItems(snapshot);
   const designSystemGapItems = getDesignSystemGapItems(snapshot);
@@ -657,6 +727,10 @@ export default function AnalysisWorkspace(props: {
     getCapturedUiElementTypeOptions(capturedUiElements);
   const classificationPrimaryTypeOptions =
     getClassificationPrimaryTypeOptions(classifiedUiElements);
+  const componentResolutionStructureKindOptions =
+    getComponentResolutionStructureKindOptions(componentResolutionResults);
+  const componentResolutionComponentFamilyOptions =
+    getComponentResolutionComponentFamilyOptions(componentResolutionResults);
   const componentMatchTypeOptions =
     getComponentMatchTypeOptions(componentMatchResults);
   const filteredCapturedUiElements = filterCapturedUiElements(
@@ -676,6 +750,26 @@ export default function AnalysisWorkspace(props: {
       primaryType: classificationPrimaryType,
       confidence: classificationConfidence,
       reviewRequiredOnly: classificationReviewRequiredOnly
+    }
+  );
+  const filteredComponentResolutionResults = filterComponentResolutionResults(
+    componentResolutionResults,
+    {
+      searchQuery: componentResolutionSearchQuery,
+      status: componentResolutionStatus,
+      publication: componentResolutionPublication,
+      structureKind: componentResolutionStructureKind,
+      componentFamily: componentResolutionComponentFamily,
+      crossFileEligibleOnly: componentResolutionCrossFileEligibleOnly
+    }
+  );
+  const filteredDestinationReadinessResults = filterDestinationReadinessResults(
+    destinationReadinessResults,
+    {
+      searchQuery: destinationReadinessSearchQuery,
+      status: destinationReadinessStatus,
+      publication: destinationReadinessPublication,
+      blockingOnly: destinationReadinessBlockingOnly
     }
   );
   const filteredComponentMatchResults = filterComponentMatchResults(
@@ -758,6 +852,14 @@ export default function AnalysisWorkspace(props: {
   const selectedCapturedElementClassification = getClassificationForCapturedElement(
     classifiedUiElements,
     selectedCapturedUiElement?.id ?? null
+  );
+  const selectedComponentResolution = getSelectedComponentResolutionResult(
+    filteredComponentResolutionResults,
+    selectedComponentResolutionId
+  );
+  const selectedDestinationReadiness = getSelectedDestinationReadinessResult(
+    filteredDestinationReadinessResults,
+    selectedDestinationReadinessResolutionId
   );
   const selectedComponentMatch = getSelectedComponentMatchResult(
     filteredComponentMatchResults,
@@ -871,6 +973,12 @@ export default function AnalysisWorkspace(props: {
       setSelectedClassificationId(selectedClassification?.id ?? null);
     }
   }, [selectedClassification?.id, selectedClassificationId]);
+
+  useEffect(() => {
+    if (selectedComponentResolution?.id !== selectedComponentResolutionId) {
+      setSelectedComponentResolutionId(selectedComponentResolution?.id ?? null);
+    }
+  }, [selectedComponentResolution?.id, selectedComponentResolutionId]);
 
   useEffect(() => {
     if (selectedComponentMatch?.id !== selectedComponentMatchId) {
@@ -3014,6 +3122,946 @@ export default function AnalysisWorkspace(props: {
                             </h4>
                             <p className={styles.emptyCopy}>
                               Adjust the search or filters to reveal more discovered items.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
+                ) : null}
+
+                {selectedTab === "component-resolution" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Component Resolution</h3>
+                    <p className={styles.tabText}>
+                      Inspect the read-only structure-to-design-system resolution
+                      plan, including selected component families, variants,
+                      properties, evidence, and unresolved reasons.
+                    </p>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the Component Resolution
+                          explorer.
+                        </p>
+                      </div>
+                    ) : !snapshot.componentResolutionResults ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Component Resolution details are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response does not include the Phase 4 resolution
+                          artifact, so the explorer stays in its backward-compatible
+                          empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={componentResolutionSearchQuery}
+                              onChange={(event) =>
+                                setComponentResolutionSearchQuery(event.target.value)
+                              }
+                              placeholder="Search structure, component, variant, or evidence"
+                              className={styles.capturedUiInput}
+                              aria-label="Search component resolutions"
+                            />
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Status</span>
+                            <select
+                              value={componentResolutionStatus}
+                              onChange={(event) =>
+                                setComponentResolutionStatus(
+                                  event.target.value as ComponentResolutionStatusFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter component resolutions by status"
+                            >
+                              <option value="all">All statuses</option>
+                              <option value="resolved">Resolved</option>
+                              <option value="review_required">Review required</option>
+                              <option value="unresolved">Unresolved</option>
+                              <option value="not_applicable">Not applicable</option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Publication</span>
+                            <select
+                              value={componentResolutionPublication}
+                              onChange={(event) =>
+                                setComponentResolutionPublication(
+                                  event.target.value as ComponentResolutionPublicationFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter component resolutions by publication status"
+                            >
+                              <option value="all">All publication states</option>
+                              <option value="published">Published</option>
+                              <option value="local_only">Local only</option>
+                              <option value="unknown">Unknown</option>
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Structure kind</span>
+                            <select
+                              value={componentResolutionStructureKind}
+                              onChange={(event) =>
+                                setComponentResolutionStructureKind(event.target.value)
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter component resolutions by structure kind"
+                            >
+                              <option value="all">All structure kinds</option>
+                              {componentResolutionStructureKindOptions.map((kind) => (
+                                <option key={kind} value={kind}>
+                                  {kind}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Component family</span>
+                            <select
+                              value={componentResolutionComponentFamily}
+                              onChange={(event) =>
+                                setComponentResolutionComponentFamily(event.target.value)
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter component resolutions by component family"
+                            >
+                              <option value="all">All component families</option>
+                              {componentResolutionComponentFamilyOptions.map((family) => (
+                                <option key={family} value={family}>
+                                  {family}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Resolution flags</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={componentResolutionCrossFileEligibleOnly}
+                                onChange={(event) =>
+                                  setComponentResolutionCrossFileEligibleOnly(
+                                    event.target.checked
+                                  )
+                                }
+                                aria-label="Show only cross-file eligible component resolutions"
+                              />
+                              Cross-file eligible only
+                            </span>
+                          </label>
+                        </div>
+
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Eligible:{" "}
+                            {snapshot.componentResolutionSummary?.eligibleStructureNodes ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Resolved: {snapshot.componentResolutionSummary?.resolved ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Review required:{" "}
+                            {snapshot.componentResolutionSummary?.reviewRequired ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Unresolved: {snapshot.componentResolutionSummary?.unresolved ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Cross-file eligible:{" "}
+                            {snapshot.componentResolutionSummary?.crossFileEligible ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Local only:{" "}
+                            {snapshot.componentResolutionSummary?.localOnlyMatches ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Avg confidence:{" "}
+                            {getSummaryMetricValue(
+                              snapshot.componentResolutionSummary?.averageConfidence,
+                              formatPercentage
+                            )}
+                          </span>
+                          <span className={styles.tag}>
+                            Variants:{" "}
+                            {snapshot.componentResolutionSummary?.variantAssignments ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Text assignments:{" "}
+                            {snapshot.componentResolutionSummary?.textAssignments ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Boolean assignments:{" "}
+                            {snapshot.componentResolutionSummary?.booleanAssignments ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Composite:{" "}
+                            {snapshot.componentResolutionSummary?.compositeResolutions ?? 0}
+                          </span>
+                          <span className={styles.tag}>
+                            Truncated:{" "}
+                            {snapshot.componentResolutionSummary?.truncated ? "Yes" : "No"}
+                          </span>
+                        </div>
+
+                        {filteredComponentResolutionResults.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredComponentResolutionResults.map((resolution) => (
+                                <button
+                                  type="button"
+                                  key={resolution.id}
+                                  className={`${styles.capturedUiCard} ${
+                                    selectedComponentResolution?.id === resolution.id
+                                      ? styles.capturedUiCardSelected
+                                      : ""
+                                  }`}
+                                  onClick={() =>
+                                    setSelectedComponentResolutionId(resolution.id)
+                                  }
+                                  aria-pressed={
+                                    selectedComponentResolution?.id === resolution.id
+                                  }
+                                  aria-label={`Select component resolution ${resolution.sourceOrder}`}
+                                >
+                                  <div className={styles.capturedUiCardHeader}>
+                                    <div>
+                                      <h4 className={styles.detailTitle}>
+                                        {resolution.structureName}
+                                      </h4>
+                                      <p className={styles.detailCopy}>
+                                        {resolution.structureKind} to{" "}
+                                        <strong>
+                                          {resolution.selectedComponentName ?? "No component"}
+                                        </strong>
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`${styles.statusChip} ${
+                                        resolution.status === "RESOLVED"
+                                          ? styles.statusCompleted
+                                          : resolution.status === "REVIEW_REQUIRED"
+                                            ? styles.statusWarning
+                                            : resolution.status === "UNRESOLVED"
+                                              ? styles.statusFailed
+                                              : styles.statusPending
+                                      }`}
+                                    >
+                                      {resolution.status.replaceAll("_", " ")}
+                                    </span>
+                                  </div>
+
+                                  <div className={styles.capturedUiMeta}>
+                                    <span>
+                                      Component set:{" "}
+                                      {resolution.selectedComponentSetName ?? "None"}
+                                    </span>
+                                    <span>
+                                      Publication:{" "}
+                                      {resolution.publicationStatus ?? "Unknown"}
+                                    </span>
+                                    <span>
+                                      Cross-file eligible:{" "}
+                                      {resolution.crossFileEligible ? "Yes" : "No"}
+                                    </span>
+                                    <span>
+                                      Confidence:{" "}
+                                      {getSummaryMetricValue(
+                                        resolution.confidence,
+                                        formatPercentage
+                                      )}
+                                    </span>
+                                  </div>
+
+                                  <p className={styles.capturedUiPreview}>
+                                    {resolution.evidenceSummary[0] ??
+                                      resolution.unresolvedSuggestedAction ??
+                                      "No safe evidence summary available."}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected component resolution details"
+                            >
+                              {selectedComponentResolution ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Component resolution details
+                                    </h4>
+                                    <div className={styles.inlineActionRow}>
+                                      <span className={styles.tag}>
+                                        #{selectedComponentResolution.sourceOrder}
+                                      </span>
+                                      <span className={styles.tag}>
+                                        {selectedComponentResolution.status.replaceAll(
+                                          "_",
+                                          " "
+                                        )}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Resolution ID</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Structure node ID
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.structureNodeId}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Kind</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.structureKind}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Name</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.structureName}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Geometry</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.geometry.x},{" "}
+                                        {selectedComponentResolution.geometry.y} /{" "}
+                                        {selectedComponentResolution.geometry.width} ×{" "}
+                                        {selectedComponentResolution.geometry.height}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Layout</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.layoutSummary.length > 0
+                                          ? selectedComponentResolution.layoutSummary.join(", ")
+                                          : "No layout summary"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Child signature
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.childSignature.length > 0
+                                          ? selectedComponentResolution.childSignature.join(", ")
+                                          : "No child signature"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Source captured nodes
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.sourceCapturedNodeIds.length > 0
+                                          ? selectedComponentResolution.sourceCapturedNodeIds.join(
+                                              ", "
+                                            )
+                                          : "No source references"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.selectedComponentName ??
+                                          "Not resolved"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Component set
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.selectedComponentSetName ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Publication status
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.publicationStatus ??
+                                          "Unknown"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Cross-file eligibility
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.crossFileEligible
+                                          ? "Eligible"
+                                          : "Not eligible"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Real component key availability
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.componentKeyAvailable
+                                          ? "Available"
+                                          : "Unavailable"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Real component-set key availability
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.componentSetKeyAvailable
+                                          ? "Available"
+                                          : "Unavailable"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Confidence</span>
+                                      <p className={styles.definitionValue}>
+                                        {getSummaryMetricValue(
+                                          selectedComponentResolution.confidence,
+                                          formatPercentage
+                                        )}{" "}
+                                        ({selectedComponentResolution.confidenceLabel})
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Selected variant properties
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.selectedVariantSummary.length >
+                                        0
+                                          ? selectedComponentResolution.selectedVariantSummary.join(
+                                              ", "
+                                            )
+                                          : "No variant properties assigned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Available variant axes
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.availableVariantAxes.length >
+                                        0
+                                          ? selectedComponentResolution.availableVariantAxes.join(
+                                              ", "
+                                            )
+                                          : "No variant axes discovered"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Component properties
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.componentPropertySummary
+                                          .length > 0
+                                          ? selectedComponentResolution.componentPropertySummary.join(
+                                              ", "
+                                            )
+                                          : "No component properties assigned"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Text assignments
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.textAssignmentSummary.length >
+                                        0
+                                          ? selectedComponentResolution.textAssignmentSummary.join(
+                                              ", "
+                                            )
+                                          : "No text assignments"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Instance-swap recommendations
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.instanceSwapSummary.length >
+                                        0
+                                          ? selectedComponentResolution.instanceSwapSummary.join(
+                                              ", "
+                                            )
+                                          : "No instance-swap recommendations"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Evidence</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.evidenceSummary.length > 0
+                                          ? selectedComponentResolution.evidenceSummary.join(
+                                              " | "
+                                            )
+                                          : "No bounded evidence available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Contradictions
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.contradictionSummary
+                                          .length > 0
+                                          ? selectedComponentResolution.contradictionSummary.join(
+                                              ", "
+                                            )
+                                          : "No contradictions"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Warnings</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.warningSummary.length > 0
+                                          ? selectedComponentResolution.warningSummary.join(", ")
+                                          : "No warnings"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Child coverage
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        Covered:{" "}
+                                        {selectedComponentResolution.coveredStructureNodeIds.length >
+                                        0
+                                          ? selectedComponentResolution.coveredStructureNodeIds.join(
+                                              ", "
+                                            )
+                                          : "None"}
+                                        {" · "}Unrepresented:{" "}
+                                        {selectedComponentResolution
+                                          .unrepresentedStructureNodeIds.length > 0
+                                          ? selectedComponentResolution.unrepresentedStructureNodeIds.join(
+                                              ", "
+                                            )
+                                          : "None"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Alternative candidates
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.alternativeComponents
+                                          .length > 0
+                                          ? selectedComponentResolution.alternativeComponents.join(
+                                              ", "
+                                            )
+                                          : "No alternatives"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Unresolved reason
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.unresolvedReason ??
+                                          "Not applicable"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Suggested next action
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedComponentResolution.unresolvedSuggestedAction ??
+                                          "No follow-up required"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No component resolution selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a resolution record to inspect its safe
+                                    details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No component resolutions match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more resolution
+                              records.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
+                ) : null}
+
+                {selectedTab === "destination-readiness" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Destination Readiness</h3>
+                    <p className={styles.tabText}>
+                      Review destination file access, source-library readiness,
+                      and per-resolution cross-file eligibility without creating
+                      any Figma nodes.
+                    </p>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the Destination Readiness
+                          explorer.
+                        </p>
+                      </div>
+                    ) : !destinationReadinessSummary ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Destination Readiness details are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response does not include the Phase 5 readiness
+                          artifact, so the explorer stays in its backward-compatible
+                          empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Overall: {destinationReadinessSummary.overallStatus.replaceAll("_", " ")}
+                          </span>
+                          <span className={styles.tag}>
+                            Read access: {destinationReadinessSummary.readAccess.replaceAll("_", " ")}
+                          </span>
+                          <span className={styles.tag}>
+                            Write readiness: {destinationReadinessSummary.writeReadiness.replaceAll("_", " ")}
+                          </span>
+                          <span className={styles.tag}>
+                            Same file: {destinationReadinessSummary.sameAsDesignSystem ? "Yes" : "No"}
+                          </span>
+                          <span className={styles.tag}>
+                            Ready: {destinationReadinessSummary.readyComponents}
+                          </span>
+                          <span className={styles.tag}>
+                            Unverified: {destinationReadinessSummary.readyWithUnverifiedLibraryAccess}
+                          </span>
+                          <span className={styles.tag}>
+                            Blocked local only: {destinationReadinessSummary.blockedLocalOnly}
+                          </span>
+                          <span className={styles.tag}>
+                            Missing keys: {destinationReadinessSummary.blockedMissingComponentKey}
+                          </span>
+                          <span className={styles.tag}>
+                            Review required: {destinationReadinessSummary.reviewRequired}
+                          </span>
+                          <span className={styles.tag}>
+                            Unresolved: {destinationReadinessSummary.unresolved}
+                          </span>
+                        </div>
+
+                        <div className={styles.capturedUiDefinitionGrid}>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Destination file</span>
+                            <p className={styles.definitionValue}>
+                              {destinationReadinessSummary.destinationFileName ?? "Not configured"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Normalized URL</span>
+                            <p className={styles.definitionValue}>
+                              {destinationReadinessSummary.normalizedUrl}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Source library</span>
+                            <p className={styles.definitionValue}>
+                              {destinationReadinessSummary.sourceLibraryStatus.replaceAll("_", " ")}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Destination library</span>
+                            <p className={styles.definitionValue}>
+                              {destinationReadinessSummary.destinationLibraryAvailability.replaceAll(
+                                "_",
+                                " "
+                              )}{" "}
+                              {destinationReadinessSummary.destinationLibraryVerified
+                                ? "(Verified)"
+                                : "(Unverified)"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Library explanation</span>
+                            <p className={styles.definitionValue}>
+                              {destinationReadinessSummary.destinationLibraryExplanation}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Cross-file potential</span>
+                            <p className={styles.definitionValue}>
+                              {destinationReadinessSummary.crossFilePotential ? "Yes" : "No"}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={destinationReadinessSearchQuery}
+                              onChange={(event) =>
+                                setDestinationReadinessSearchQuery(event.target.value)
+                              }
+                              placeholder="Search structure, component, set, or status"
+                              className={styles.capturedUiInput}
+                              aria-label="Search destination readiness results"
+                            />
+                          </label>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Status</span>
+                            <select
+                              value={destinationReadinessStatus}
+                              onChange={(event) =>
+                                setDestinationReadinessStatus(
+                                  event.target.value as DestinationReadinessStatusFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter destination readiness by status"
+                            >
+                              <option value="all">All statuses</option>
+                              <option value="ready">Ready</option>
+                              <option value="ready_with_unverified_library_access">
+                                Ready with unverified library access
+                              </option>
+                              <option value="review_required">Review required</option>
+                              <option value="blocked">Blocked</option>
+                              <option value="not_applicable">Not applicable</option>
+                            </select>
+                          </label>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Publication</span>
+                            <select
+                              value={destinationReadinessPublication}
+                              onChange={(event) =>
+                                setDestinationReadinessPublication(
+                                  event.target.value as DestinationReadinessPublicationFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter destination readiness by publication status"
+                            >
+                              <option value="all">All publication states</option>
+                              <option value="published">Published</option>
+                              <option value="local_only">Local only</option>
+                              <option value="unknown">Unknown</option>
+                            </select>
+                          </label>
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Result flags</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={destinationReadinessBlockingOnly}
+                                onChange={(event) =>
+                                  setDestinationReadinessBlockingOnly(event.target.checked)
+                                }
+                                aria-label="Show only blocked destination readiness results"
+                              />
+                              Blocking only
+                            </span>
+                          </label>
+                        </div>
+
+                        {destinationReadinessSummary.overallStatus === "NOT_CONFIGURED" ? (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>Destination file not configured.</h4>
+                            <p className={styles.emptyCopy}>
+                              Older runs remain compatible, but this run cannot validate
+                              cross-file Figma readiness until a separate destination
+                              file is supplied.
+                            </p>
+                          </div>
+                        ) : filteredDestinationReadinessResults.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredDestinationReadinessResults.map((item) => (
+                                <button
+                                  type="button"
+                                  key={item.resolutionId}
+                                  className={`${styles.capturedUiCard} ${
+                                    selectedDestinationReadiness?.resolutionId === item.resolutionId
+                                      ? styles.capturedUiCardSelected
+                                      : ""
+                                  }`}
+                                  onClick={() =>
+                                    setSelectedDestinationReadinessResolutionId(item.resolutionId)
+                                  }
+                                  aria-pressed={
+                                    selectedDestinationReadiness?.resolutionId === item.resolutionId
+                                  }
+                                >
+                                  <div className={styles.capturedUiCardHeader}>
+                                    <div>
+                                      <h4 className={styles.detailTitle}>{item.structureName}</h4>
+                                      <p className={styles.detailCopy}>
+                                        {item.componentName ?? "No selected component"}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`${styles.statusChip} ${
+                                        item.destinationStatus.startsWith("BLOCKED")
+                                          ? styles.statusFailed
+                                          : item.destinationStatus ===
+                                              "READY_WITH_UNVERIFIED_LIBRARY_ACCESS" ||
+                                            item.destinationStatus === "REVIEW_REQUIRED"
+                                            ? styles.statusWarning
+                                            : item.destinationStatus === "READY"
+                                              ? styles.statusCompleted
+                                              : styles.statusPending
+                                      }`}
+                                    >
+                                      {item.destinationStatus.replaceAll("_", " ")}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiMeta}>
+                                    <span>Publication: {item.publicationStatus.replaceAll("_", " ")}</span>
+                                    <span>Component key: {item.componentKeyAvailable ? "Available" : "Missing"}</span>
+                                    <span>Cross-file: {item.phase4CrossFileEligible ? "Yes" : "No"}</span>
+                                  </div>
+                                  <p className={styles.capturedUiPreview}>
+                                    {item.blockingReasons[0] ??
+                                      item.warnings[0] ??
+                                      "Ready for later reconstruction planning."}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected destination readiness details"
+                            >
+                              {selectedDestinationReadiness ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Destination readiness details
+                                    </h4>
+                                    <span className={styles.tag}>
+                                      {selectedDestinationReadiness.destinationStatus.replaceAll("_", " ")}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Resolution ID</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.resolutionId}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Structure</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.structureName}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.componentName ?? "Not selected"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component set</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.componentSetName ?? "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Publication</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.publicationStatus.replaceAll("_", " ")}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Phase 4 cross-file eligible</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.phase4CrossFileEligible ? "Yes" : "No"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Blocking reasons</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.blockingReasons.length > 0
+                                          ? selectedDestinationReadiness.blockingReasons.join(", ")
+                                          : "None"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Warnings</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.warnings.length > 0
+                                          ? selectedDestinationReadiness.warnings.join(", ")
+                                          : "None"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No destination readiness item selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a readiness row to inspect its safe details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No destination readiness rows match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more eligibility rows.
                             </p>
                           </div>
                         )}
