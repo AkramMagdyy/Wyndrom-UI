@@ -6,6 +6,7 @@ import {
   type DestinationReadinessArtifact,
   type DomainError as DomainErrorType,
   type PageStructureArtifact,
+  type SemanticInterfaceArtifact,
   type ReconstructionDestinationPlan,
   type ReconstructionManifestArtifact,
   type ReconstructionManifestDiagnostic,
@@ -27,6 +28,7 @@ export const PLANNER_VERSION = "1.0.0";
 export interface BuildReconstructionManifestInput {
   runId: string;
   pageStructure: PageStructureArtifact;
+  semanticInterface: SemanticInterfaceArtifact;
   componentResolution: ComponentResolutionArtifact;
   destinationReadiness: DestinationReadinessArtifact;
   options?: ReconstructionManifestOptions;
@@ -235,6 +237,7 @@ export class DeterministicReconstructionManifestBuilder
       const tree = buildManifestTree(
         input.runId,
         input.pageStructure,
+        input.semanticInterface,
         input.componentResolution,
         input.destinationReadiness,
         options,

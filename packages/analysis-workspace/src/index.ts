@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -25,7 +26,8 @@ import type {
   FigmaCatalogScanRepository,
   PageStructureRepository,
   NormalizedPageRepository,
-  ProductContextRepository
+  ProductContextRepository,
+  SemanticInterfaceRepository
 } from "@wyndrom/persistence";
 import type { UINormalizationService } from "@wyndrom/production-model";
 import type { PageStructureService } from "../../page-structure/src/index.js";
@@ -38,6 +40,8 @@ import {
   AnalysisRunSchema,
   AnalysisRunStageSchema,
   AnalysisRunSummarySchema,
+  SemanticInterfaceArtifactSchema,
+  ComponentMatchSchema,
   ComponentMatchRequestSchema,
   ComponentResolutionArtifactSchema,
   ConsoleLogger,
@@ -62,9 +66,11 @@ import {
   type AppConfig,
   type CaptureArtifact,
   type ComponentMatch,
+  type MatchCandidateEvaluation,
   type ComponentResolutionArtifact,
   type DesignSystemDiscoveryArtifact,
   type DestinationReadinessArtifact,
+  type SemanticInterfaceArtifact,
   type DomainError as DomainErrorType,
   type FigmaDesignGenerationArtifact,
   type FigmaDesignGenerationOptions,
@@ -89,6 +95,7 @@ import { DeterministicComponentResolverService } from "../../component-resolver/
 import { DeterministicDestinationReadinessService } from "../../destination-readiness/src/index.js";
 import { DeterministicReconstructionManifestBuilder } from "../../reconstruction-manifest/src/index.js";
 import { DeterministicPageStructureService } from "../../page-structure/src/index.js";
+import { buildSemanticInterfaceArtifact } from "../../semantic-interface/src/index.js";
 import { FixtureUINormalizationService, ProductionUINormalizationService } from "@wyndrom/production-model";
 import { FixtureComponentMatchingService, ProductionComponentMatchingService } from "@wyndrom/component-matcher";
 import { ProductionUIClassificationService, RuleBasedFixtureClassificationService } from "@wyndrom/ui-classifier";
@@ -107,6 +114,7 @@ import {
   InMemoryFigmaDesignGenerationRepository,
   InMemoryReconstructionManifestRepository,
   InMemoryDesignSystemDiscoveryRepository,
+  InMemorySemanticInterfaceRepository,
   InMemoryFigmaCatalogAuditRepository,
   InMemoryFigmaCatalogRepository,
   InMemoryFigmaCatalogScanRepository,
@@ -121,13 +129,14 @@ const PIPELINE_STAGE_ORDER: AnalysisRunStageType[] = [
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
+  "UI_NORMALIZATION",
+  "UI_CLASSIFICATION",
+  "SEMANTIC_INTERFACE_GROUPING",
   "DESIGN_SYSTEM_DISCOVERY",
   "COMPONENT_INSTANCE_RESOLUTION",
   "DESTINATION_FIGMA_READINESS",
   "RECONSTRUCTION_MANIFEST",
   "FIGMA_DESIGN_GENERATION",
-  "UI_NORMALIZATION",
-  "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
   "COMPONENT_MATCHING",
   "REPORT_GENERATION"
@@ -145,6 +154,7 @@ interface AnalysisWorkspacePersistence {
   pageStructures: PageStructureRepository;
   normalizedPages: NormalizedPageRepository;
   classifications: ClassificationResultRepository;
+  semanticInterfaces: SemanticInterfaceRepository;
   designSystems: DesignSystemDiscoveryRepository;
   componentResolutions: ComponentResolutionRepository;
   destinationReadiness: DestinationReadinessRepository;
@@ -174,6 +184,7 @@ interface StageArtifacts {
   pageStructure?: PageStructureArtifact;
   normalizedPage?: NormalizedUIPage;
   classification?: UIClassificationResult;
+  semanticInterface?: SemanticInterfaceArtifact;
   catalog?: FigmaDesignSystemCatalog;
   catalogAudit?: FigmaCatalogAuditSummary;
   catalogScan?: FigmaCatalogScanResult;
@@ -200,6 +211,7 @@ export interface AnalysisWorkspaceRunResult {
   reconstructionManifest?: ReconstructionManifestArtifact;
   figmaDesignGeneration?: FigmaDesignGenerationArtifact;
   classification?: UIClassificationResult;
+  semanticInterface?: SemanticInterfaceArtifact;
   match?: ComponentMatch;
 }
 
@@ -225,6 +237,9 @@ export interface AnalysisWorkspaceData {
 }
 
 const round = (value: number, precision = 4): number => Number(value.toFixed(precision));
+
+const hashSeed = (value: string): string =>
+  createHash("sha256").update(value).digest("hex").slice(0, 16);
 
 const serializeError = (error: DomainErrorType, stageType: AnalysisRunStageType): AnalysisRunFailure => ({
   code: error.code,
@@ -375,6 +390,410 @@ ${report.executiveSummary.unknowns.map((item) => `- ${item}`).join("\n")}
 - Matching remains deterministic and may still require human review.
 - Cross-origin or inaccessible content may lead to partial capture or review-required outputs.
 `;
+};
+
+const toConfidenceLevel = (
+  value: number
+): MatchCandidateEvaluation["score"]["confidenceLevel"] =>
+  value >= 0.85 ? "HIGH" : value >= 0.65 ? "MEDIUM" : value > 0 ? "LOW" : "UNKNOWN";
+
+const toFigmaComponentCategory = (
+  role: string | undefined
+): "BUTTON" | "ICON_BUTTON" | "INPUT" | "TEXT_AREA" | "SELECT" | "CHECKBOX" | "RADIO" | "SWITCH" | "TAB" | "BADGE" | "CARD" | "TABLE" | "TABLE_HEADER" | "TABLE_ROW" | "TABLE_CELL" | "PAGINATION" | "FILTER" | "SEARCH" | "NAVIGATION" | "SIDEBAR" | "HEADER" | "MODAL" | "DRAWER" | "TOOLTIP" | "EMPTY_STATE" | "STATUS_INDICATOR" | "ICON" | "FOUNDATION" | "PRODUCT_SPECIFIC" | "UNKNOWN" => {
+  switch (role) {
+    case "BUTTON":
+      return "BUTTON";
+    case "ICON_BUTTON":
+      return "ICON_BUTTON";
+    case "SEARCH_FIELD":
+      return "SEARCH";
+    case "TEXT_FIELD":
+    case "FORM":
+    case "FORM_GROUP":
+      return "INPUT";
+    case "TEXTAREA":
+      return "TEXT_AREA";
+    case "SELECT":
+    case "DROPDOWN":
+    case "MENU":
+    case "MENU_ITEM":
+      return "SELECT";
+    case "CHECKBOX":
+      return "CHECKBOX";
+    case "RADIO":
+      return "RADIO";
+    case "SWITCH":
+      return "SWITCH";
+    case "TAB":
+    case "TABS":
+      return "TAB";
+    case "BADGE":
+    case "CHIP":
+    case "AVATAR":
+      return "BADGE";
+    case "CARD":
+    case "SECTION":
+      return "CARD";
+    case "DATA_TABLE":
+      return "TABLE";
+    case "TABLE_ROW_PATTERN":
+      return "TABLE_ROW";
+    case "TABLE_CELL_PATTERN":
+      return "TABLE_CELL";
+    case "PAGINATION":
+      return "PAGINATION";
+    case "NAVIGATION":
+    case "NAVIGATION_ITEM":
+    case "LINK":
+      return "NAVIGATION";
+    case "SIDEBAR":
+      return "SIDEBAR";
+    case "HEADER":
+      return "HEADER";
+    case "MODAL":
+      return "MODAL";
+    case "DRAWER":
+      return "DRAWER";
+    case "ICON":
+      return "ICON";
+    case "EMPTY_STATE":
+      return "EMPTY_STATE";
+    default:
+      return "UNKNOWN";
+  }
+};
+
+const buildSemanticCompatibilityMatch = (input: {
+  run: AnalysisRun;
+  classification: UIClassificationResult;
+  catalog: FigmaDesignSystemCatalog;
+  componentResolution: ComponentResolutionArtifact;
+  semanticInterface: SemanticInterfaceArtifact;
+}): ComponentMatch => {
+  const semanticById = new Map(
+    input.semanticInterface.elements.map((element) => [element.semanticElementId, element] as const)
+  );
+  const representativeByPattern = new Map<string, string>();
+  for (const pattern of input.semanticInterface.repeatedPatterns) {
+    representativeByPattern.set(pattern.patternId, pattern.representativeElementId);
+  }
+
+  const elementMatches = input.componentResolution.resolutions
+    .filter((resolution) => resolution.status !== "NOT_APPLICABLE")
+    .map((resolution) => {
+      const selectedCandidate = resolution.selectedCandidate;
+      const semantic =
+        (resolution.semanticElementId
+          ? semanticById.get(resolution.semanticElementId)
+          : undefined) ??
+        input.semanticInterface.elements.find(
+          (element) => element.primarySourceNodeId === resolution.structureNodeId
+        );
+      const productionElementId =
+        resolution.sourceCapturedNodeIds[0] ?? resolution.structureNodeId;
+      const bestCandidate = selectedCandidate
+        ? {
+            candidate: {
+              candidateId: selectedCandidate.discoveryComponentId,
+              productionElementId,
+              figmaComponentId: selectedCandidate.componentName,
+              ...(selectedCandidate.componentKey
+                ? { figmaComponentKey: selectedCandidate.componentKey }
+                : {}),
+              ...(selectedCandidate.componentSetId
+                ? { figmaComponentSetId: selectedCandidate.componentSetId }
+                : {}),
+              candidateCategory: toFigmaComponentCategory(
+                resolution.semanticRole ?? semantic?.role
+              ),
+              retrievalReasons: [
+                `Semantic role: ${resolution.semanticRole ?? resolution.structureKind}`
+              ],
+              retrievalStage: "SEMANTIC_FILTER" as const,
+              preliminaryScore: selectedCandidate.score,
+              sourceCatalogVersion: input.catalog.catalogVersion.fileVersion ?? "unknown",
+              supportedProperties: selectedCandidate.componentProperties.map(
+                (property) => property.propertyName
+              ),
+              missingProperties: [],
+              extraProperties: [],
+              compatibleOverrides: [],
+              unsupportedRequirements: []
+            },
+            status:
+              resolution.status === "RESOLVED"
+                ? resolution.confidence >= 0.92
+                  ? ("EXACT_MATCH" as const)
+                  : ("STRUCTURAL_MATCH" as const)
+                : resolution.status === "REVIEW_REQUIRED"
+                  ? ("REQUIRES_HUMAN_REVIEW" as const)
+                  : ("NO_MATCH" as const),
+            score: {
+              overall: resolution.confidence,
+              confidenceLevel: toConfidenceLevel(resolution.confidence),
+              breakdown: {
+                semanticCompatibility:
+                  selectedCandidate.scoreBreakdown.semantic,
+                structuralCompatibility:
+                  selectedCandidate.scoreBreakdown.structure,
+                behavioralCompatibility:
+                  selectedCandidate.scoreBreakdown.interaction,
+                propertyCompatibility:
+                  selectedCandidate.scoreBreakdown.propertyCompatibility,
+                variantCompatibility: 0.75,
+                visualCompatibility:
+                  selectedCandidate.scoreBreakdown.layout,
+                contextCompatibility:
+                  selectedCandidate.scoreBreakdown.content,
+                governanceCompatibility:
+                  selectedCandidate.scoreBreakdown.publicationReadiness
+              },
+              weights: {
+                semanticCompatibility: 0.3,
+                structuralCompatibility: 0.2,
+                behavioralCompatibility: 0.15,
+                propertyCompatibility: 0.1,
+                variantCompatibility: 0.05,
+                visualCompatibility: 0.1,
+                contextCompatibility: 0.05,
+                governanceCompatibility: 0.05
+              }
+            },
+            positiveEvidence: resolution.evidence.map((evidence) => ({
+              source: "SEMANTIC" as const,
+              detail: evidence.description,
+              relatedProductionElementIds: resolution.sourceCapturedNodeIds,
+              relatedFigmaComponentIds: [selectedCandidate.componentName]
+            })),
+            negativeEvidence: [],
+            contradictoryEvidence: resolution.contradictions.map((detail) => ({
+              source: "HEURISTIC" as const,
+              detail,
+              relatedProductionElementIds: resolution.sourceCapturedNodeIds,
+              relatedFigmaComponentIds: []
+            })),
+            missingEvidence: [],
+            differences: [],
+            reviewRequired: resolution.status === "REVIEW_REQUIRED"
+          }
+        : undefined;
+
+      return {
+        id: createStableId(
+          "match",
+          `${input.run.id.replace("analysis_", "")}${hashSeed(resolution.id)}`
+        ),
+        productionElementId,
+        classificationElementId:
+          input.classification.elementClassifications.find((item) =>
+            item.sourceElementIds.some((id) => resolution.sourceCapturedNodeIds.includes(id))
+          )?.id ??
+          input.classification.elementClassifications[0]?.id ??
+          createStableId("classification_result", "compatibility"),
+        sourceElementIds: resolution.sourceCapturedNodeIds,
+        status:
+          resolution.status === "RESOLVED"
+            ? resolution.confidence >= 0.92
+              ? "EXACT_MATCH"
+              : "STRUCTURAL_MATCH"
+            : resolution.status === "REVIEW_REQUIRED"
+              ? "REQUIRES_HUMAN_REVIEW"
+              : "NO_MATCH",
+        ...(bestCandidate ? { bestCandidate } : {}),
+        alternativeCandidates: [],
+        adaptationRecommendations: [],
+        traceability: {
+          captureId: input.run.captureId ?? createStableId("capture", "missing"),
+          pageUrl: input.run.productionUrl,
+          primarySourceElementId: productionElementId,
+          primarySelector: undefined,
+          sourceElementIds: resolution.sourceCapturedNodeIds,
+          contributingSources: [],
+          simplifiedSourceElementIds: [],
+          preservedRawEvidence: true
+        },
+        reviewRequired:
+          resolution.status === "REVIEW_REQUIRED" ||
+          (resolution.status === "UNRESOLVED" &&
+            semantic?.reviewPolicy !== "NO_REVIEW")
+      };
+    });
+
+  const reviewItems = new Map<string, ComponentMatch["reviewItems"][number]>();
+  const designSystemGaps = new Map<string, ComponentMatch["designSystemGaps"][number]>();
+
+  for (const resolution of input.componentResolution.resolutions) {
+    if (resolution.status === "NOT_APPLICABLE") {
+      continue;
+    }
+
+    const semantic =
+      (resolution.semanticElementId
+        ? semanticById.get(resolution.semanticElementId)
+        : undefined) ??
+      input.semanticInterface.elements.find(
+        (element) => element.primarySourceNodeId === resolution.structureNodeId
+      );
+    if (!semantic) {
+      continue;
+    }
+
+    const representativeKey =
+      resolution.repeatedPatternId &&
+      representativeByPattern.get(resolution.repeatedPatternId) !== resolution.semanticElementId
+        ? representativeByPattern.get(resolution.repeatedPatternId)
+        : resolution.semanticElementId;
+    const affectedCount =
+      resolution.repeatedPatternId
+        ? input.semanticInterface.repeatedPatterns.find(
+            (pattern) => pattern.patternId === resolution.repeatedPatternId
+          )?.itemCount ?? 1
+        : 1;
+
+    if (
+      (resolution.status === "REVIEW_REQUIRED" || resolution.status === "UNRESOLVED") &&
+      semantic.reviewPolicy !== "NO_REVIEW"
+    ) {
+      const key = `${representativeKey}:review:${resolution.semanticRole ?? resolution.structureKind}`;
+      if (!reviewItems.has(key)) {
+        reviewItems.set(
+          key,
+          {
+            reviewId: createStableId("review", hashSeed(key)),
+            productionElementIds: resolution.sourceCapturedNodeIds,
+            candidateMatches: [
+              ...(resolution.selectedCandidate?.componentName
+                ? [resolution.selectedCandidate.componentName]
+                : []),
+              ...resolution.alternatives.map((candidate) => candidate.componentName)
+            ].slice(0, 5),
+            ...(resolution.selectedCandidate?.componentName
+              ? { recommendedMatch: resolution.selectedCandidate.componentName }
+              : {}),
+            reason:
+              resolution.status === "REVIEW_REQUIRED"
+                ? `Semantic ${semantic.role.toLowerCase()} needs human confirmation.`
+                : `No suitable ${semantic.role.toLowerCase()} component was found.`,
+            evidence: resolution.evidence.map((evidence) => ({
+              source: "SEMANTIC",
+              detail: evidence.description,
+              relatedProductionElementIds: resolution.sourceCapturedNodeIds,
+              relatedFigmaComponentIds: resolution.selectedCandidate
+                ? [resolution.selectedCandidate.componentName]
+                : []
+            })),
+            impact:
+              affectedCount > 1
+                ? `This decision affects ${affectedCount} repeated semantic elements.`
+                : "This decision affects a meaningful semantic element.",
+            priority:
+              semantic.interaction.interactive || semantic.role === "DATA_TABLE"
+                ? "HIGH"
+                : "MEDIUM",
+            status: "PENDING"
+          }
+        );
+      }
+    }
+
+    if (
+      resolution.status === "UNRESOLVED" &&
+      semantic.generationPolicy === "MATCH_COMPONENT" &&
+      semantic.reviewPolicy !== "NO_REVIEW"
+    ) {
+      const key = `${resolution.semanticRole ?? resolution.structureKind}:gap`;
+      if (!designSystemGaps.has(key)) {
+        designSystemGaps.set(
+          key,
+          {
+            schemaVersion: CURRENT_SCHEMA_VERSION,
+            id: createStableId("gap", hashSeed(key)),
+            type: "MISSING_COMPONENT",
+            productionElementIds: resolution.sourceCapturedNodeIds,
+            relatedFigmaComponentIds: [],
+            description: `No eligible ${semantic.role.toLowerCase().replace(/_/g, " ")} component was available.`,
+            evidence: resolution.evidence.map((evidence) => ({
+              source: "SEMANTIC",
+              detail: evidence.description,
+              relatedProductionElementIds: resolution.sourceCapturedNodeIds,
+              relatedFigmaComponentIds: []
+            })),
+            severity:
+              semantic.interaction.interactive || semantic.role === "DATA_TABLE"
+                ? "HIGH"
+                : "MEDIUM",
+            recommendedAction: "Review the Design System capability or continue with a safe fallback.",
+            governanceImpact: "MEDIUM",
+            reviewRequired: true
+          }
+        );
+      }
+    }
+  }
+
+  const meaningfulMatches = elementMatches.filter((item) => item.status !== "NO_MATCH").length;
+  const exactMatches = elementMatches.filter((item) => item.status === "EXACT_MATCH").length;
+  const structuralMatches = elementMatches.filter((item) => item.status === "STRUCTURAL_MATCH").length;
+  const partialMatches = elementMatches.filter((item) => item.status === "PARTIAL_MATCH").length;
+  const nearMatches = elementMatches.filter((item) => item.status === "NEAR_MATCH").length;
+  const noMatches = elementMatches.filter((item) => item.status === "NO_MATCH").length;
+
+  return ComponentMatchSchema.parse({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    id: createStableId("match", input.run.id.replace("analysis_", "")),
+    matchingId: createStableId("match", input.run.id.replace("analysis_", "")),
+    classificationId: input.classification.id,
+    normalizationId: input.run.normalizationId ?? input.classification.normalizationId,
+    captureId: input.run.captureId ?? input.classification.captureId,
+    figmaCatalogId: input.catalog.id,
+    figmaCatalogVersion: input.catalog.catalogVersion.fileVersion ?? "unknown",
+    projectId: input.run.projectId,
+    productId: input.run.productId,
+    elementMatches,
+    compoundMatches: [],
+    patternMatches: [],
+    designSystemGaps: Array.from(designSystemGaps.values()),
+    legacyFindings: [],
+    reviewItems: Array.from(reviewItems.values()),
+    overrides: [],
+    statistics: {
+      totalClassifiedProductionElements: input.classification.elementClassifications.length,
+      matchableElements: elementMatches.length,
+      exactMatches,
+      structuralMatches,
+      partialMatches,
+      nearMatches,
+      noMatches,
+      legacyProductionPatterns: 0,
+      reviewRequiredElements: Array.from(reviewItems.values()).length,
+      existingComponentReuseRate:
+        elementMatches.length > 0 ? round(meaningfulMatches / elementMatches.length) : 0,
+      existingComponentAdaptationRate: 0,
+      composedComponentRate: 0,
+      candidateComponentRate:
+        elementMatches.length > 0 ? round(meaningfulMatches / elementMatches.length) : 0,
+      unresolvedRate: elementMatches.length > 0 ? round(noMatches / elementMatches.length) : 0,
+      highConfidenceMatches: elementMatches.filter(
+        (item) => item.bestCandidate?.score.confidenceLevel === "HIGH"
+      ).length,
+      mediumConfidenceMatches: elementMatches.filter(
+        (item) => item.bestCandidate?.score.confidenceLevel === "MEDIUM"
+      ).length,
+      lowConfidenceMatches: elementMatches.filter(
+        (item) => item.bestCandidate?.score.confidenceLevel === "LOW"
+      ).length,
+      unknownConfidenceMatches: elementMatches.filter(
+        (item) => item.bestCandidate?.score.confidenceLevel === "UNKNOWN"
+      ).length
+    },
+    warnings: [],
+    matchingRuleSetVersion: "semantic-compatibility-v1",
+    matchingRulesUsed: ["semantic-compatibility-v1"],
+    matchingEngineVersion: "semantic-compatibility-v1",
+    classificationRuleSetVersion: input.classification.ruleSetVersion,
+    createdAt: new Date().toISOString(),
+    status: "COMPLETED"
+  });
 };
 
 export class AnalysisWorkspaceService {
@@ -544,6 +963,11 @@ export class AnalysisWorkspaceService {
       (run.classificationId
         ? await this.persistence.classifications.getById(run.classificationId)
         : undefined);
+    const semanticInterface =
+      artifacts.semanticInterface ??
+      (run.semanticInterfaceId
+        ? await this.persistence.semanticInterfaces.getById(run.semanticInterfaceId)
+        : undefined);
     const designSystem =
       artifacts.designSystem ??
       (run.designSystemId
@@ -609,6 +1033,7 @@ export class AnalysisWorkspaceService {
       ...(reconstructionManifest ? { reconstructionManifest } : {}),
       ...(figmaDesignGeneration ? { figmaDesignGeneration } : {}),
       ...(classification ? { classification } : {}),
+      ...(semanticInterface ? { semanticInterface } : {}),
       ...(match ? { match } : {})
     });
   }
@@ -1120,6 +1545,12 @@ export class AnalysisWorkspaceService {
         return this.executeCapture(run, artifacts);
       case "PAGE_STRUCTURE_UNDERSTANDING":
         return this.executePageStructure(run, artifacts);
+      case "UI_NORMALIZATION":
+        return this.executeNormalization(run, artifacts);
+      case "UI_CLASSIFICATION":
+        return this.executeClassification(run, artifacts);
+      case "SEMANTIC_INTERFACE_GROUPING":
+        return this.executeSemanticInterface(run, artifacts);
       case "DESIGN_SYSTEM_DISCOVERY":
         return this.executeDesignSystemDiscovery(run, artifacts);
       case "COMPONENT_INSTANCE_RESOLUTION":
@@ -1130,10 +1561,6 @@ export class AnalysisWorkspaceService {
         return this.executeReconstructionManifest(run, artifacts);
       case "FIGMA_DESIGN_GENERATION":
         return this.executeGenerationPlaceholder(run);
-      case "UI_NORMALIZATION":
-        return this.executeNormalization(run, artifacts);
-      case "UI_CLASSIFICATION":
-        return this.executeClassification(run, artifacts);
       case "FIGMA_CATALOG_LOADING":
         return this.executeCatalogLoading(run, artifacts);
       case "COMPONENT_MATCHING":
@@ -1375,6 +1802,83 @@ export class AnalysisWorkspaceService {
     });
   }
 
+  private async executeSemanticInterface(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<
+    Result<
+      {
+        status: AnalysisRunStage["status"];
+        outputReferences: string[];
+        warnings: string[];
+        retryable: boolean;
+      },
+      DomainErrorType
+    >
+  > {
+    const capture =
+      artifacts.capture ??
+      (run.captureId ? await this.persistence.captures.getById(run.captureId) : undefined);
+    const pageStructure =
+      artifacts.pageStructure ??
+      (run.structureId
+        ? await this.persistence.pageStructures.getById(run.structureId)
+        : undefined);
+    const classification =
+      artifacts.classification ??
+      (run.classificationId
+        ? await this.persistence.classifications.getById(run.classificationId)
+        : undefined);
+
+    if (!capture || !pageStructure || !classification) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message:
+            "Semantic grouping requires capture, page structure, and classification artifacts."
+        })
+      );
+    }
+
+    const artifact = SemanticInterfaceArtifactSchema.parse(
+      buildSemanticInterfaceArtifact({
+        runId: run.id,
+        capture,
+        pageStructure,
+        classification
+      })
+    );
+
+    artifacts.semanticInterface = artifact;
+    await this.persistence.semanticInterfaces.save(artifact);
+    await this.updateRun(run, {
+      semanticInterfaceId: artifact.id,
+      artifactReferences: [
+        ...run.artifactReferences,
+        {
+          id: createStableId(
+            "asset",
+            artifact.id.replace("semantic_interface_", "semanticinterfaceartifact")
+          ),
+          artifactType: "SEMANTIC_INTERFACE_ARTIFACT",
+          referenceId: artifact.id,
+          label: "Semantic interface artifact",
+          contentType: "application/json",
+          createdAt: artifact.createdAt
+        }
+      ]
+    });
+
+    return ok({
+      status: "COMPLETED",
+      outputReferences: [artifact.id],
+      warnings: artifact.diagnostics
+        .filter((diagnostic) => diagnostic.severity !== "INFO")
+        .map((diagnostic) => diagnostic.code),
+      retryable: false
+    });
+  }
+
   private async executeDesignSystemDiscovery(
     run: AnalysisRun,
     artifacts: StageArtifacts
@@ -1432,18 +1936,23 @@ export class AnalysisWorkspaceService {
       (run.structureId
         ? await this.persistence.pageStructures.getById(run.structureId)
         : undefined);
+    const semanticInterface =
+      artifacts.semanticInterface ??
+      (run.semanticInterfaceId
+        ? await this.persistence.semanticInterfaces.getById(run.semanticInterfaceId)
+        : undefined);
     const designSystem =
       artifacts.designSystem ??
       (run.designSystemId
         ? await this.persistence.designSystems.getById(run.designSystemId)
         : undefined);
 
-    if (!pageStructure || !designSystem) {
+    if (!pageStructure || !semanticInterface || !designSystem) {
       return err(
         new DomainError({
           code: "MATCHING_ERROR",
           message:
-            "Component instance resolution requires both the page structure and design-system discovery artifacts."
+            "Component instance resolution requires page structure, semantic interface, and design-system discovery artifacts."
         })
       );
     }
@@ -1451,6 +1960,7 @@ export class AnalysisWorkspaceService {
     const result = await this.dependencies.componentResolver.resolve({
       runId: run.id,
       pageStructure,
+      semanticInterface,
       designSystem
     });
     if (!result.ok) {
@@ -1691,6 +2201,11 @@ export class AnalysisWorkspaceService {
       (run.structureId
         ? await this.persistence.pageStructures.getById(run.structureId)
         : undefined);
+    const semanticInterface =
+      artifacts.semanticInterface ??
+      (run.semanticInterfaceId
+        ? await this.persistence.semanticInterfaces.getById(run.semanticInterfaceId)
+        : undefined);
     const componentResolution =
       artifacts.componentResolution ??
       (run.componentResolutionId
@@ -1706,12 +2221,17 @@ export class AnalysisWorkspaceService {
           )
         : undefined);
 
-    if (!pageStructure || !componentResolution || !destinationReadiness) {
+    if (
+      !pageStructure ||
+      !semanticInterface ||
+      !componentResolution ||
+      !destinationReadiness
+    ) {
       return err(
         new DomainError({
           code: "VALIDATION_ERROR",
           message:
-            "Reconstruction manifest requires the page structure, component resolution, and destination readiness artifacts."
+            "Reconstruction manifest requires page structure, semantic interface, component resolution, and destination readiness artifacts."
         })
       );
     }
@@ -1719,6 +2239,7 @@ export class AnalysisWorkspaceService {
     const result = await this.dependencies.reconstructionManifestBuilder.build({
       runId: run.id,
       pageStructure,
+      semanticInterface,
       componentResolution,
       destinationReadiness
     });
@@ -1843,14 +2364,32 @@ export class AnalysisWorkspaceService {
     const classification =
       artifacts.classification ??
       (run.classificationId ? await this.persistence.classifications.getById(run.classificationId) : undefined);
+    const semanticInterface =
+      artifacts.semanticInterface ??
+      (run.semanticInterfaceId
+        ? await this.persistence.semanticInterfaces.getById(run.semanticInterfaceId)
+        : undefined);
+    const componentResolution =
+      artifacts.componentResolution ??
+      (run.componentResolutionId
+        ? await this.persistence.componentResolutions.getById(run.componentResolutionId)
+        : undefined);
     const catalog =
       artifacts.catalog ?? (run.catalogId ? await this.persistence.catalogs.getById(run.catalogId) : undefined);
 
-    if (!classification || !catalog || !run.normalizationId || !run.captureId) {
+    if (
+      !classification ||
+      !semanticInterface ||
+      !componentResolution ||
+      !catalog ||
+      !run.normalizationId ||
+      !run.captureId
+    ) {
       return err(
         new DomainError({
           code: "MATCHING_ERROR",
-          message: "Component matching requires classification, catalog, capture, and normalization results."
+          message:
+            "Component matching requires classification, semantic interface, component resolution, catalog, capture, and normalization results."
         })
       );
     }
@@ -1886,22 +2425,24 @@ export class AnalysisWorkspaceService {
       forceRefresh: run.matchingConfiguration.forceCatalogRefresh
     });
 
-    const result = await this.dependencies.matchingService.match(matchRequest, classification, catalog);
-    if (!result.ok) {
-      return result;
-    }
-
-    artifacts.match = result.value;
+    const match = buildSemanticCompatibilityMatch({
+      run,
+      classification,
+      catalog,
+      componentResolution,
+      semanticInterface
+    });
+    artifacts.match = match;
     await this.persistence.matches.saveRequest(matchRequest);
-    await this.persistence.matches.save(result.value);
+    await this.persistence.matches.save(match);
     await this.updateRun(run, {
-      matchId: result.value.id
+      matchId: match.id
     });
 
     return ok({
-      status: result.value.status === "PARTIALLY_COMPLETED" ? "PARTIALLY_COMPLETED" : "COMPLETED",
-      outputReferences: [result.value.id],
-      warnings: result.value.warnings,
+      status: match.reviewItems.length > 0 ? "PARTIALLY_COMPLETED" : "COMPLETED",
+      outputReferences: [match.id],
+      warnings: match.warnings,
       retryable: false
     });
   }
@@ -2585,6 +3126,7 @@ export const createFixtureAnalysisWorkspace = (
     pageStructures: new InMemoryPageStructureRepository(),
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
+    semanticInterfaces: new InMemorySemanticInterfaceRepository(),
     designSystems: new InMemoryDesignSystemDiscoveryRepository(),
     componentResolutions: new InMemoryComponentResolutionRepository(),
     destinationReadiness: new InMemoryDestinationReadinessRepository(),
@@ -2656,6 +3198,7 @@ export const createRealAnalysisWorkspace = (
     pageStructures: new InMemoryPageStructureRepository(),
     normalizedPages: new InMemoryNormalizedPageRepository(),
     classifications: new InMemoryClassificationResultRepository(),
+    semanticInterfaces: new InMemorySemanticInterfaceRepository(),
     designSystems: new InMemoryDesignSystemDiscoveryRepository(),
     componentResolutions: new InMemoryComponentResolutionRepository(),
     destinationReadiness: new InMemoryDestinationReadinessRepository(),

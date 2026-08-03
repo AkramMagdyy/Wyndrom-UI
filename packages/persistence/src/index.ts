@@ -9,6 +9,7 @@ import {
   type ComponentResolutionArtifact,
   type DestinationReadinessArtifact,
   type DesignSystemDiscoveryArtifact,
+  type SemanticInterfaceArtifact,
   type FigmaDesignGenerationArtifact,
   type ReconstructionManifestArtifact,
   type MatchOverride,
@@ -118,6 +119,12 @@ export interface DesignSystemDiscoveryRepository {
   save(artifact: DesignSystemDiscoveryArtifact): Promise<void>;
   getById(id: string): Promise<DesignSystemDiscoveryArtifact | undefined>;
   getByRunId(runId: string): Promise<DesignSystemDiscoveryArtifact | undefined>;
+}
+
+export interface SemanticInterfaceRepository {
+  save(artifact: SemanticInterfaceArtifact): Promise<void>;
+  getById(id: string): Promise<SemanticInterfaceArtifact | undefined>;
+  getByRunId(runId: string): Promise<SemanticInterfaceArtifact | undefined>;
 }
 
 export interface ComponentResolutionRepository {
@@ -614,6 +621,29 @@ export class InMemoryDesignSystemDiscoveryRepository
   public async getByRunId(
     runId: string
   ): Promise<DesignSystemDiscoveryArtifact | undefined> {
+    const all = await this.store.list();
+    return all.find((artifact) => artifact.runId === runId);
+  }
+}
+
+export class InMemorySemanticInterfaceRepository
+  implements SemanticInterfaceRepository
+{
+  private readonly store = new InMemoryStore<SemanticInterfaceArtifact>();
+
+  public async save(artifact: SemanticInterfaceArtifact): Promise<void> {
+    await this.store.save(artifact);
+  }
+
+  public async getById(
+    id: string
+  ): Promise<SemanticInterfaceArtifact | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByRunId(
+    runId: string
+  ): Promise<SemanticInterfaceArtifact | undefined> {
     const all = await this.store.list();
     return all.find((artifact) => artifact.runId === runId);
   }

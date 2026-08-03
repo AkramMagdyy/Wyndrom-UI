@@ -40,6 +40,8 @@ const ENTITY_PREFIXES = [
   "audit",
   "decision",
   "design_system",
+  "semantic_interface",
+  "semantic_element",
   "component_resolution",
   "destination_readiness",
   "reconstruction_manifest",

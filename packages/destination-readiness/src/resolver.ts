@@ -233,12 +233,40 @@ export class DeterministicDestinationReadinessService
 
       if (resolution.status === "NOT_APPLICABLE") {
         destinationStatus = "NOT_APPLICABLE";
+        if (
+          resolution.generationPolicy === "CREATE_EDITABLE_FRAME" ||
+          resolution.generationPolicy === "CREATE_TEXT" ||
+          resolution.generationPolicy === "CREATE_PRIMITIVE"
+        ) {
+          warnings.push(
+            "Semantic fallback is generation-safe without a linked component."
+          );
+        }
       } else if (resolution.status === "UNRESOLVED") {
-        destinationStatus = "BLOCKED_RESOLUTION_UNRESOLVED";
-        blockingReasons.push("Phase 4 resolution is unresolved.");
+        if (
+          resolution.generationPolicy === "CREATE_EDITABLE_FRAME" ||
+          resolution.generationPolicy === "CREATE_TEXT" ||
+          resolution.generationPolicy === "CREATE_PRIMITIVE"
+        ) {
+          destinationStatus = "NOT_APPLICABLE";
+          warnings.push(
+            "Semantic fallback avoids blocking destination readiness."
+          );
+        } else {
+          destinationStatus = "BLOCKED_RESOLUTION_UNRESOLVED";
+          blockingReasons.push("Phase 4 resolution is unresolved.");
+        }
       } else if (resolution.status === "REVIEW_REQUIRED") {
-        destinationStatus = "REVIEW_REQUIRED";
-        warnings.push("Phase 4 resolution still requires review.");
+        if (
+          resolution.reviewPolicy === "NO_REVIEW" &&
+          resolution.generationPolicy !== "MATCH_COMPONENT"
+        ) {
+          destinationStatus = "NOT_APPLICABLE";
+          warnings.push("Semantic fallback avoids human review for this element.");
+        } else {
+          destinationStatus = "REVIEW_REQUIRED";
+          warnings.push("Phase 4 resolution still requires review.");
+        }
       } else if (publicationStatus === "LOCAL_ONLY") {
         destinationStatus = "BLOCKED_LOCAL_ONLY";
         blockingReasons.push("Selected component is local-only and cannot be used cross-file.");
@@ -261,6 +289,10 @@ export class DeterministicDestinationReadinessService
       return {
         resolutionId: resolution.id,
         structureNodeId: resolution.structureNodeId,
+        ...(resolution.semanticElementId
+          ? { semanticElementId: resolution.semanticElementId }
+          : {}),
+        ...(resolution.semanticRole ? { semanticRole: resolution.semanticRole } : {}),
         ...(candidate?.componentName
           ? { componentName: candidate.componentName }
           : {}),

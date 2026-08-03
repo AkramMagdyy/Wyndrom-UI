@@ -3,6 +3,7 @@ import {
   type ComponentResolutionArtifact,
   type DestinationReadinessArtifact,
   type PageStructureArtifact,
+  type SemanticInterfaceArtifact,
   type ReconstructionManifestDiagnostic,
   type ReconstructionManifestNode,
   type ReconstructionManifestNodeRecord,
@@ -19,14 +20,16 @@ export interface TreeBuildResult {
 export const buildManifestTree = (
   runId: string,
   pageStructure: PageStructureArtifact,
+  semanticInterface: SemanticInterfaceArtifact,
   componentResolution: ComponentResolutionArtifact,
   destinationReadiness: DestinationReadinessArtifact,
   options: ReconstructionManifestOptions,
   plannerVersion: string,
   diagnostics: ReconstructionManifestDiagnostic[]
 ): TreeBuildResult => {
-  const nodesById = new Map(
-    pageStructure.flatNodes.map((node) => [node.id, node] as const)
+  const nodesById = new Map(pageStructure.flatNodes.map((node) => [node.id, node] as const));
+  const semanticById = new Map(
+    semanticInterface.elements.map((element) => [element.semanticElementId, element] as const)
   );
   const { resolutionsByStructureId, eligibilityByResolutionId } = buildResolutionMaps(
     componentResolution,
@@ -35,18 +38,21 @@ export const buildManifestTree = (
   const flatNodes: ReconstructionManifestNodeRecord[] = [];
 
   const visit = (
-    structureNodeId: string,
+    semanticElementId: string,
     parentManifestId: string | null,
     parentResolutionId: string | null,
     depth: number,
     order: number
   ): ReconstructionManifestNode => {
-    const structureNode = nodesById.get(structureNodeId);
-    if (!structureNode) {
-      throw new Error(`Missing structure node ${structureNodeId}`);
+    const semanticElement = semanticById.get(semanticElementId);
+    if (!semanticElement) {
+      throw new Error(`Missing semantic element ${semanticElementId}`);
     }
+    const structureNode =
+      nodesById.get(semanticElement.primarySourceNodeId) ??
+      pageStructure.root;
 
-    const resolution = resolutionsByStructureId.get(structureNodeId);
+    const resolution = resolutionsByStructureId.get(semanticElement.primarySourceNodeId);
     const eligibility = resolution
       ? eligibilityByResolutionId.get(resolution.id)
       : undefined;
@@ -56,7 +62,13 @@ export const buildManifestTree = (
     const planned = planNode(
       {
         runId,
-        node: structureNode,
+        node: {
+          ...structureNode,
+          id: semanticElement.primarySourceNodeId,
+          sourceNodeIds: semanticElement.sourceNodeIds,
+          name: semanticElement.label ?? structureNode.name,
+          geometry: semanticElement.geometry ?? structureNode.geometry
+        },
         parentManifestId,
         order,
         plannerVersion,
@@ -86,7 +98,7 @@ export const buildManifestTree = (
       };
     }
 
-    const children = structureNode.childIds.map((childId, index) =>
+    const children = semanticElement.childSemanticElementIds.map((childId, index) =>
       visit(childId, planned.record.id, resolution?.id ?? null, depth + 1, index)
     );
     const childIds = children.map((child) => child.id);
@@ -102,9 +114,21 @@ export const buildManifestTree = (
     };
   };
 
-  const rootChildren = pageStructure.root.childIds.map((childId, index) =>
-    visit(childId, null, null, 1, index)
-  );
+  const rootSemanticElement = semanticById.get(semanticInterface.rootSemanticElementId);
+  const rootChildren =
+    rootSemanticElement?.childSemanticElementIds.map((childId, index) =>
+      visit(childId, null, null, 1, index)
+    ) ?? [];
+  const rootGeometry =
+    rootSemanticElement?.geometry ?? pageStructure.root.geometry;
+  const rootLayoutMode =
+    pageStructure.root.layout.mode === "HORIZONTAL"
+      ? "HORIZONTAL"
+      : pageStructure.root.layout.mode === "VERTICAL"
+        ? "VERTICAL"
+        : "FREE";
+  const rootName =
+    rootSemanticElement?.label ?? pageStructure.root.name;
   const rootRecord: ReconstructionManifestNodeRecord = {
     id: createStableId(
       "reconstruction_manifest_node",
@@ -112,26 +136,21 @@ export const buildManifestTree = (
     ),
     parentId: null,
     childIds: rootChildren.map((child) => child.id),
-    sourceStructureNodeIds: [pageStructure.root.id],
+    sourceStructureNodeIds: [rootSemanticElement?.primarySourceNodeId ?? pageStructure.root.id],
     sourceResolutionIds: [],
     kind: "ROOT_FRAME",
-    name: pageStructure.root.name,
+    name: rootName,
     creationStrategy: "CREATE_PRIMITIVE",
     geometry: {
-      x: pageStructure.root.geometry.x,
-      y: pageStructure.root.geometry.y,
-      width: pageStructure.root.geometry.width,
-      height: pageStructure.root.geometry.height,
+      x: rootGeometry.x,
+      y: rootGeometry.y,
+      width: rootGeometry.width,
+      height: rootGeometry.height,
       widthBehavior: "FIXED",
       heightBehavior: "FIXED"
     },
     layout: {
-      mode:
-        pageStructure.root.layout.mode === "HORIZONTAL"
-          ? "HORIZONTAL"
-          : pageStructure.root.layout.mode === "VERTICAL"
-            ? "VERTICAL"
-            : "FREE",
+      mode: rootLayoutMode,
       primaryAxisSizing: "FIXED",
       counterAxisSizing: "FIXED",
       ...(pageStructure.root.layout.gap ? { gap: pageStructure.root.layout.gap } : {}),

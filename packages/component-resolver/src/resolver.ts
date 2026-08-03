@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 
 import {
   CURRENT_SCHEMA_VERSION,
-  ComponentResolutionArtifactSchema,
   ComponentResolverOptionsSchema,
   createStableId,
   type ComponentResolutionArtifact,
@@ -13,8 +12,12 @@ import {
   type DesignSystemComponentSetRecord,
   type DesignSystemDiscoveryArtifact,
   type PageStructureArtifact,
+  type PageStructureKind,
   type PageStructureNodeRecord,
   type ResolvedComponentCandidate,
+  type SemanticCoverageRecord,
+  type SemanticInterfaceArtifact,
+  type SemanticInterfaceElement,
   type UnresolvedStructureRecord
 } from "@wyndrom/shared-types";
 
@@ -30,43 +33,40 @@ import { resolveVariantComponent } from "./variant-resolution.js";
 export interface ResolveComponentsInput {
   runId: string;
   pageStructure: PageStructureArtifact;
+  semanticInterface: SemanticInterfaceArtifact;
   designSystem: DesignSystemDiscoveryArtifact;
   options?: Partial<ComponentResolverOptions>;
 }
 
-const RESOLVER_VERSION = "1.0.0";
+const RESOLVER_VERSION = "2.0.0";
 
-const ELIGIBLE_KINDS = new Set([
-  "HEADER",
-  "NAVIGATION",
-  "SIDEBAR",
-  "SECTION",
-  "FORM",
-  "FIELD_GROUP",
-  "INPUT",
+const MATCHABLE_ROLES = new Set([
+  "SEARCH_FIELD",
+  "TEXT_FIELD",
   "TEXTAREA",
   "SELECT",
   "CHECKBOX",
   "RADIO",
+  "SWITCH",
   "BUTTON",
-  "CARD",
-  "TABLE",
-  "TABLE_ROW",
-  "LIST_ITEM",
-  "REPEATED_GROUP",
-  "MODAL"
-]);
-
-const COMPOSITE_KINDS = new Set([
+  "ICON_BUTTON",
+  "LINK",
+  "TABS",
+  "TAB",
+  "PAGINATION",
+  "DROPDOWN",
+  "MENU",
+  "MENU_ITEM",
+  "AVATAR",
+  "BADGE",
+  "CHIP",
   "FORM",
-  "FIELD_GROUP",
+  "FORM_GROUP",
+  "NAVIGATION",
+  "NAVIGATION_ITEM",
+  "SIDEBAR",
   "CARD",
-  "SECTION",
-  "TABLE",
-  "TABLE_ROW",
-  "LIST_ITEM",
-  "REPEATED_GROUP",
-  "MODAL"
+  "DATA_TABLE"
 ]);
 
 const round = (value: number): number => Number(value.toFixed(4));
@@ -74,25 +74,91 @@ const round = (value: number): number => Number(value.toFixed(4));
 const hashString = (value: string): string =>
   createHash("sha256").update(value).digest("hex").slice(0, 16);
 
-const getNodeDepth = (nodeId: string, nodesById: Map<string, PageStructureNodeRecord>): number => {
-  let depth = 0;
-  let current = nodesById.get(nodeId);
-
-  while (current?.parentId) {
-    depth += 1;
-    current = nodesById.get(current.parentId);
+const roleToKind = (role: string): PageStructureKind => {
+  switch (role) {
+    case "HEADER":
+      return "HEADER";
+    case "SIDEBAR":
+      return "SIDEBAR";
+    case "NAVIGATION":
+      return "NAVIGATION";
+    case "NAVIGATION_ITEM":
+    case "MENU_ITEM":
+    case "TAB":
+      return "LIST_ITEM";
+    case "FORM":
+      return "FORM";
+    case "FORM_GROUP":
+      return "FIELD_GROUP";
+    case "SEARCH_FIELD":
+    case "TEXT_FIELD":
+      return "INPUT";
+    case "TEXTAREA":
+      return "TEXTAREA";
+    case "SELECT":
+    case "DROPDOWN":
+      return "SELECT";
+    case "CHECKBOX":
+      return "CHECKBOX";
+    case "RADIO":
+      return "RADIO";
+    case "BUTTON":
+    case "ICON_BUTTON":
+      return "BUTTON";
+    case "LINK":
+      return "LINK";
+    case "CARD":
+      return "CARD";
+    case "DATA_TABLE":
+      return "TABLE";
+    case "PAGINATION":
+      return "REPEATED_GROUP";
+    case "MODAL":
+    case "DRAWER":
+      return "MODAL";
+    case "IMAGE":
+      return "IMAGE";
+    case "ICON":
+      return "ICON";
+    case "HEADING":
+    case "TEXT":
+      return "TEXT";
+    case "SECTION":
+      return "SECTION";
+    default:
+      return "UNKNOWN";
   }
-
-  return depth;
 };
 
-const getChildNodes = (
-  node: PageStructureNodeRecord,
-  nodesById: Map<string, PageStructureNodeRecord>
-): PageStructureNodeRecord[] =>
-  node.childIds
-    .map((childId) => nodesById.get(childId))
-    .filter((child): child is PageStructureNodeRecord => Boolean(child));
+const toPseudoNode = (
+  element: SemanticInterfaceElement,
+  pageStructureNode: PageStructureNodeRecord | undefined
+): PageStructureNodeRecord => ({
+  id: element.primarySourceNodeId,
+  parentId: pageStructureNode?.parentId ?? null,
+  childIds: pageStructureNode?.childIds ?? [],
+  sourceNodeIds: element.sourceNodeIds,
+  kind: pageStructureNode?.kind ?? roleToKind(element.role),
+  name: element.label ?? element.textSummary ?? element.role,
+  confidence: element.confidence,
+  geometry:
+    element.geometry ??
+    pageStructureNode?.geometry ?? {
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0
+    },
+  layout:
+    pageStructureNode?.layout ?? {
+      mode: "FREE",
+      sizing: {
+        width: "FIXED",
+        height: "FIXED"
+      }
+    },
+  evidence: pageStructureNode?.evidence ?? []
+});
 
 const toCandidate = (input: {
   node: PageStructureNodeRecord;
@@ -127,48 +193,6 @@ const toCandidate = (input: {
     component: variant.component,
     componentSet: input.componentSet
   });
-  const evidence = [
-    createEvidence(
-      "SEMANTIC_KIND",
-      scoring.breakdown.semantic,
-      `Semantic compatibility score: ${scoring.breakdown.semantic}.`
-    ),
-    createEvidence(
-      "LAYOUT_COMPATIBILITY",
-      scoring.breakdown.layout,
-      `Layout compatibility score: ${scoring.breakdown.layout}.`
-    ),
-    createEvidence(
-      "PUBLICATION_STATUS",
-      scoring.breakdown.publicationReadiness,
-      `Publication readiness score: ${scoring.breakdown.publicationReadiness}.`
-    ),
-    ...(textAssignments.length > 0
-      ? [
-          createEvidence(
-            "TEXT_SLOT_COMPATIBILITY",
-            0.82,
-            `${textAssignments.length} text assignment${textAssignments.length === 1 ? "" : "s"} were resolved.`
-          )
-        ]
-      : []),
-    ...(propertyResolution.componentProperties.length > 0
-      ? [
-          createEvidence(
-            "PROPERTY_COMPATIBILITY",
-            0.78,
-            `${propertyResolution.componentProperties.length} component propert${propertyResolution.componentProperties.length === 1 ? "y was" : "ies were"} assigned.`
-          )
-        ]
-      : []),
-    ...scoring.contradictions.map((detail) =>
-      createEvidence(
-        "CONTRADICTION",
-        1,
-        `Conflicting semantic signal: ${detail}.`
-      )
-    )
-  ];
 
   return {
     candidate: {
@@ -188,7 +212,23 @@ const toCandidate = (input: {
       instanceSwapAssignments: propertyResolution.instanceSwapAssignments,
       score: scoring.breakdown.final,
       scoreBreakdown: scoring.breakdown,
-      evidence: evidence.slice(0, 10),
+      evidence: [
+        createEvidence(
+          "SEMANTIC_KIND",
+          scoring.breakdown.semantic,
+          `Semantic compatibility score: ${scoring.breakdown.semantic}.`
+        ),
+        createEvidence(
+          "LAYOUT_COMPATIBILITY",
+          scoring.breakdown.layout,
+          `Layout compatibility score: ${scoring.breakdown.layout}.`
+        ),
+        createEvidence(
+          "PUBLICATION_STATUS",
+          scoring.breakdown.publicationReadiness,
+          `Publication readiness score: ${scoring.breakdown.publicationReadiness}.`
+        )
+      ],
       ...(scoring.contradictions[0]
         ? { mainMismatchReason: `Contradiction: ${scoring.contradictions[0]}.` }
         : {}),
@@ -202,19 +242,59 @@ const toCandidate = (input: {
   };
 };
 
-const summarize = (records: ComponentResolutionRecord[], truncated: boolean) => {
+const createStructuralFallbackRecord = (input: {
+  element: SemanticInterfaceElement;
+  structureNode: PageStructureNodeRecord | undefined;
+  reason: string;
+}): ComponentResolutionRecord => ({
+  id: createStableId(
+    "component_resolution",
+    hashString(`${input.element.semanticElementId}:${input.reason}`)
+  ),
+  structureNodeId: input.structureNode?.id ?? input.element.primarySourceNodeId,
+  structureKind: input.structureNode?.kind ?? roleToKind(input.element.role),
+  structureName:
+    input.structureNode?.name ?? input.element.label ?? input.element.role,
+  sourceCapturedNodeIds: input.element.sourceNodeIds,
+  semanticElementId: input.element.semanticElementId,
+  semanticRole: input.element.role,
+  ...(input.element.repeatedPatternId
+    ? { repeatedPatternId: input.element.repeatedPatternId }
+    : {}),
+  ...(input.element.parentSemanticElementId
+    ? { parentSemanticElementId: input.element.parentSemanticElementId }
+    : {}),
+  ...(input.element.label ? { semanticLabel: input.element.label } : {}),
+  generationPolicy: input.element.generationPolicy,
+  reviewPolicy: input.element.reviewPolicy,
+  status: "NOT_APPLICABLE",
+  alternatives: [],
+  confidence: input.element.confidence,
+  evidence: [
+    createEvidence(
+      "STRUCTURE_SIGNATURE",
+      0.82,
+      input.reason
+    )
+  ],
+  contradictions: [],
+  warnings: [],
+  coverage: {
+    coveredStructureNodeIds: [input.structureNode?.id ?? input.element.primarySourceNodeId],
+    unrepresentedStructureNodeIds: []
+  }
+});
+
+const summarize = (
+  records: ComponentResolutionRecord[],
+  truncated: boolean
+): ComponentResolutionArtifact["summary"] => {
   const eligible = records.filter((record) => record.status !== "NOT_APPLICABLE");
   const selectedCandidates = eligible
     .map((record) => record.selectedCandidate)
     .filter((candidate): candidate is NonNullable<ComponentResolutionRecord["selectedCandidate"]> =>
       Boolean(candidate)
     );
-  const averageConfidence =
-    eligible.length > 0
-      ? round(
-          eligible.reduce((total, record) => total + record.confidence, 0) / eligible.length
-        )
-      : 0;
 
   return {
     eligibleStructureNodes: eligible.length,
@@ -233,7 +313,9 @@ const summarize = (records: ComponentResolutionRecord[], truncated: boolean) => 
     crossFileEligible: selectedCandidates.filter(
       (candidate) => candidate.crossFileInstanceEligible
     ).length,
-    componentFamiliesUsed: new Set(selectedCandidates.map((candidate) => normalizeName(candidate.componentName))).size,
+    componentFamiliesUsed: new Set(
+      selectedCandidates.map((candidate) => normalizeName(candidate.componentName))
+    ).size,
     componentSetsUsed: new Set(
       selectedCandidates
         .map((candidate) => candidate.componentSetId)
@@ -250,7 +332,8 @@ const summarize = (records: ComponentResolutionRecord[], truncated: boolean) => 
     booleanAssignments: selectedCandidates.reduce(
       (total, candidate) =>
         total +
-        candidate.componentProperties.filter((property) => property.propertyType === "BOOLEAN").length,
+        candidate.componentProperties.filter((property) => property.propertyType === "BOOLEAN")
+          .length,
       0
     ),
     instanceSwapAssignments: selectedCandidates.reduce(
@@ -264,7 +347,13 @@ const summarize = (records: ComponentResolutionRecord[], truncated: boolean) => 
       (total, record) => total + record.coverage.coveredStructureNodeIds.length,
       0
     ),
-    averageConfidence,
+    averageConfidence:
+      eligible.length > 0
+        ? round(
+            eligible.reduce((total, record) => total + record.confidence, 0) /
+              eligible.length
+          )
+        : 0,
     highConfidence: eligible.filter((record) => record.confidence >= 0.85).length,
     mediumConfidence: eligible.filter(
       (record) => record.confidence >= 0.65 && record.confidence < 0.85
@@ -274,68 +363,31 @@ const summarize = (records: ComponentResolutionRecord[], truncated: boolean) => 
   };
 };
 
-const deriveUnresolvedReason = (record: ComponentResolutionRecord): UnresolvedStructureRecord["reason"] => {
-  if (record.selectedCandidate?.publicationStatus === "LOCAL_ONLY") {
-    return "NO_PUBLISHED_COMPONENT";
-  }
-
-  if (record.contradictions.length > 0) {
-    return "CONFLICTING_CANDIDATES";
-  }
-
-  if (record.warnings.some((warning) => warning.toLowerCase().includes("variant"))) {
-    return "VARIANT_UNRESOLVED";
-  }
-
-  if (record.confidence < 0.2) {
-    return "NO_SEMANTIC_CANDIDATE";
-  }
-
-  return "LOW_CONFIDENCE";
-};
-
 export const resolveComponents = (
   input: ResolveComponentsInput
 ): ComponentResolutionArtifact => {
   const options = ComponentResolverOptionsSchema.parse(input.options ?? {});
   const diagnostics: ComponentResolutionDiagnostic[] = [
     createDiagnostic({
-      code: "COMPONENT_RESOLUTION_STARTED",
+      code: "SEMANTIC_COMPONENT_RESOLUTION_STARTED",
       severity: "INFO",
       stage: "INPUT",
-      message: "Component instance resolution started.",
+      message: "Semantic component resolution started.",
       safeContext: {
-        structureNodes: input.pageStructure.flatNodes.length,
+        semanticElements: input.semanticInterface.elements.length,
         designSystemComponents: input.designSystem.components.length
       }
     })
   ];
-
-  if (input.pageStructure.flatNodes.length === 0) {
-    diagnostics.push(
-      createDiagnostic({
-        code: "COMPONENT_RESOLUTION_STRUCTURE_EMPTY",
-        severity: "WARNING",
-        stage: "INPUT",
-        message: "The page structure artifact did not contain resolvable nodes."
-      })
-    );
-  }
-
-  if (input.designSystem.components.length === 0) {
-    diagnostics.push(
-      createDiagnostic({
-        code: "COMPONENT_RESOLUTION_CATALOG_EMPTY",
-        severity: "WARNING",
-        stage: "INPUT",
-        message: "The design-system discovery artifact did not contain components."
-      })
-    );
-  }
-
-  const nodesById = new Map(
+  const structuresById = new Map(
     input.pageStructure.flatNodes.map((node) => [node.id, node] as const)
   );
+  const semanticCoverageByParent = new Map<string, SemanticCoverageRecord[]>();
+  for (const coverage of input.semanticInterface.coverage) {
+    const existing = semanticCoverageByParent.get(coverage.parentSemanticElementId) ?? [];
+    existing.push(coverage);
+    semanticCoverageByParent.set(coverage.parentSemanticElementId, existing);
+  }
   const componentsBySetId = input.designSystem.components.reduce<Map<string, DesignSystemComponentRecord[]>>(
     (map, component) => {
       if (!component.componentSetId) {
@@ -349,141 +401,70 @@ export const resolveComponents = (
     new Map()
   );
 
-  if (
-    input.designSystem.components.every(
-      (component) => component.publicationStatus !== "PUBLISHED" || !component.componentKey
-    )
-  ) {
-    diagnostics.push(
-      createDiagnostic({
-        code: "COMPONENT_RESOLUTION_NO_PUBLISHED_COMPONENTS",
-        severity: "WARNING",
-        stage: "INDEXING",
-        message: "No cross-file eligible published component keys were available in the discovery artifact."
-      })
-    );
-  }
-
-  const orderedNodes = [...input.pageStructure.flatNodes]
-    .slice(0, options.maxStructureNodes)
-    .sort((left, right) => {
-      const leftComposite = COMPOSITE_KINDS.has(left.kind) ? 0 : 1;
-      const rightComposite = COMPOSITE_KINDS.has(right.kind) ? 0 : 1;
-      if (leftComposite !== rightComposite) {
-        return leftComposite - rightComposite;
-      }
-
-      const leftDepth = getNodeDepth(left.id, nodesById);
-      const rightDepth = getNodeDepth(right.id, nodesById);
-      if (leftDepth !== rightDepth) {
-        return leftDepth - rightDepth;
-      }
-
-      return left.id.localeCompare(right.id);
-    });
-
-  const coveredNodeIds = new Set<string>();
   const records: ComponentResolutionRecord[] = [];
   const unresolved: UnresolvedStructureRecord[] = [];
-  let truncated = input.pageStructure.flatNodes.length > options.maxStructureNodes;
+  const orderedElements = input.semanticInterface.elements
+    .filter((element) => element.semanticElementId !== input.semanticInterface.rootSemanticElementId)
+    .slice(0, options.maxStructureNodes);
+  const truncated = input.semanticInterface.elements.length > options.maxStructureNodes;
 
-  for (const node of orderedNodes) {
-    const childNodes = getChildNodes(node, nodesById);
-    const structureSeed = `${input.runId}:${node.id}:${RESOLVER_VERSION}`;
+  for (const element of orderedElements) {
+    const structureNode = structuresById.get(element.primarySourceNodeId);
 
-    if (coveredNodeIds.has(node.id)) {
-      records.push({
-        id: createStableId("component_resolution", hashString(`${structureSeed}:covered`)),
-        structureNodeId: node.id,
-        structureKind: node.kind,
-        structureName: node.name,
-        sourceCapturedNodeIds: node.sourceNodeIds,
-        status: "NOT_APPLICABLE",
-        alternatives: [],
-        confidence: 0,
-        evidence: [
-          createEvidence(
-            "STRUCTURE_SIGNATURE",
-            0.7,
-            "This node is represented by a resolved parent composite."
-          )
-        ],
-        contradictions: [],
-        warnings: ["Covered by a parent composite resolution."],
-        coverage: {
-          coveredStructureNodeIds: [],
-          unrepresentedStructureNodeIds: []
-        }
-      });
+    if (!MATCHABLE_ROLES.has(element.role) || element.generationPolicy !== "MATCH_COMPONENT") {
+      records.push(
+        createStructuralFallbackRecord({
+          element,
+          structureNode,
+          reason: "Semantic element uses a structural, text, or primitive fallback."
+        })
+      );
       continue;
     }
 
-    if (!ELIGIBLE_KINDS.has(node.kind)) {
-      records.push({
-        id: createStableId("component_resolution", hashString(`${structureSeed}:na`)),
-        structureNodeId: node.id,
-        structureKind: node.kind,
-        structureName: node.name,
-        sourceCapturedNodeIds: node.sourceNodeIds,
-        status: "NOT_APPLICABLE",
-        alternatives: [],
-        confidence: 0,
-        evidence: [
-          createEvidence(
-            "SEMANTIC_KIND",
-            0.6,
-            "This structure kind is treated as a layout or primitive node in Phase 4."
-          )
-        ],
-        contradictions: [],
-        warnings: [],
-        coverage: {
-          coveredStructureNodeIds: [],
-          unrepresentedStructureNodeIds: []
-        }
-      });
-      continue;
-    }
-
+    const node = toPseudoNode(element, structureNode);
+    const childNodes = element.childSemanticElementIds
+      .map((childId) =>
+        input.semanticInterface.elements.find((item) => item.semanticElementId === childId)
+      )
+      .filter((child): child is SemanticInterfaceElement => Boolean(child))
+      .map((child) => toPseudoNode(child, structuresById.get(child.primarySourceNodeId)));
     const retrieved = retrieveCandidates({
       node,
       designSystem: input.designSystem,
       options
     });
-    if (retrieved.length === options.maxCandidatesPerNode) {
-      diagnostics.push(
-        createDiagnostic({
-          code: "COMPONENT_RESOLUTION_CANDIDATE_LIMIT_REACHED",
-          severity: "WARNING",
-          stage: "CANDIDATE_RETRIEVAL",
-          message: "Candidate retrieval was truncated for one or more structure nodes.",
-          safeContext: {
-            nodeId: node.id,
-            maxCandidatesPerNode: options.maxCandidatesPerNode
-          }
-        })
-      );
-    }
 
     if (retrieved.length === 0) {
-      diagnostics.push(
-        createDiagnostic({
-          code: "COMPONENT_RESOLUTION_NO_CANDIDATE",
-          severity: "WARNING",
-          stage: "CANDIDATE_RETRIEVAL",
-          message: "No semantic candidates were retrieved for a structure node.",
-          safeContext: {
-            nodeId: node.id,
-            kind: node.kind
-          }
-        })
-      );
-      const record: ComponentResolutionRecord = {
-        id: createStableId("component_resolution", hashString(`${structureSeed}:none`)),
+      if (element.reviewPolicy === "NO_REVIEW") {
+        records.push(
+          createStructuralFallbackRecord({
+            element,
+            structureNode,
+            reason: "No eligible design-system candidate was required for this semantic fallback."
+          })
+        );
+        continue;
+      }
+
+      const unresolvedRecord: ComponentResolutionRecord = {
+        id: createStableId(
+          "component_resolution",
+          hashString(`${element.semanticElementId}:none`)
+        ),
         structureNodeId: node.id,
         structureKind: node.kind,
         structureName: node.name,
-        sourceCapturedNodeIds: node.sourceNodeIds,
+        sourceCapturedNodeIds: element.sourceNodeIds,
+        semanticElementId: element.semanticElementId,
+        semanticRole: element.role,
+        ...(element.repeatedPatternId ? { repeatedPatternId: element.repeatedPatternId } : {}),
+        ...(element.parentSemanticElementId
+          ? { parentSemanticElementId: element.parentSemanticElementId }
+          : {}),
+        ...(element.label ? { semanticLabel: element.label } : {}),
+        generationPolicy: element.generationPolicy,
+        reviewPolicy: element.reviewPolicy,
         status: "UNRESOLVED",
         alternatives: [],
         confidence: 0,
@@ -491,18 +472,33 @@ export const resolveComponents = (
         contradictions: [],
         warnings: ["No semantic design-system candidate was retrieved."],
         coverage: {
-          coveredStructureNodeIds: [],
-          unrepresentedStructureNodeIds: node.childIds
+          coveredStructureNodeIds: [node.id],
+          unrepresentedStructureNodeIds: childNodes.map((child) => child.id)
         }
       };
-      records.push(record);
+      records.push(unresolvedRecord);
       unresolved.push({
         structureNodeId: node.id,
         structureKind: node.kind,
         structureName: node.name,
+        semanticElementId: element.semanticElementId,
+        semanticRole: element.role,
+        ...(element.repeatedPatternId ? { repeatedPatternId: element.repeatedPatternId } : {}),
         reason: "NO_SEMANTIC_CANDIDATE",
         suggestedAction: "Review the design system for a compatible reusable component."
       });
+      diagnostics.push(
+        createDiagnostic({
+          code: "SEMANTIC_COMPONENT_MATCH_NO_CANDIDATE",
+          severity: "WARNING",
+          stage: "CANDIDATE_RETRIEVAL",
+          message: "No semantic candidates were retrieved for a semantic element.",
+          safeContext: {
+            semanticElementId: element.semanticElementId,
+            semanticRole: element.role
+          }
+        })
+      );
       continue;
     }
 
@@ -532,8 +528,25 @@ export const resolveComponents = (
     if (!selected) {
       continue;
     }
+
+    const coverage = semanticCoverageByParent
+      .get(element.semanticElementId)
+      ?.reduce(
+        (accumulator, item) => {
+          accumulator.coveredStructureNodeIds.push(...item.coveredSourceNodeIds);
+          return accumulator;
+        },
+        {
+          coveredStructureNodeIds: [node.id],
+          unrepresentedStructureNodeIds: [] as string[]
+        }
+      ) ?? {
+      coveredStructureNodeIds: [node.id],
+      unrepresentedStructureNodeIds: []
+    };
+
     const alternatives = ranked
-      .slice(selected ? 1 : 0, options.maxAlternatives + (selected ? 1 : 0))
+      .slice(1, options.maxAlternatives + 1)
       .map((item) => item.candidate);
 
     let status: ComponentResolutionRecord["status"] = "UNRESOLVED";
@@ -543,33 +556,31 @@ export const resolveComponents = (
         !selected.candidate.crossFileInstanceEligible
           ? "REVIEW_REQUIRED"
           : "RESOLVED";
-    } else if (selected.candidate.score >= options.reviewThreshold) {
+    } else if (
+      selected.candidate.score >= options.reviewThreshold ||
+      element.reviewPolicy === "REVIEW_IF_UNCERTAIN"
+    ) {
       status = "REVIEW_REQUIRED";
     }
 
-    const coverage =
-      options.enableCompositeResolution && COMPOSITE_KINDS.has(node.kind)
-        ? {
-            coveredStructureNodeIds: [node.id, ...childNodes.map((child) => child.id)],
-            unrepresentedStructureNodeIds: []
-          }
-        : {
-            coveredStructureNodeIds: [node.id],
-            unrepresentedStructureNodeIds: childNodes.map((child) => child.id)
-          };
-
-    if (options.enableCompositeResolution && COMPOSITE_KINDS.has(node.kind) && status !== "UNRESOLVED") {
-      for (const childId of childNodes.map((child) => child.id)) {
-        coveredNodeIds.add(childId);
-      }
-    }
-
     const record: ComponentResolutionRecord = {
-      id: createStableId("component_resolution", hashString(`${structureSeed}:${selected.candidate.discoveryComponentId}`)),
+      id: createStableId(
+        "component_resolution",
+        hashString(`${element.semanticElementId}:${selected.candidate.discoveryComponentId}`)
+      ),
       structureNodeId: node.id,
       structureKind: node.kind,
       structureName: node.name,
-      sourceCapturedNodeIds: node.sourceNodeIds,
+      sourceCapturedNodeIds: element.sourceNodeIds,
+      semanticElementId: element.semanticElementId,
+      semanticRole: element.role,
+      ...(element.repeatedPatternId ? { repeatedPatternId: element.repeatedPatternId } : {}),
+      ...(element.parentSemanticElementId
+        ? { parentSemanticElementId: element.parentSemanticElementId }
+        : {}),
+      ...(element.label ? { semanticLabel: element.label } : {}),
+      generationPolicy: element.generationPolicy,
+      reviewPolicy: element.reviewPolicy,
       status,
       selectedCandidate: selected.candidate,
       alternatives,
@@ -583,90 +594,39 @@ export const resolveComponents = (
     records.push(record);
 
     if (status === "UNRESOLVED") {
-      diagnostics.push(
-        createDiagnostic({
-          code: "COMPONENT_RESOLUTION_LOW_CONFIDENCE",
-          severity: "WARNING",
-          stage: "SCORING",
-          message: "A structure node could not be resolved above the configured thresholds.",
-          safeContext: {
-            nodeId: node.id,
-            score: selected.candidate.score
-          }
-        })
-      );
       unresolved.push({
         structureNodeId: node.id,
         structureKind: node.kind,
         structureName: node.name,
-        reason: deriveUnresolvedReason(record),
+        semanticElementId: element.semanticElementId,
+        semanticRole: element.role,
+        ...(element.repeatedPatternId ? { repeatedPatternId: element.repeatedPatternId } : {}),
+        reason: selected.candidate.publicationStatus === "LOCAL_ONLY"
+          ? "NO_PUBLISHED_COMPONENT"
+          : selected.contradictions.length > 0
+            ? "CONFLICTING_CANDIDATES"
+            : "LOW_CONFIDENCE",
         bestCandidateId: selected.candidate.discoveryComponentId,
         bestScore: selected.candidate.score,
         suggestedAction:
           selected.candidate.publicationStatus === "LOCAL_ONLY"
             ? "Publish or promote the candidate component before using it for cross-file reconstruction."
-            : "Review alternative component families or refine the structure semantics."
+            : "Review alternative component families or refine the semantic grouping."
       });
-    } else if (status === "REVIEW_REQUIRED" && selected.contradictions.length > 0) {
-      diagnostics.push(
-        createDiagnostic({
-          code: "COMPONENT_RESOLUTION_CONFLICT",
-          severity: "WARNING",
-          stage: "SCORING",
-          message: "A candidate was retained for review despite contradictory signals.",
-          safeContext: {
-            nodeId: node.id,
-            contradictions: selected.contradictions.length
-          }
-        })
-      );
     }
   }
 
-  if (truncated) {
-    diagnostics.push(
-      createDiagnostic({
-        code: "COMPONENT_RESOLUTION_NODE_LIMIT_REACHED",
-        severity: "WARNING",
-        stage: "INPUT",
-        message: "The resolver truncated structure-node processing to remain within configured bounds.",
-        safeContext: {
-          maxStructureNodes: options.maxStructureNodes
-        }
-      })
-    );
-    diagnostics.push(
-      createDiagnostic({
-        code: "COMPONENT_RESOLUTION_TRUNCATED",
-        severity: "WARNING",
-        stage: "NORMALIZATION",
-        message: "Component resolution completed with truncation."
-      })
-    );
-  }
-
-  diagnostics.push(
-    createDiagnostic({
-      code: "COMPONENT_RESOLUTION_COMPLETED",
-      severity: truncated || unresolved.length > 0 ? "WARNING" : "INFO",
-      stage: "NORMALIZATION",
-      message:
-        truncated || unresolved.length > 0
-          ? "Component instance resolution completed with review or truncation warnings."
-          : "Component instance resolution completed."
-    })
-  );
-
-  return ComponentResolutionArtifactSchema.parse({
+  return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     id: createStableId(
       "component_resolution",
-      hashString(`${input.runId}:${input.pageStructure.id}:${input.designSystem.id}:${RESOLVER_VERSION}`)
+      input.runId.replace("analysis_", "")
     ),
     version: "1",
     runId: input.runId,
     pageStructureId: input.pageStructure.id,
     pageStructureVersion: input.pageStructure.version,
+    semanticInterfaceId: input.semanticInterface.id,
     designSystemId: input.designSystem.id,
     designSystemDiscoveryVersion: input.designSystem.version,
     resolverVersion: RESOLVER_VERSION,
@@ -677,5 +637,5 @@ export const resolveComponents = (
     summary: summarize(records, truncated),
     diagnostics,
     truncated
-  });
+  };
 };

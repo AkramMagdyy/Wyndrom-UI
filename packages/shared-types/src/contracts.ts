@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|component_resolution|destination_readiness|reconstruction_manifest|reconstruction_manifest_node|reconstruction_operation|figma_design_generation|figma_generation_operation|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|semantic_interface|semantic_element|component_resolution|destination_readiness|reconstruction_manifest|reconstruction_manifest_node|reconstruction_operation|figma_design_generation|figma_generation_operation|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -2568,6 +2568,116 @@ export const ResolvedInstanceSwapAssignmentSchema = z.object({
   warning: z.string().min(1).max(160).optional()
 });
 
+export const SemanticGenerationPolicySchema = z.enum([
+  "MATCH_COMPONENT",
+  "CREATE_EDITABLE_FRAME",
+  "CREATE_TEXT",
+  "CREATE_PRIMITIVE",
+  "COVERED_BY_PARENT",
+  "IGNORE_NON_VISUAL"
+]);
+
+export const SemanticReviewPolicySchema = z.enum([
+  "AUTO_ACCEPT",
+  "REVIEW_IF_UNCERTAIN",
+  "REVIEW_REQUIRED",
+  "NO_REVIEW"
+]);
+
+export const SemanticInterfaceElementSchema = z.object({
+  semanticElementId: StableIdSchema,
+  runId: StableIdSchema,
+  role: z.string().min(1).max(64),
+  primarySourceNodeId: StableIdSchema,
+  sourceNodeIds: z.array(StableIdSchema).default([]),
+  parentSemanticElementId: StableIdSchema.optional(),
+  childSemanticElementIds: z.array(StableIdSchema).default([]),
+  label: z.string().min(1).max(160).optional(),
+  textSummary: z.string().min(1).max(240).optional(),
+  geometry: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number().nonnegative(),
+      height: z.number().nonnegative()
+    })
+    .optional(),
+  interaction: z.object({
+    interactive: z.boolean().default(false),
+    actionType: z.string().min(1).max(80).optional()
+  }),
+  evidence: z.array(SemanticEvidenceSchema).default([]),
+  confidence: z.number().min(0).max(1),
+  repeatedPatternId: StableIdSchema.optional(),
+  generationPolicy: SemanticGenerationPolicySchema,
+  reviewPolicy: SemanticReviewPolicySchema
+});
+
+export const SemanticRepeatedPatternSchema = z.object({
+  patternId: StableIdSchema,
+  role: z.string().min(1).max(64),
+  representativeElementId: StableIdSchema,
+  memberElementIds: z.array(StableIdSchema).default([]),
+  itemCount: z.number().int().nonnegative(),
+  structuralSignature: z.string().min(1).max(160),
+  contentVariance: z.array(z.string().min(1).max(120)).default([]),
+  geometryPattern: z.string().min(1).max(120).optional()
+});
+
+export const SemanticCoverageRecordSchema = z.object({
+  parentSemanticElementId: StableIdSchema,
+  coveredSourceNodeIds: z.array(StableIdSchema).default([]),
+  coveredSemanticElementIds: z.array(StableIdSchema).default([]),
+  coverageType: z.enum([
+    "COMPONENT_INTERNAL",
+    "TEXT_PROPERTY",
+    "ICON_PROPERTY",
+    "INSTANCE_SWAP",
+    "COMPOSITE_CHILD",
+    "STRUCTURAL_ABSORPTION"
+  ])
+});
+
+export const SemanticInterfaceDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  message: z.string().min(1).max(240),
+  retryable: z.boolean().default(false),
+  safeContext: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .default({})
+});
+
+export const SemanticInterfaceArtifactSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  version: z.literal("1"),
+  runId: StableIdSchema,
+  createdAt: z.string().datetime(),
+  source: z.object({
+    captureArtifactId: StableIdSchema,
+    pageStructureArtifactId: StableIdSchema,
+    classificationArtifactId: StableIdSchema
+  }),
+  compatibilityMode: z.boolean().default(false),
+  rootSemanticElementId: StableIdSchema,
+  elements: z.array(SemanticInterfaceElementSchema).default([]),
+  repeatedPatterns: z.array(SemanticRepeatedPatternSchema).default([]),
+  coverage: z.array(SemanticCoverageRecordSchema).default([]),
+  metrics: z.object({
+    rawCapturedNodes: z.number().int().nonnegative(),
+    classifiedNodes: z.number().int().nonnegative(),
+    semanticElements: z.number().int().nonnegative(),
+    suppressedRawNodes: z.number().int().nonnegative(),
+    coveredChildNodes: z.number().int().nonnegative(),
+    repeatedPatterns: z.number().int().nonnegative(),
+    meaningfulInteractiveElements: z.number().int().nonnegative(),
+    structuralElements: z.number().int().nonnegative(),
+    ignoredNonVisualNodes: z.number().int().nonnegative()
+  }),
+  diagnostics: z.array(SemanticInterfaceDiagnosticSchema).default([])
+});
+
 export const ComponentResolutionCoverageSchema = z.object({
   coveredStructureNodeIds: z.array(StableIdSchema).default([]),
   unrepresentedStructureNodeIds: z.array(StableIdSchema).default([])
@@ -2601,6 +2711,13 @@ export const ComponentResolutionRecordSchema = z.object({
   structureKind: PageStructureKindSchema,
   structureName: z.string().min(1),
   sourceCapturedNodeIds: z.array(StableIdSchema).default([]),
+  semanticElementId: StableIdSchema.optional(),
+  semanticRole: z.string().min(1).max(64).optional(),
+  repeatedPatternId: StableIdSchema.optional(),
+  parentSemanticElementId: StableIdSchema.optional(),
+  semanticLabel: z.string().min(1).max(160).optional(),
+  generationPolicy: SemanticGenerationPolicySchema.optional(),
+  reviewPolicy: SemanticReviewPolicySchema.optional(),
   status: ComponentResolutionStatusSchema,
   selectedCandidate: ResolvedComponentCandidateSchema.optional(),
   alternatives: z.array(ResolvedComponentCandidateSchema).default([]),
@@ -2618,6 +2735,9 @@ export const UnresolvedStructureRecordSchema = z.object({
   structureNodeId: StableIdSchema,
   structureKind: PageStructureKindSchema,
   structureName: z.string().min(1),
+  semanticElementId: StableIdSchema.optional(),
+  semanticRole: z.string().min(1).max(64).optional(),
+  repeatedPatternId: StableIdSchema.optional(),
   reason: ComponentResolutionUnresolvedReasonSchema,
   bestCandidateId: StableIdSchema.optional(),
   bestScore: z.number().min(0).max(1).optional(),
@@ -2688,6 +2808,7 @@ export const ComponentResolutionArtifactSchema = z.object({
   runId: StableIdSchema,
   pageStructureId: StableIdSchema,
   pageStructureVersion: z.string().min(1),
+  semanticInterfaceId: StableIdSchema.optional(),
   designSystemId: StableIdSchema,
   designSystemDiscoveryVersion: z.string().min(1),
   resolverVersion: z.string().min(1),
@@ -2759,6 +2880,8 @@ export const DestinationReadinessPolicySchema = z.object({
 export const DestinationComponentEligibilityRecordSchema = z.object({
   resolutionId: StableIdSchema,
   structureNodeId: StableIdSchema,
+  semanticElementId: StableIdSchema.optional(),
+  semanticRole: z.string().min(1).max(64).optional(),
   componentName: z.string().min(1).optional(),
   componentSetName: z.string().min(1).optional(),
   componentKeyAvailable: z.boolean().default(false),
@@ -3273,6 +3396,7 @@ export const AnalysisRunStageTypeSchema = z.enum([
   "INPUT_VALIDATION",
   "PRODUCTION_CAPTURE",
   "PAGE_STRUCTURE_UNDERSTANDING",
+  "SEMANTIC_INTERFACE_GROUPING",
   "DESIGN_SYSTEM_DISCOVERY",
   "COMPONENT_INSTANCE_RESOLUTION",
   "DESTINATION_FIGMA_READINESS",
@@ -3316,6 +3440,7 @@ export const AnalysisRunArtifactReferenceSchema = z.object({
     "RAW_CAPTURE_JSON",
     "HTML_SNAPSHOT",
     "PAGE_STRUCTURE_ARTIFACT",
+    "SEMANTIC_INTERFACE_ARTIFACT",
     "DESIGN_SYSTEM_DISCOVERY_ARTIFACT",
     "COMPONENT_RESOLUTION_ARTIFACT",
     "DESTINATION_READINESS_ARTIFACT",
@@ -3552,6 +3677,7 @@ export const AnalysisRunSchema = z.object({
   requestCorrelationId: z.string().min(1).optional(),
   captureId: StableIdSchema.optional(),
   structureId: StableIdSchema.optional(),
+  semanticInterfaceId: StableIdSchema.optional(),
   designSystemId: StableIdSchema.optional(),
   componentResolutionId: StableIdSchema.optional(),
   destinationReadinessId: StableIdSchema.optional(),
@@ -4318,6 +4444,22 @@ export type ResolvedComponentProperty = z.infer<typeof ResolvedComponentProperty
 export type ResolvedTextAssignment = z.infer<typeof ResolvedTextAssignmentSchema>;
 export type ResolvedInstanceSwapAssignment = z.infer<
   typeof ResolvedInstanceSwapAssignmentSchema
+>;
+export type SemanticGenerationPolicy = z.infer<
+  typeof SemanticGenerationPolicySchema
+>;
+export type SemanticReviewPolicy = z.infer<typeof SemanticReviewPolicySchema>;
+export type SemanticInterfaceElement = z.infer<
+  typeof SemanticInterfaceElementSchema
+>;
+export type SemanticRepeatedPattern = z.infer<
+  typeof SemanticRepeatedPatternSchema
+>;
+export type SemanticCoverageRecord = z.infer<
+  typeof SemanticCoverageRecordSchema
+>;
+export type SemanticInterfaceArtifact = z.infer<
+  typeof SemanticInterfaceArtifactSchema
 >;
 export type ComponentResolutionCoverage = z.infer<typeof ComponentResolutionCoverageSchema>;
 export type ResolvedComponentCandidate = z.infer<typeof ResolvedComponentCandidateSchema>;
