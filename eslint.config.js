@@ -5,7 +5,7 @@ import parser from "@typescript-eslint/parser";
 
 export default [
   {
-    ignores: ["dist/**", "node_modules/**", "**/.next/**"]
+    ignores: ["dist/**", "node_modules/**", "**/.next/**", "apps/figma-plugin/dist/**"]
   },
   js.configs.recommended,
   {

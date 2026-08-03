@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../apps/web/src/lib/analysis-dashboard", () => ({
   getFixtureGenerationDashboardSnapshot: vi.fn(),
-  getRealGenerationDashboardSnapshot: vi.fn(),
+  createRealGenerationSessionSnapshot: vi.fn(),
   prepareRealModeExecution: vi.fn()
 }));
 
@@ -121,5 +121,91 @@ describe("generation routes", () => {
 
     expect(response.status).toBe(412);
     expect(body.error).toBe("Real-mode preflight failed.");
+  });
+
+  it("creates a real generation job session when preflight is ready", async () => {
+    const { POST } = await import("../apps/web/src/app/api/generation/real/route");
+    const { prepareRealModeExecution, createRealGenerationSessionSnapshot } =
+      await import("../apps/web/src/lib/analysis-dashboard");
+
+    vi.mocked(prepareRealModeExecution).mockResolvedValue({
+      input: {
+        projectId: "project_real",
+        productId: "product_real",
+        productionUrl: "https://example.com",
+        figmaFileKey: "fixturefigma",
+        destinationLink: "https://www.figma.com/design/destination/Generated",
+        destinationFileKey: "destination",
+        viewportWidth: 1440,
+        viewportHeight: 900,
+        captureWaitStrategy: "domcontentloaded",
+        captureTimeoutMs: 45000,
+        captureFixedDelayMs: 2000
+      },
+      preflight: {
+        ready: true,
+        checks: [],
+        resolvedInput: {
+          projectId: "project_real",
+          productId: "product_real",
+          productionUrl: "https://example.com",
+          figmaFileKey: "fixturefigma",
+          destinationLink: "https://www.figma.com/design/destination/Generated",
+          destinationFileKey: "destination",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          captureWaitStrategy: "domcontentloaded",
+          captureTimeoutMs: 45000,
+          captureFixedDelayMs: 2000,
+          authenticationReferenceConfigured: false
+        }
+      }
+    });
+
+    vi.mocked(createRealGenerationSessionSnapshot).mockResolvedValue({
+      snapshot: {
+        runId: "analysis_real",
+        status: "PARTIALLY_COMPLETED",
+        projectId: "project_real",
+        productId: "product_real",
+        productionUrl: "https://example.com",
+        stageStatuses: [],
+        exports: [],
+        summary: {
+          capturedElements: 6,
+          classifiedElements: 6,
+          reviewItems: 2,
+          blockingIssues: 0,
+          exactMatchRate: 0,
+          structuralMatchRate: 0.16,
+          designSystemGapCount: 5,
+          durationMs: 345
+        }
+      },
+      job: {
+        jobId: "job_fixture123",
+        runId: "analysis_real",
+        status: "PENDING_PAIRING",
+        createdAt: "2026-08-03T10:00:00.000Z",
+        expiresAt: "2026-08-03T10:10:00.000Z",
+        bridgeOrigin: "http://localhost",
+        pairingCode: "ABCD1234",
+        pairingExpiresAt: "2026-08-03T10:10:00.000Z",
+        connectedToPlugin: false,
+        diagnostics: []
+      }
+    });
+
+    const response = await POST(
+      new Request("http://localhost/api/generation/real", {
+        method: "POST",
+        body: JSON.stringify({})
+      })
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.job.status).toBe("PENDING_PAIRING");
+    expect(body.job.pairingCode).toBe("ABCD1234");
   });
 });

@@ -21,6 +21,8 @@ import {
   validateFigmaFileKey,
   validateProductionUrl
 } from "./run-setup";
+import type { FigmaGenerationClientState } from "./figma-generation-jobs";
+import { getFigmaGenerationJobService } from "./figma-generation-jobs";
 
 const isServerlessRuntime = (
   env: Record<string, string | undefined>
@@ -113,6 +115,44 @@ export interface DashboardSnapshot {
     designSystemGapCount: number;
     durationMs: number;
   };
+}
+
+export interface GenerationJobSnapshot {
+  jobId: string;
+  runId: string;
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+  bridgeOrigin: string;
+  pairingCode?: string;
+  pairingExpiresAt: string;
+  connectedToPlugin: boolean;
+  destinationFileName?: string;
+  destinationFileUrl?: string;
+  progress?: {
+    sequence: number;
+    stage: string;
+    completedOperations: number;
+    totalOperations: number;
+    createdNodes: number;
+    warningCount: number;
+    errorCount: number;
+    message: string;
+    timestamp: string;
+    pluginConnected: boolean;
+  };
+  diagnostics: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
+}
+
+export interface RealGenerationSessionSnapshot {
+  snapshot: DashboardSnapshot;
+  job: GenerationJobSnapshot;
 }
 
 export interface SafeStageFailureSnapshot {
@@ -2503,6 +2543,107 @@ const projectGeneratedDesignOperations = (
     sourceOrder: index + 1
   }));
 
+const projectGenerationJobSnapshot = (
+  state: FigmaGenerationClientState
+): GenerationJobSnapshot => ({
+  jobId: state.jobId,
+  runId: state.runId,
+  status: state.status,
+  createdAt: state.createdAt,
+  expiresAt: state.expiresAt,
+  bridgeOrigin: state.bridgeOrigin,
+  ...(state.pairingCode ? { pairingCode: state.pairingCode } : {}),
+  pairingExpiresAt: state.pairingExpiresAt,
+  connectedToPlugin: state.connectedToPlugin,
+  ...(state.destinationFileName
+    ? { destinationFileName: state.destinationFileName }
+    : {}),
+  ...(state.destinationFileUrl ? { destinationFileUrl: state.destinationFileUrl } : {}),
+  ...(state.progress
+    ? {
+        progress: {
+          sequence: state.progress.sequence,
+          stage: state.progress.stage,
+          completedOperations: state.progress.completedOperations,
+          totalOperations: state.progress.totalOperations,
+          createdNodes: state.progress.createdNodes,
+          warningCount: state.progress.warningCount,
+          errorCount: state.progress.errorCount,
+          message: state.progress.message,
+          timestamp: state.progress.timestamp,
+          pluginConnected: state.progress.pluginConnected
+        }
+      }
+    : {}),
+  diagnostics: state.diagnostics.map((diagnostic) => ({
+    code: diagnostic.code,
+    severity: diagnostic.severity,
+    stage: diagnostic.stage,
+    message: sanitizeSafeLabel(diagnostic.message, 220) ?? diagnostic.message,
+    retryable: diagnostic.retryable
+  }))
+});
+
+export const mergeGeneratedDesignIntoSnapshot = (
+  snapshot: DashboardSnapshot,
+  artifact: FigmaDesignGenerationArtifact
+): DashboardSnapshot => ({
+  ...snapshot,
+  generatedDesignSummary: projectGeneratedDesignSummary(artifact),
+  generatedDesignOperationResults: projectGeneratedDesignOperations(artifact)
+});
+
+const runAnalysisWorkspace = async (input: {
+  mode: "fixture" | "real";
+  realInput?: RealAnalysisInput;
+}) => {
+  const [{ createFixtureAnalysisRunRequest, createFixtureAnalysisWorkspace, createRealAnalysisRunRequest, createRealAnalysisWorkspace }, { parseConfig }] =
+    await Promise.all([
+      import("../../../../dist/packages/analysis-workspace/src/index.js"),
+      import("../../../../dist/packages/shared-types/src/index.js")
+    ]);
+
+  const config =
+    input.mode === "fixture"
+      ? parseConfig(createConfig())
+      : parseConfig(getResolvedConfigEnv(input.realInput?.productionUrl ?? ""));
+  const workspace =
+    input.mode === "fixture"
+      ? createFixtureAnalysisWorkspace(config)
+      : createRealAnalysisWorkspace(config);
+  const request =
+    input.mode === "fixture"
+      ? createFixtureAnalysisRunRequest(config)
+      : createRealAnalysisRunRequest(config, {
+          ...input.realInput!,
+          ...(input.realInput?.destinationLink && input.realInput.destinationFileKey
+            ? {
+                destinationFigma: {
+                  normalizedUrl: input.realInput.destinationLink,
+                  fileKey: input.realInput.destinationFileKey
+                }
+              }
+            : {})
+        });
+  const created = await workspace.createRun(request);
+
+  if (!created.ok) {
+    throw created.error;
+  }
+
+  const analyzed = await workspace.run(created.value.id);
+
+  if (!analyzed.ok) {
+    throw analyzed.error;
+  }
+
+  return {
+    workspace,
+    createdRunId: created.value.id,
+    analyzed
+  };
+};
+
 const projectReviewQueueItems = (
   match: Pick<ComponentMatch, "elementMatches" | "designSystemGaps" | "reviewItems">,
   capturedElements: CapturedUiElementSnapshot[],
@@ -3148,63 +3289,18 @@ export const projectDashboardSnapshot = async (
 };
 
 export const getFixtureDashboardSnapshot = async (): Promise<DashboardSnapshot> => {
-  const [{ createFixtureAnalysisRunRequest, createFixtureAnalysisWorkspace }, { parseConfig }] =
-    await Promise.all([
-      import("../../../../dist/packages/analysis-workspace/src/index.js"),
-      import("../../../../dist/packages/shared-types/src/index.js")
-    ]);
-  const config = parseConfig(createConfig());
-  const workspace = createFixtureAnalysisWorkspace(config);
-  const request = createFixtureAnalysisRunRequest(config);
-  const created = await workspace.createRun(request);
-
-  if (!created.ok) {
-    throw created.error;
-  }
-
-  const result = await workspace.run(created.value.id);
-
-  if (!result.ok) {
-    throw result.error;
-  }
-
-  return projectDashboardSnapshot(result.value);
+  const { analyzed } = await runAnalysisWorkspace({ mode: "fixture" });
+  return projectDashboardSnapshot(analyzed.value);
 };
 
 export const getRealDashboardSnapshot = async (
   input: RealAnalysisInput
 ): Promise<DashboardSnapshot> => {
-  const [{ createRealAnalysisRunRequest, createRealAnalysisWorkspace }, { parseConfig }] =
-    await Promise.all([
-      import("../../../../dist/packages/analysis-workspace/src/index.js"),
-      import("../../../../dist/packages/shared-types/src/index.js")
-    ]);
-  const config = parseConfig(getResolvedConfigEnv(input.productionUrl));
-  const workspace = createRealAnalysisWorkspace(config);
-  const request = createRealAnalysisRunRequest(config, {
-    ...input,
-    ...(input.destinationLink && input.destinationFileKey
-      ? {
-          destinationFigma: {
-            normalizedUrl: input.destinationLink,
-            fileKey: input.destinationFileKey
-          }
-        }
-      : {})
+  const { analyzed } = await runAnalysisWorkspace({
+    mode: "real",
+    realInput: input
   });
-  const created = await workspace.createRun(request);
-
-  if (!created.ok) {
-    throw created.error;
-  }
-
-  const result = await workspace.run(created.value.id);
-
-  if (!result.ok) {
-    throw result.error;
-  }
-
-  return projectDashboardSnapshot(result.value);
+  return projectDashboardSnapshot(analyzed.value);
 };
 
 const runGenerationSnapshot = async (input: {
@@ -3212,47 +3308,8 @@ const runGenerationSnapshot = async (input: {
   realInput?: RealAnalysisInput;
   dryRun?: boolean;
 }): Promise<DashboardSnapshot> => {
-  const [{ createFixtureAnalysisRunRequest, createFixtureAnalysisWorkspace, createRealAnalysisRunRequest, createRealAnalysisWorkspace }, { parseConfig }] =
-    await Promise.all([
-      import("../../../../dist/packages/analysis-workspace/src/index.js"),
-      import("../../../../dist/packages/shared-types/src/index.js")
-    ]);
-
-  const config =
-    input.mode === "fixture"
-      ? parseConfig(createConfig())
-      : parseConfig(getResolvedConfigEnv(input.realInput?.productionUrl ?? ""));
-  const workspace =
-    input.mode === "fixture"
-      ? createFixtureAnalysisWorkspace(config)
-      : createRealAnalysisWorkspace(config);
-  const request =
-    input.mode === "fixture"
-      ? createFixtureAnalysisRunRequest(config)
-      : createRealAnalysisRunRequest(config, {
-          ...input.realInput!,
-          ...(input.realInput?.destinationLink && input.realInput.destinationFileKey
-            ? {
-                destinationFigma: {
-                  normalizedUrl: input.realInput.destinationLink,
-                  fileKey: input.realInput.destinationFileKey
-                }
-              }
-            : {})
-        });
-  const created = await workspace.createRun(request);
-
-  if (!created.ok) {
-    throw created.error;
-  }
-
-  const analyzed = await workspace.run(created.value.id);
-
-  if (!analyzed.ok) {
-    throw analyzed.error;
-  }
-
-  const generated = await workspace.generateDesign(created.value.id, {
+  const { analyzed, workspace, createdRunId } = await runAnalysisWorkspace(input);
+  const generated = await workspace.generateDesign(createdRunId, {
     dryRun: Boolean(input.dryRun)
   });
 
@@ -3260,7 +3317,7 @@ const runGenerationSnapshot = async (input: {
     throw generated.error;
   }
 
-  const finalRun = await workspace.getRun(created.value.id);
+  const finalRun = await workspace.getRun(createdRunId);
   const report = analyzed.value.report;
 
   return projectDashboardSnapshot({
@@ -3269,6 +3326,77 @@ const runGenerationSnapshot = async (input: {
     report,
     figmaDesignGeneration: generated.value
   });
+};
+
+export const createRealGenerationSessionSnapshot = async (
+  input: RealAnalysisInput,
+  options?: {
+    dryRun?: boolean;
+    bridgeOrigin?: string;
+  }
+): Promise<RealGenerationSessionSnapshot> => {
+  const [{ FigmaDesignGenerationOptionsSchema }] = await Promise.all([
+    import("../../../../dist/packages/shared-types/src/index.js")
+  ]);
+  const { analyzed } = await runAnalysisWorkspace({
+    mode: "real",
+    realInput: input
+  });
+  const snapshot = await projectDashboardSnapshot(analyzed.value);
+
+  if (!analyzed.value.destinationReadiness || !analyzed.value.reconstructionManifest) {
+    throw new Error(
+      "Real generation requires persisted destination readiness and reconstruction manifest artifacts."
+    );
+  }
+
+  const service = getFigmaGenerationJobService();
+  const parsedOptions = FigmaDesignGenerationOptionsSchema.parse({
+    dryRun: Boolean(options?.dryRun)
+  });
+  const created = service.createJob({
+    runId: analyzed.value.run.id,
+    bridgeOrigin: options?.bridgeOrigin ?? "http://localhost:3000",
+    baseSnapshot: snapshot,
+    reconstructionManifest: analyzed.value.reconstructionManifest,
+    destinationReadiness: analyzed.value.destinationReadiness,
+    ...(input.destinationLink
+      ? { destinationFileUrl: input.destinationLink }
+      : {}),
+    options: parsedOptions
+  });
+
+  return {
+    snapshot,
+    job: projectGenerationJobSnapshot(created.clientState)
+  };
+};
+
+export const getRealGenerationSessionSnapshot = (
+  jobId: string
+): RealGenerationSessionSnapshot | null => {
+  const service = getFigmaGenerationJobService();
+  const context = service.getJobContext(jobId);
+
+  if (!context) {
+    return null;
+  }
+
+  const state = service.getClientState(jobId);
+
+  if (!state) {
+    return null;
+  }
+
+  const baseSnapshot = context.baseSnapshot as DashboardSnapshot;
+  const snapshot = context.job.result
+    ? mergeGeneratedDesignIntoSnapshot(baseSnapshot, context.job.result)
+    : baseSnapshot;
+
+  return {
+    snapshot,
+    job: projectGenerationJobSnapshot(state)
+  };
 };
 
 export const getFixtureGenerationDashboardSnapshot = async (options?: {

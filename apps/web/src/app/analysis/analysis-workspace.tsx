@@ -2,7 +2,11 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
-import type { DashboardSnapshot, RealModePreflightReport } from "../../lib/analysis-dashboard";
+import type {
+  DashboardSnapshot,
+  GenerationJobSnapshot,
+  RealModePreflightReport
+} from "../../lib/analysis-dashboard";
 import {
   AnalysisRequestManager,
   buildRealModeRequestPath,
@@ -347,6 +351,9 @@ export default function AnalysisWorkspace(props: {
   const [setupDraftMessage, setSetupDraftMessage] = useState<string | null>(null);
   const [showGenerationConfirm, setShowGenerationConfirm] = useState(false);
   const [generationDryRun, setGenerationDryRun] = useState(false);
+  const [generationJob, setGenerationJob] = useState<GenerationJobSnapshot | null>(
+    null
+  );
   const [capturedUiSearchQuery, setCapturedUiSearchQuery] = useState(
     props.initialCapturedUiSearchQuery ?? ""
   );
@@ -765,9 +772,33 @@ export default function AnalysisWorkspace(props: {
     setRunModeLabel(mode);
 
     try {
+      if (mode === "real") {
+        const result = await manager.startRealGenerationJob({
+          timeoutMs: REAL_RUN_TIMEOUT_MS,
+          runtimeOverrides,
+          dryRun: generationDryRun
+        });
+
+        setElapsedMs(result.durationMs);
+
+        if (result.ok) {
+          setSnapshot(result.session.snapshot);
+          setGenerationJob(result.session.job);
+          setRawResponse(result.rawResponse);
+          setSelectedTab("generated-design");
+          return;
+        }
+
+        setUiError(result.error);
+        if (result.rawResponse) {
+          setRawResponse(result.rawResponse);
+        }
+        return;
+      }
+
       const result = await manager.generate({
         mode,
-        timeoutMs: mode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS,
+        timeoutMs: FIXTURE_RUN_TIMEOUT_MS,
         runtimeOverrides,
         dryRun: generationDryRun
       });
@@ -776,6 +807,7 @@ export default function AnalysisWorkspace(props: {
 
       if (result.ok) {
         setSnapshot(result.snapshot);
+        setGenerationJob(null);
         setRawResponse(result.rawResponse);
         setSelectedCapturedUiElementId(
           result.snapshot.capturedUiElements?.[0]?.id ?? null
@@ -826,6 +858,50 @@ export default function AnalysisWorkspace(props: {
       setIsRunning(false);
     }
   }
+
+  useEffect(() => {
+    if (
+      mode !== "real" ||
+      isRunning ||
+      !generationJob ||
+      [
+        "COMPLETED",
+        "COMPLETED_WITH_WARNINGS",
+        "FAILED",
+        "ROLLED_BACK",
+        "EXPIRED",
+        "CANCELLED"
+      ].includes(generationJob.status)
+    ) {
+      return undefined;
+    }
+
+    const manager = requestManagerRef.current;
+
+    if (!manager) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      void manager
+        .getRealGenerationJob({
+          jobId: generationJob.jobId,
+          timeoutMs: 10000
+        })
+        .then((result) => {
+          if (!result.ok) {
+            setUiError((current) => current ?? result.error);
+            return;
+          }
+
+          setSnapshot(result.session.snapshot);
+          setGenerationJob(result.session.job);
+          setRawResponse(result.rawResponse);
+        });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [generationJob, isRunning, mode]);
 
   function handleCancelAnalysis(): void {
     requestManagerRef.current?.cancel();
@@ -4689,6 +4765,91 @@ export default function AnalysisWorkspace(props: {
                       Review the safe Phase 7 generation result, verification state,
                       and bounded operation diagnostics for the destination Figma file.
                     </p>
+                    {generationJob ? (
+                      <>
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Connection: {generationJob.connectedToPlugin ? "Connected to Figma" : "Connect Figma"}
+                          </span>
+                          <span className={styles.tag}>
+                            Job status: {generationJob.status.replaceAll("_", " ")}
+                          </span>
+                          <span className={styles.tag}>
+                            Pairing expires: {generationJob.pairingExpiresAt}
+                          </span>
+                        </div>
+
+                        <div className={styles.capturedUiDefinitionGrid}>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Pairing code</span>
+                            <p className={styles.definitionValue}>
+                              {generationJob.pairingCode ?? "Already claimed"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Destination file</span>
+                            <p className={styles.definitionValue}>
+                              {generationJob.destinationFileName ?? "Configured destination"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Instructions</span>
+                            <p className={styles.definitionValue}>
+                              Open the destination file, run the Wyndrom Bridge plugin,
+                              then enter the pairing code to claim this job.
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Open destination</span>
+                            <p className={styles.definitionValue}>
+                              {generationJob.destinationFileUrl ? (
+                                <a
+                                  className={styles.editLink}
+                                  href={generationJob.destinationFileUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Open Destination File
+                                </a>
+                              ) : (
+                                "Not available"
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        {generationJob.progress ? (
+                          <div className={styles.detailList}>
+                            <article className={styles.detailItem}>
+                              <div className={styles.detailHeader}>
+                                <h4 className={styles.detailTitle}>Live progress</h4>
+                                <span className={styles.detailMeta}>
+                                  {generationJob.progress.stage.replaceAll("_", " ")}
+                                </span>
+                              </div>
+                              <p className={styles.detailCopy}>
+                                {generationJob.progress.message}
+                              </p>
+                              <div className={styles.inlineList}>
+                                <span className={styles.tag}>
+                                  Operations: {generationJob.progress.completedOperations}/
+                                  {generationJob.progress.totalOperations}
+                                </span>
+                                <span className={styles.tag}>
+                                  Created nodes: {generationJob.progress.createdNodes}
+                                </span>
+                                <span className={styles.tag}>
+                                  Warnings: {generationJob.progress.warningCount}
+                                </span>
+                                <span className={styles.tag}>
+                                  Errors: {generationJob.progress.errorCount}
+                                </span>
+                              </div>
+                            </article>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
                     {!snapshot ? (
                       <div className={styles.emptyState}>
                         <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
@@ -4699,11 +4860,14 @@ export default function AnalysisWorkspace(props: {
                     ) : !generatedDesignSummary ? (
                       <div className={styles.emptyState}>
                         <h4 className={styles.emptyTitle}>
-                          Generated Design details are not available yet.
+                          {generationJob
+                            ? "Waiting for the Wyndrom Bridge plugin."
+                            : "Generated Design details are not available yet."}
                         </h4>
                         <p className={styles.emptyCopy}>
-                          Use Generate design in Figma to create the Phase 7 artifact,
-                          or keep older runs in their backward-compatible empty state.
+                          {generationJob
+                            ? "Use the pairing code above inside the destination Figma file, then confirm generation in the plugin."
+                            : "Use Generate design in Figma to create the Phase 7 artifact, or keep older runs in their backward-compatible empty state."}
                         </p>
                       </div>
                     ) : (

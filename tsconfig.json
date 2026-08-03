@@ -25,6 +25,9 @@
       "@wyndrom/component-resolver": ["packages/component-resolver/src/index.ts"],
       "@wyndrom/design-system-governance": ["packages/design-system-governance/src/index.ts"],
       "@wyndrom/figma-design-generator": ["packages/figma-design-generator/src/index.ts"],
+      "@wyndrom/figma-generation-transport": [
+        "packages/figma-generation-transport/src/index.ts"
+      ],
       "@wyndrom/figma-catalog": ["packages/figma-catalog/src/index.ts"],
       "@wyndrom/persistence": ["packages/persistence/src/index.ts"],
       "@wyndrom/page-structure": ["packages/page-structure/src/index.ts"],

@@ -1,0 +1,8 @@
+{
+  "name": "Wyndrom Bridge",
+  "id": "com.wyndrom.bridge",
+  "api": "1.0.0",
+  "main": "./dist/code.js",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page"
+}

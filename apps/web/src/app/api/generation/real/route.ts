@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 
 import {
-  getRealGenerationDashboardSnapshot,
+  createRealGenerationSessionSnapshot,
   prepareRealModeExecution,
   type RealAnalysisInput
 } from "../../../../lib/analysis-dashboard";
+import { hasDurableGenerationJobStorage } from "../../../../lib/figma-generation-jobs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -62,16 +63,29 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   try {
+    const origin = new URL(request.url).origin;
+    if (!hasDurableGenerationJobStorage(origin)) {
+      return NextResponse.json(
+        {
+          error: "FIGMA_GENERATION_JOB_STORAGE_UNAVAILABLE"
+        },
+        { status: 503 }
+      );
+    }
+
     const body = (await request.json().catch(() => ({}))) as {
       dryRun?: boolean;
     };
-    const snapshot = await getRealGenerationDashboardSnapshot(
+    const session = await createRealGenerationSessionSnapshot(
       preparation.input,
-      typeof body.dryRun === "boolean"
-        ? { dryRun: body.dryRun }
-        : undefined
+      {
+        ...(typeof body.dryRun === "boolean"
+          ? { dryRun: body.dryRun }
+          : {}),
+        bridgeOrigin: origin
+      }
     );
-    return NextResponse.json(snapshot);
+    return NextResponse.json(session);
   } catch {
     return NextResponse.json(
       {

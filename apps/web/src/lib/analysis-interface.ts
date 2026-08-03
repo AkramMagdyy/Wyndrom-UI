@@ -4,6 +4,7 @@ import type {
   ClassifiedUiElementSnapshot,
   CapturedUiElementSnapshot,
   DashboardSnapshot,
+  GenerationJobSnapshot,
   DestinationReadinessResultSnapshot,
   DestinationReadinessSummarySnapshot,
   DesignSystemComponentSetSnapshot,
@@ -13,6 +14,7 @@ import type {
   GeneratedDesignOperationSnapshot,
   GeneratedDesignSummarySnapshot,
   PreflightCheck,
+  RealGenerationSessionSnapshot,
   ReconstructionManifestNodeSnapshot,
   ReconstructionManifestSummarySnapshot,
   ReviewQueueItemSnapshot,
@@ -251,6 +253,20 @@ export interface AnalysisRunFailure {
   durationMs: number;
 }
 
+export interface RealGenerationSessionSuccess {
+  ok: true;
+  session: RealGenerationSessionSnapshot;
+  rawResponse: string;
+  durationMs: number;
+}
+
+export interface RealGenerationSessionFailure {
+  ok: false;
+  error: AnalysisUiError;
+  rawResponse?: string;
+  durationMs: number;
+}
+
 export interface RealModeRuntimeOverrides {
   productionUrl: string;
   figmaFileKey: string;
@@ -259,6 +275,9 @@ export interface RealModeRuntimeOverrides {
 }
 
 export type AnalysisRunResult = AnalysisRunSuccess | AnalysisRunFailure;
+export type RealGenerationSessionResult =
+  | RealGenerationSessionSuccess
+  | RealGenerationSessionFailure;
 
 export const ANALYSIS_STAGE_ORDER = [
   "INPUT_VALIDATION",
@@ -1595,6 +1614,29 @@ const buildGenerationRequestPath = (
         "/api/generation/real"
       );
 
+const buildGenerationJobsPath = (
+  runtimeOverrides?: RealModeRuntimeOverrides | null
+): string =>
+  buildRealModeRequestPath("/api/analysis/real", runtimeOverrides).replace(
+    "/api/analysis/real",
+    "/api/generation/jobs"
+  );
+
+const buildGenerationJobStatusPath = (jobId: string): string =>
+  `/api/generation/jobs/${encodeURIComponent(jobId)}`;
+
+const isRealGenerationSessionSnapshot = (
+  value: unknown
+): value is RealGenerationSessionSnapshot =>
+  Boolean(
+    value &&
+      typeof value === "object" &&
+      "snapshot" in value &&
+      "job" in value &&
+      isDashboardSnapshot((value as { snapshot?: unknown }).snapshot) &&
+      typeof (value as { job?: GenerationJobSnapshot }).job?.jobId === "string"
+  );
+
 export const getAnalysisSourceSummary = (
   draft: RunSetupDraft | null
 ): {
@@ -1754,6 +1796,32 @@ export class AnalysisRequestManager {
     });
   }
 
+  public async startRealGenerationJob(input: {
+    timeoutMs: number;
+    runtimeOverrides?: RealModeRuntimeOverrides | null;
+    dryRun?: boolean;
+  }): Promise<RealGenerationSessionResult> {
+    return this.executeSessionRequest({
+      path: buildGenerationJobsPath(input.runtimeOverrides),
+      method: "POST",
+      timeoutMs: input.timeoutMs,
+      body: JSON.stringify({
+        dryRun: Boolean(input.dryRun)
+      })
+    });
+  }
+
+  public async getRealGenerationJob(input: {
+    jobId: string;
+    timeoutMs: number;
+  }): Promise<RealGenerationSessionResult> {
+    return this.executeSessionRequest({
+      path: buildGenerationJobStatusPath(input.jobId),
+      method: "GET",
+      timeoutMs: input.timeoutMs
+    });
+  }
+
   private async executeRequest(input: {
     path: string;
     method: "GET" | "POST";
@@ -1858,6 +1926,99 @@ export class AnalysisRequestManager {
           };
         }
       }
+      if (this.activeController === controller) {
+        this.activeController = null;
+      }
+      this.inFlight = false;
+    }
+  }
+
+  private async executeSessionRequest(input: {
+    path: string;
+    method: "GET" | "POST";
+    timeoutMs: number;
+    body?: string;
+  }): Promise<RealGenerationSessionResult> {
+    if (this.inFlight) {
+      return {
+        ok: false,
+        durationMs: 0,
+        error: {
+          title: "Analysis already running.",
+          message: "Wait for the active analysis request to finish before starting another one."
+        }
+      };
+    }
+
+    const controller = new AbortController();
+    this.activeController = controller;
+    this.inFlight = true;
+    const startedAt = Date.now();
+    const timeout = this.createTimer(() => {
+      controller.abort();
+    }, input.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(input.path, {
+        method: input.method,
+        signal: controller.signal,
+        headers: {
+          Accept: "application/json",
+          ...(input.method === "POST"
+            ? { "Content-Type": "application/json" }
+            : {})
+        },
+        ...(input.body ? { body: input.body } : {})
+      });
+
+      const rawResponse = await response.text();
+
+      if (!rawResponse.trim()) {
+        throw new Error("EMPTY_RESPONSE");
+      }
+
+      let parsed: unknown;
+
+      try {
+        parsed = JSON.parse(rawResponse);
+      } catch {
+        throw new Error("INVALID_JSON");
+      }
+
+      if (!response.ok) {
+        return {
+          ok: false,
+          rawResponse,
+          durationMs: Date.now() - startedAt,
+          error: createSafeErrorFromHttp(response.status, parsed)
+        };
+      }
+
+      if (!isRealGenerationSessionSnapshot(parsed)) {
+        throw new Error("INVALID_JSON");
+      }
+
+      return {
+        ok: true,
+        session: parsed,
+        rawResponse,
+        durationMs: Date.now() - startedAt
+      };
+    } catch (error) {
+      const durationMs = Date.now() - startedAt;
+      const abortedByTimeout = durationMs >= input.timeoutMs;
+      const normalizedError =
+        abortedByTimeout && error instanceof DOMException && error.name === "AbortError"
+          ? createSafeErrorFromThrownValue(new Error("CLIENT_TIMEOUT"))
+          : createSafeErrorFromThrownValue(error);
+
+      return {
+        ok: false,
+        durationMs,
+        error: normalizedError
+      };
+    } finally {
+      this.clearTimer(timeout);
       if (this.activeController === controller) {
         this.activeController = null;
       }
