@@ -5,6 +5,7 @@ import type { BrowserCaptureService } from "@wyndrom/browser-capture";
 import type { ComponentMatchingService } from "@wyndrom/component-matcher";
 import type { ComponentResolverService } from "../../component-resolver/src/index.js";
 import type { DestinationReadinessService } from "../../destination-readiness/src/index.js";
+import type { ReconstructionManifestBuilderService } from "../../reconstruction-manifest/src/index.js";
 import type {
   AnalysisExportRepository,
   AnalysisReviewDecisionRepository,
@@ -15,6 +16,7 @@ import type {
   ComponentMatchRepository,
   ComponentResolutionRepository,
   DestinationReadinessRepository,
+  ReconstructionManifestRepository,
   DesignSystemDiscoveryRepository,
   FigmaCatalogAuditRepository,
   FigmaCatalogRepository,
@@ -38,6 +40,7 @@ import {
   ComponentResolutionArtifactSchema,
   ConsoleLogger,
   DestinationReadinessArtifactSchema,
+  ReconstructionManifestArtifactSchema,
   DomainError,
   ProductContextSchema,
   createFoundationFixtureBundle,
@@ -65,6 +68,7 @@ import {
   type FigmaDesignSystemCatalog,
   type PageStructureArtifact,
   type NormalizedUIPage,
+  type ReconstructionManifestArtifact,
   type ProductContext,
   type ProductionPageCapture,
   type Result,
@@ -76,6 +80,7 @@ import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, 
 import { PlaywrightBrowserCaptureService, LocalArtifactStorage, FixtureBrowserCaptureService, DEFAULT_NETWORK_POLICY } from "@wyndrom/browser-capture";
 import { DeterministicComponentResolverService } from "../../component-resolver/src/index.js";
 import { DeterministicDestinationReadinessService } from "../../destination-readiness/src/index.js";
+import { DeterministicReconstructionManifestBuilder } from "../../reconstruction-manifest/src/index.js";
 import { DeterministicPageStructureService } from "../../page-structure/src/index.js";
 import { FixtureUINormalizationService, ProductionUINormalizationService } from "@wyndrom/production-model";
 import { FixtureComponentMatchingService, ProductionComponentMatchingService } from "@wyndrom/component-matcher";
@@ -92,6 +97,7 @@ import {
   InMemoryComponentMatchRepository,
   InMemoryComponentResolutionRepository,
   InMemoryDestinationReadinessRepository,
+  InMemoryReconstructionManifestRepository,
   InMemoryDesignSystemDiscoveryRepository,
   InMemoryFigmaCatalogAuditRepository,
   InMemoryFigmaCatalogRepository,
@@ -110,6 +116,7 @@ const PIPELINE_STAGE_ORDER: AnalysisRunStageType[] = [
   "DESIGN_SYSTEM_DISCOVERY",
   "COMPONENT_INSTANCE_RESOLUTION",
   "DESTINATION_FIGMA_READINESS",
+  "RECONSTRUCTION_MANIFEST",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -132,6 +139,7 @@ interface AnalysisWorkspacePersistence {
   designSystems: DesignSystemDiscoveryRepository;
   componentResolutions: ComponentResolutionRepository;
   destinationReadiness: DestinationReadinessRepository;
+  reconstructionManifests: ReconstructionManifestRepository;
   catalogs: FigmaCatalogRepository;
   catalogScans: FigmaCatalogScanRepository;
   catalogAudits: FigmaCatalogAuditRepository;
@@ -146,6 +154,7 @@ interface AnalysisWorkspaceDependencies {
   figmaScanner: FigmaCatalogScannerService;
   componentResolver: ComponentResolverService;
   destinationReadinessService: DestinationReadinessService;
+  reconstructionManifestBuilder: ReconstructionManifestBuilderService;
   matchingService: ComponentMatchingService;
 }
 
@@ -160,6 +169,7 @@ interface StageArtifacts {
   designSystem?: DesignSystemDiscoveryArtifact;
   componentResolution?: ComponentResolutionArtifact;
   destinationReadiness?: DestinationReadinessArtifact;
+  reconstructionManifest?: ReconstructionManifestArtifact;
   match?: ComponentMatch;
   report?: AnalysisRunReport;
 }
@@ -175,6 +185,7 @@ export interface AnalysisWorkspaceRunResult {
   designSystem?: DesignSystemDiscoveryArtifact;
   componentResolution?: ComponentResolutionArtifact;
   destinationReadiness?: DestinationReadinessArtifact;
+  reconstructionManifest?: ReconstructionManifestArtifact;
   classification?: UIClassificationResult;
   match?: ComponentMatch;
 }
@@ -190,6 +201,7 @@ export interface AnalysisWorkspaceData {
     designSystem: Record<string, unknown> | null;
     componentResolution: Record<string, unknown> | null;
     destinationReadiness: Record<string, unknown> | null;
+    reconstructionManifest: Record<string, unknown> | null;
     classification: Record<string, unknown> | null;
     componentMatching: Record<string, unknown> | null;
     designSystemGaps: Record<string, unknown> | null;
@@ -535,6 +547,13 @@ export class AnalysisWorkspaceService {
             run.destinationReadinessId
           )
         : undefined);
+    const reconstructionManifest =
+      artifacts.reconstructionManifest ??
+      (run.reconstructionManifestId
+        ? await this.persistence.reconstructionManifests.getById(
+            run.reconstructionManifestId
+          )
+        : undefined);
     const match =
       artifacts.match ??
       (run.matchId ? await this.persistence.matches.getById(run.matchId) : undefined);
@@ -566,6 +585,7 @@ export class AnalysisWorkspaceService {
       ...(designSystem ? { designSystem } : {}),
       ...(componentResolution ? { componentResolution } : {}),
       ...(destinationReadiness ? { destinationReadiness } : {}),
+      ...(reconstructionManifest ? { reconstructionManifest } : {}),
       ...(classification ? { classification } : {}),
       ...(match ? { match } : {})
     });
@@ -719,7 +739,7 @@ export class AnalysisWorkspaceService {
       );
     }
 
-    const [report, reviewDecisions, capture, pageStructure, designSystem, componentResolution, destinationReadiness, _normalizedPage, classification, match] =
+    const [report, reviewDecisions, capture, pageStructure, designSystem, componentResolution, destinationReadiness, reconstructionManifest, _normalizedPage, classification, match] =
       await Promise.all([
         this.persistence.reports.getByAnalysisRunId(analysisRunId),
         this.persistence.reviewDecisions.listByAnalysisRunId(analysisRunId),
@@ -735,6 +755,11 @@ export class AnalysisWorkspaceService {
           : Promise.resolve(undefined),
         run.destinationReadinessId
           ? this.persistence.destinationReadiness.getById(run.destinationReadinessId)
+          : Promise.resolve(undefined),
+        run.reconstructionManifestId
+          ? this.persistence.reconstructionManifests.getById(
+              run.reconstructionManifestId
+            )
           : Promise.resolve(undefined),
         run.normalizationId
           ? this.persistence.normalizedPages.getById(run.normalizationId)
@@ -845,6 +870,21 @@ export class AnalysisWorkspaceService {
                 .map((diagnostic) => diagnostic.code)
             }
           : null,
+        reconstructionManifest: reconstructionManifest
+          ? {
+              status: reconstructionManifest.summary.status,
+              totalManifestNodes:
+                reconstructionManifest.summary.totalManifestNodes,
+              linkedComponentInstances:
+                reconstructionManifest.summary.linkedComponentInstances,
+              unresolvedPlaceholders:
+                reconstructionManifest.summary.unresolvedPlaceholders,
+              blockingNodes: reconstructionManifest.summary.blockingNodes,
+              warnings: reconstructionManifest.diagnostics
+                .filter((diagnostic) => diagnostic.severity !== "INFO")
+                .map((diagnostic) => diagnostic.code)
+            }
+          : null,
         componentMatching: match
           ? {
               elementMatches: match.elementMatches.map((item) => ({
@@ -938,6 +978,8 @@ export class AnalysisWorkspaceService {
         return this.executeComponentResolution(run, artifacts);
       case "DESTINATION_FIGMA_READINESS":
         return this.executeDestinationReadiness(run, artifacts);
+      case "RECONSTRUCTION_MANIFEST":
+        return this.executeReconstructionManifest(run, artifacts);
       case "UI_NORMALIZATION":
         return this.executeNormalization(run, artifacts);
       case "UI_CLASSIFICATION":
@@ -1472,6 +1514,97 @@ export class AnalysisWorkspaceService {
           : artifact.summary.overallStatus === "BLOCKED"
             ? "FAILED"
             : "PARTIALLY_COMPLETED",
+      outputReferences: [artifact.id],
+      warnings: artifact.diagnostics
+        .filter((diagnostic) => diagnostic.severity !== "INFO")
+        .map((diagnostic) => diagnostic.code),
+      retryable: artifact.diagnostics.some((diagnostic) => diagnostic.retryable)
+    });
+  }
+
+  private async executeReconstructionManifest(
+    run: AnalysisRun,
+    artifacts: StageArtifacts
+  ): Promise<
+    Result<
+      {
+        status: AnalysisRunStage["status"];
+        outputReferences: string[];
+        warnings: string[];
+        retryable: boolean;
+      },
+      DomainErrorType
+    >
+  > {
+    const pageStructure =
+      artifacts.pageStructure ??
+      (run.structureId
+        ? await this.persistence.pageStructures.getById(run.structureId)
+        : undefined);
+    const componentResolution =
+      artifacts.componentResolution ??
+      (run.componentResolutionId
+        ? await this.persistence.componentResolutions.getById(
+            run.componentResolutionId
+          )
+        : undefined);
+    const destinationReadiness =
+      artifacts.destinationReadiness ??
+      (run.destinationReadinessId
+        ? await this.persistence.destinationReadiness.getById(
+            run.destinationReadinessId
+          )
+        : undefined);
+
+    if (!pageStructure || !componentResolution || !destinationReadiness) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message:
+            "Reconstruction manifest requires the page structure, component resolution, and destination readiness artifacts."
+        })
+      );
+    }
+
+    const result = await this.dependencies.reconstructionManifestBuilder.build({
+      runId: run.id,
+      pageStructure,
+      componentResolution,
+      destinationReadiness
+    });
+    if (!result.ok) {
+      return result;
+    }
+
+    const artifact = ReconstructionManifestArtifactSchema.parse(result.value);
+    artifacts.reconstructionManifest = artifact;
+    await this.persistence.reconstructionManifests.save(artifact);
+    await this.updateRun(run, {
+      reconstructionManifestId: artifact.id,
+      artifactReferences: [
+        ...run.artifactReferences,
+        {
+          id: createStableId(
+            "asset",
+            artifact.id.replace(
+              "reconstruction_manifest_",
+              "reconstructionmanifestartifact"
+            )
+          ),
+          artifactType: "RECONSTRUCTION_MANIFEST_ARTIFACT",
+          referenceId: artifact.id,
+          label: "Reconstruction manifest artifact",
+          contentType: "application/json",
+          createdAt: artifact.generatedAt
+        }
+      ]
+    });
+
+    return ok({
+      status:
+        artifact.summary.status === "READY"
+          ? "COMPLETED"
+          : "PARTIALLY_COMPLETED",
       outputReferences: [artifact.id],
       warnings: artifact.diagnostics
         .filter((diagnostic) => diagnostic.severity !== "INFO")
@@ -2257,6 +2390,7 @@ export const createFixtureAnalysisWorkspace = (
     designSystems: new InMemoryDesignSystemDiscoveryRepository(),
     componentResolutions: new InMemoryComponentResolutionRepository(),
     destinationReadiness: new InMemoryDestinationReadinessRepository(),
+    reconstructionManifests: new InMemoryReconstructionManifestRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
@@ -2283,6 +2417,7 @@ export const createFixtureAnalysisWorkspace = (
     }),
     componentResolver: new DeterministicComponentResolverService(),
     destinationReadinessService: new DeterministicDestinationReadinessService(),
+    reconstructionManifestBuilder: new DeterministicReconstructionManifestBuilder(),
     matchingService: new FixtureComponentMatchingService({
       requests: persistence.matches,
       results: persistence.matches
@@ -2322,6 +2457,7 @@ export const createRealAnalysisWorkspace = (
     designSystems: new InMemoryDesignSystemDiscoveryRepository(),
     componentResolutions: new InMemoryComponentResolutionRepository(),
     destinationReadiness: new InMemoryDestinationReadinessRepository(),
+    reconstructionManifests: new InMemoryReconstructionManifestRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
@@ -2374,6 +2510,7 @@ export const createRealAnalysisWorkspace = (
     ),
     componentResolver: new DeterministicComponentResolverService(),
     destinationReadinessService: new DeterministicDestinationReadinessService(),
+    reconstructionManifestBuilder: new DeterministicReconstructionManifestBuilder(),
     matchingService: new ProductionComponentMatchingService({
       requests: persistence.matches,
       results: persistence.matches

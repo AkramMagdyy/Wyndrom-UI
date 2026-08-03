@@ -7,25 +7,18 @@ import {
   AnalysisRequestManager,
   buildRealModeRequestPath,
   canRunAnalysis,
-  filterDestinationReadinessResults,
   filterComponentResolutionResults,
-  filterDesignSystemGapItems,
-  filterDesignSystemComponents,
-  filterDesignSystemComponentSets,
   filterComponentMatchResults,
   filterClassifiedUiElements,
   filterCapturedUiElements,
+  filterDestinationReadinessResults,
+  filterDesignSystemComponents,
+  filterDesignSystemComponentSets,
+  filterDesignSystemGapItems,
+  filterReconstructionManifestNodes,
   filterReviewQueueItems,
-  getDesignSystemComponents,
-  getDesignSystemComponentSets,
-  getDesignSystemPublicationStatusLabel,
-  getDesignSystemSnapshot,
   getCapturedUiElementById,
-  getDesignSystemGapForCapturedElement,
-  getDesignSystemGapForClassification,
-  getDesignSystemGapItems,
-  getDestinationReadinessResults,
-  getDestinationReadinessSummary,
+  getCapturedUiElementTypeOptions,
   getComponentMatchForCapturedElement,
   getComponentMatchForClassification,
   getComponentMatchResults,
@@ -33,31 +26,42 @@ import {
   getComponentResolutionComponentFamilyOptions,
   getComponentResolutionResults,
   getComponentResolutionStructureKindOptions,
-  formatDuration,
-  formatPercentage,
-  getBlockingChecks,
   getClassificationForCapturedElement,
   getClassificationPrimaryTypeOptions,
   getClassifiedUiElements,
-  getCapturedUiElementTypeOptions,
   getCapturedUiElements,
+  getDestinationReadinessResults,
+  getDestinationReadinessSummary,
+  getDesignSystemComponents,
+  getDesignSystemComponentSets,
+  getDesignSystemGapForCapturedElement,
+  getDesignSystemGapForClassification,
+  getDesignSystemGapItems,
+  getDesignSystemPublicationStatusLabel,
+  getDesignSystemSnapshot,
   getEnvironmentLabel,
+  getBlockingChecks,
+  getReconstructionManifestNodes,
+  getReconstructionManifestSummary,
+  getSelectedReconstructionManifestNode,
   getSelectedDesignSystemGapItem,
   getSelectedDestinationReadinessResult,
+  getSelectedCapturedUiElement,
+  getSelectedClassifiedUiElement,
+  getSelectedComponentMatchResult,
+  getSelectedComponentResolutionResult,
+  getSelectedDesignSystemComponent,
+  getSelectedDesignSystemComponentSet,
+  getSelectedReviewQueueItem,
   getPreflightStatusLabel,
   getReviewQueueItems,
   getResultHeadline,
-  getAnalysisSourceSummary,
-  getSelectedComponentResolutionResult,
-  getSelectedReviewQueueItem,
-  getSelectedComponentMatchResult,
-  getSelectedDesignSystemComponent,
-  getSelectedDesignSystemComponentSet,
-  getSelectedClassifiedUiElement,
-  getSelectedCapturedUiElement,
   getStageViewModels,
   getStatusLabel,
   getSummaryMetricValue,
+  getAnalysisSourceSummary,
+  formatDuration,
+  formatPercentage,
   stringifyRawResponse,
   type AnalysisUiError,
   type ClassificationConfidenceFilter,
@@ -71,6 +75,8 @@ import {
   type DesignSystemDiscoveryPublicationFilter,
   type DesignSystemGapStatusFilter,
   type DesignSystemGapTypeFilter,
+  type ReconstructionManifestStatusFilter,
+  type ReconstructionManifestStrategyFilter,
   type ReviewQueuePriorityFilter,
   type ReviewQueueSeverityFilter,
   type ReviewQueueStatusFilter,
@@ -90,6 +96,7 @@ type ResultTab =
   | "design-system"
   | "component-resolution"
   | "destination-readiness"
+  | "reconstruction-manifest"
   | "classification"
   | "component-matches"
   | "review-queue"
@@ -103,6 +110,7 @@ const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
   { id: "design-system", label: "Design System" },
   { id: "component-resolution", label: "Component Resolution" },
   { id: "destination-readiness", label: "Destination Readiness" },
+  { id: "reconstruction-manifest", label: "Reconstruction Manifest" },
   { id: "classification", label: "Classification" },
   { id: "component-matches", label: "Component Matches" },
   { id: "review-queue", label: "Review Queue" },
@@ -122,6 +130,13 @@ const formatCapturedUiElementTypeLabel = (value: string): string =>
 
 const formatCapturedUiFlagLabel = (value: boolean): string =>
   value ? "Yes" : "No";
+
+const formatManifestStatusLabel = (value: string): string =>
+  value
+    .split(/[_-]/g)
+    .filter((part) => part.length > 0)
+    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`)
+    .join(" ");
 
 const formatReviewQueueHeadline = (classifiedType: string): string =>
   `${classifiedType} requires review`;
@@ -274,6 +289,11 @@ export default function AnalysisWorkspace(props: {
   initialDestinationReadinessPublication?: DestinationReadinessPublicationFilter;
   initialDestinationReadinessBlockingOnly?: boolean;
   initialSelectedDestinationReadinessId?: string | null;
+  initialReconstructionManifestSearchQuery?: string;
+  initialReconstructionManifestStatus?: ReconstructionManifestStatusFilter;
+  initialReconstructionManifestStrategy?: ReconstructionManifestStrategyFilter;
+  initialReconstructionManifestBlockingOnly?: boolean;
+  initialSelectedReconstructionManifestNodeId?: string | null;
   initialReviewQueueSearchQuery?: string;
   initialReviewQueueType?: ReviewQueueTypeFilter;
   initialReviewQueuePriority?: ReviewQueuePriorityFilter;
@@ -405,6 +425,20 @@ export default function AnalysisWorkspace(props: {
     useState(props.initialDestinationReadinessBlockingOnly ?? false);
   const [selectedDestinationReadinessResolutionId, setSelectedDestinationReadinessResolutionId] =
     useState<string | null>(props.initialSelectedDestinationReadinessId ?? null);
+  const [reconstructionManifestSearchQuery, setReconstructionManifestSearchQuery] =
+    useState(props.initialReconstructionManifestSearchQuery ?? "");
+  const [reconstructionManifestStatus, setReconstructionManifestStatus] =
+    useState<ReconstructionManifestStatusFilter>(
+      props.initialReconstructionManifestStatus ?? "all"
+    );
+  const [reconstructionManifestStrategy, setReconstructionManifestStrategy] =
+    useState<ReconstructionManifestStrategyFilter>(
+      props.initialReconstructionManifestStrategy ?? "all"
+    );
+  const [reconstructionManifestBlockingOnly, setReconstructionManifestBlockingOnly] =
+    useState(props.initialReconstructionManifestBlockingOnly ?? false);
+  const [selectedReconstructionManifestNodeId, setSelectedReconstructionManifestNodeId] =
+    useState<string | null>(props.initialSelectedReconstructionManifestNodeId ?? null);
   const [componentMatchSearchQuery, setComponentMatchSearchQuery] = useState(
     props.initialComponentMatchSearchQuery ?? ""
   );
@@ -720,6 +754,8 @@ export default function AnalysisWorkspace(props: {
   const componentResolutionResults = getComponentResolutionResults(snapshot);
   const destinationReadinessSummary = getDestinationReadinessSummary(snapshot);
   const destinationReadinessResults = getDestinationReadinessResults(snapshot);
+  const reconstructionManifestSummary = getReconstructionManifestSummary(snapshot);
+  const reconstructionManifestNodes = getReconstructionManifestNodes(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
   const reviewQueueItems = getReviewQueueItems(snapshot);
   const designSystemGapItems = getDesignSystemGapItems(snapshot);
@@ -770,6 +806,16 @@ export default function AnalysisWorkspace(props: {
       status: destinationReadinessStatus,
       publication: destinationReadinessPublication,
       blockingOnly: destinationReadinessBlockingOnly
+    }
+  );
+  const filteredReconstructionManifestNodes = filterReconstructionManifestNodes(
+    reconstructionManifestNodes,
+    reconstructionManifestSummary,
+    {
+      searchQuery: reconstructionManifestSearchQuery,
+      status: reconstructionManifestStatus,
+      creationStrategy: reconstructionManifestStrategy,
+      blockingOnly: reconstructionManifestBlockingOnly
     }
   );
   const filteredComponentMatchResults = filterComponentMatchResults(
@@ -860,6 +906,10 @@ export default function AnalysisWorkspace(props: {
   const selectedDestinationReadiness = getSelectedDestinationReadinessResult(
     filteredDestinationReadinessResults,
     selectedDestinationReadinessResolutionId
+  );
+  const selectedReconstructionManifestNode = getSelectedReconstructionManifestNode(
+    filteredReconstructionManifestNodes,
+    selectedReconstructionManifestNodeId
   );
   const selectedComponentMatch = getSelectedComponentMatchResult(
     filteredComponentMatchResults,
@@ -979,6 +1029,34 @@ export default function AnalysisWorkspace(props: {
       setSelectedComponentResolutionId(selectedComponentResolution?.id ?? null);
     }
   }, [selectedComponentResolution?.id, selectedComponentResolutionId]);
+
+  useEffect(() => {
+    if (
+      selectedDestinationReadiness?.resolutionId !==
+      selectedDestinationReadinessResolutionId
+    ) {
+      setSelectedDestinationReadinessResolutionId(
+        selectedDestinationReadiness?.resolutionId ?? null
+      );
+    }
+  }, [
+    selectedDestinationReadiness?.resolutionId,
+    selectedDestinationReadinessResolutionId
+  ]);
+
+  useEffect(() => {
+    if (
+      selectedReconstructionManifestNode?.id !==
+      selectedReconstructionManifestNodeId
+    ) {
+      setSelectedReconstructionManifestNodeId(
+        selectedReconstructionManifestNode?.id ?? null
+      );
+    }
+  }, [
+    selectedReconstructionManifestNode?.id,
+    selectedReconstructionManifestNodeId
+  ]);
 
   useEffect(() => {
     if (selectedComponentMatch?.id !== selectedComponentMatchId) {
@@ -4062,6 +4140,384 @@ export default function AnalysisWorkspace(props: {
                             </h4>
                             <p className={styles.emptyCopy}>
                               Adjust the search or filters to reveal more eligibility rows.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
+                ) : null}
+
+                {selectedTab === "reconstruction-manifest" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Reconstruction Manifest</h3>
+                    <p className={styles.tabText}>
+                      Inspect the deterministic, read-only generation plan built from
+                      Page Structure, Component Resolution, and Destination Readiness.
+                    </p>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis to load the Reconstruction Manifest explorer.
+                        </p>
+                      </div>
+                    ) : !reconstructionManifestSummary ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Reconstruction Manifest details are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          This response does not include the Phase 6 manifest artifact,
+                          so the explorer stays in its backward-compatible empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Status: {formatManifestStatusLabel(reconstructionManifestSummary.status)}
+                          </span>
+                          <span className={styles.tag}>
+                            Destination:{" "}
+                            {formatManifestStatusLabel(
+                              reconstructionManifestSummary.destinationReadiness
+                            )}
+                          </span>
+                          <span className={styles.tag}>
+                            Nodes: {reconstructionManifestSummary.totalManifestNodes}
+                          </span>
+                          <span className={styles.tag}>
+                            Operations: {reconstructionManifestSummary.totalOperations}
+                          </span>
+                          <span className={styles.tag}>
+                            Linked instances:{" "}
+                            {reconstructionManifestSummary.linkedComponentInstances}
+                          </span>
+                          <span className={styles.tag}>
+                            Placeholders:{" "}
+                            {reconstructionManifestSummary.unresolvedPlaceholders}
+                          </span>
+                          <span className={styles.tag}>
+                            Blocking: {reconstructionManifestSummary.blockingNodes}
+                          </span>
+                        </div>
+
+                        <div className={styles.capturedUiDefinitionGrid}>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Planner version</span>
+                            <p className={styles.definitionValue}>
+                              {reconstructionManifestSummary.plannerVersion}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Generation allowed</span>
+                            <p className={styles.definitionValue}>
+                              {reconstructionManifestSummary.generationAllowed ? "Yes" : "No"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Proposed page</span>
+                            <p className={styles.definitionValue}>
+                              {reconstructionManifestSummary.proposedPageName}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Proposed section</span>
+                            <p className={styles.definitionValue}>
+                              {reconstructionManifestSummary.proposedSectionName}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Proposed root frame</span>
+                            <p className={styles.definitionValue}>
+                              {reconstructionManifestSummary.proposedRootFrameName}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Warnings</span>
+                            <p className={styles.definitionValue}>
+                              {reconstructionManifestSummary.warnings.length > 0
+                                ? reconstructionManifestSummary.warnings
+                                    .map((warning) => warning.message)
+                                    .join(" | ")
+                                : "No manifest warnings"}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className={styles.capturedUiToolbar}>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Search</span>
+                            <input
+                              type="search"
+                              value={reconstructionManifestSearchQuery}
+                              onChange={(event) =>
+                                setReconstructionManifestSearchQuery(event.target.value)
+                              }
+                              placeholder="Search node, kind, strategy, component, or warning"
+                              className={styles.capturedUiInput}
+                              aria-label="Search reconstruction manifest nodes"
+                            />
+                          </label>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Manifest status</span>
+                            <select
+                              value={reconstructionManifestStatus}
+                              onChange={(event) =>
+                                setReconstructionManifestStatus(
+                                  event.target.value as ReconstructionManifestStatusFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter reconstruction manifest by status"
+                            >
+                              <option value="all">All statuses</option>
+                              <option value="ready">Ready</option>
+                              <option value="ready_with_warnings">Ready with warnings</option>
+                              <option value="review_required">Review required</option>
+                              <option value="blocked">Blocked</option>
+                              <option value="not_configured">Not configured</option>
+                            </select>
+                          </label>
+                          <label className={styles.capturedUiField}>
+                            <span className={styles.definitionLabel}>Creation strategy</span>
+                            <select
+                              value={reconstructionManifestStrategy}
+                              onChange={(event) =>
+                                setReconstructionManifestStrategy(
+                                  event.target.value as ReconstructionManifestStrategyFilter
+                                )
+                              }
+                              className={styles.capturedUiSelect}
+                              aria-label="Filter reconstruction manifest by creation strategy"
+                            >
+                              <option value="all">All strategies</option>
+                              <option value="create_linked_component_instance">
+                                Linked component instance
+                              </option>
+                              <option value="create_primitive">Primitive</option>
+                              <option value="create_text_node">Text node</option>
+                              <option value="create_image_node">Image node</option>
+                              <option value="create_placeholder">Placeholder</option>
+                              <option value="skip_covered_by_parent">Covered by parent</option>
+                              <option value="blocked">Blocked</option>
+                            </select>
+                          </label>
+                          <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
+                            <span className={styles.definitionLabel}>Result flags</span>
+                            <span className={styles.checkboxLabel}>
+                              <input
+                                type="checkbox"
+                                checked={reconstructionManifestBlockingOnly}
+                                onChange={(event) =>
+                                  setReconstructionManifestBlockingOnly(event.target.checked)
+                                }
+                                aria-label="Show only blocking reconstruction manifest nodes"
+                              />
+                              Blocking only
+                            </span>
+                          </label>
+                        </div>
+
+                        {reconstructionManifestSummary.status === "NOT_CONFIGURED" ? (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              Reconstruction Manifest not configured.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Older runs remain compatible, but this run does not yet include
+                              a destination-backed manifest plan.
+                            </p>
+                          </div>
+                        ) : filteredReconstructionManifestNodes.length > 0 ? (
+                          <div className={styles.capturedUiExplorerGrid}>
+                            <div className={styles.capturedUiList}>
+                              {filteredReconstructionManifestNodes.map((node) => (
+                                <button
+                                  type="button"
+                                  key={node.id}
+                                  className={`${styles.capturedUiCard} ${
+                                    selectedReconstructionManifestNode?.id === node.id
+                                      ? styles.capturedUiCardSelected
+                                      : ""
+                                  }`}
+                                  onClick={() => setSelectedReconstructionManifestNodeId(node.id)}
+                                  aria-pressed={selectedReconstructionManifestNode?.id === node.id}
+                                >
+                                  <div className={styles.capturedUiCardHeader}>
+                                    <div>
+                                      <h4 className={styles.detailTitle}>
+                                        {node.name}
+                                      </h4>
+                                      <p className={styles.detailCopy}>
+                                        {formatManifestStatusLabel(node.kind)} ·{" "}
+                                        {node.componentName ?? "No linked component"}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`${styles.statusChip} ${
+                                        node.blocking
+                                          ? styles.statusFailed
+                                          : node.creationStrategy ===
+                                                "CREATE_LINKED_COMPONENT_INSTANCE"
+                                            ? styles.statusCompleted
+                                            : node.creationStrategy === "CREATE_PLACEHOLDER"
+                                              ? styles.statusWarning
+                                              : styles.statusPending
+                                      }`}
+                                    >
+                                      {formatManifestStatusLabel(node.creationStrategy)}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiMeta}>
+                                    <span>Children: {node.childCount}</span>
+                                    <span>Warnings: {node.warningCount}</span>
+                                    <span>
+                                      Size: {node.geometry.width}×{node.geometry.height}
+                                    </span>
+                                  </div>
+                                  <p className={styles.capturedUiPreview}>
+                                    {node.fallbackDecision
+                                      ? `Fallback: ${formatManifestStatusLabel(node.fallbackDecision)}`
+                                      : "Deterministic node planning available."}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+
+                            <aside
+                              className={styles.capturedUiDetailsPanel}
+                              aria-label="Selected reconstruction manifest node details"
+                            >
+                              {selectedReconstructionManifestNode ? (
+                                <>
+                                  <div className={styles.detailHeader}>
+                                    <h4 className={styles.detailTitle}>
+                                      Reconstruction manifest node details
+                                    </h4>
+                                    <span className={styles.tag}>
+                                      #{selectedReconstructionManifestNode.sourceOrder}
+                                    </span>
+                                  </div>
+                                  <div className={styles.capturedUiDefinitionGrid}>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Node ID</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.id}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Parent ID</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.parentId ?? "Root"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Kind</span>
+                                      <p className={styles.definitionValue}>
+                                        {formatManifestStatusLabel(
+                                          selectedReconstructionManifestNode.kind
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Creation strategy</span>
+                                      <p className={styles.definitionValue}>
+                                        {formatManifestStatusLabel(
+                                          selectedReconstructionManifestNode.creationStrategy
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.componentName ??
+                                          "Not linked"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component key</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.componentKey ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Structure IDs</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.sourceStructureNodeIds.join(
+                                          ", "
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Resolution IDs</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.sourceResolutionIds
+                                          .length > 0
+                                          ? selectedReconstructionManifestNode.sourceResolutionIds.join(
+                                              ", "
+                                            )
+                                          : "None"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Bounding size</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.geometry.width} ×{" "}
+                                        {selectedReconstructionManifestNode.geometry.height}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Fallback decision</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.fallbackDecision
+                                          ? formatManifestStatusLabel(
+                                              selectedReconstructionManifestNode.fallbackDecision
+                                            )
+                                          : "Not required"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Blocking</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.blocking ? "Yes" : "No"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Child count</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.childCount}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Warning count</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedReconstructionManifestNode.warningCount}
+                                      </p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className={styles.emptyState}>
+                                  <h4 className={styles.emptyTitle}>
+                                    No manifest node selected.
+                                  </h4>
+                                  <p className={styles.emptyCopy}>
+                                    Choose a manifest node to inspect its safe planning details.
+                                  </p>
+                                </div>
+                              )}
+                            </aside>
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No manifest nodes match the current filters.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Adjust the search or filters to reveal more planned nodes.
                             </p>
                           </div>
                         )}

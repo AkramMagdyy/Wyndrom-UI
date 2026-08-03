@@ -11,6 +11,8 @@ import type {
   DesignSystemGapItemSnapshot,
   DesignSystemSnapshot,
   PreflightCheck,
+  ReconstructionManifestNodeSnapshot,
+  ReconstructionManifestSummarySnapshot,
   ReviewQueueItemSnapshot,
   RealModePreflightReport
 } from "./analysis-dashboard";
@@ -79,6 +81,22 @@ export type DestinationReadinessPublicationFilter =
   | "published"
   | "local_only"
   | "unknown";
+export type ReconstructionManifestStatusFilter =
+  | "all"
+  | "ready"
+  | "ready_with_warnings"
+  | "review_required"
+  | "blocked"
+  | "not_configured";
+export type ReconstructionManifestStrategyFilter =
+  | "all"
+  | "create_linked_component_instance"
+  | "create_primitive"
+  | "create_text_node"
+  | "create_image_node"
+  | "create_placeholder"
+  | "skip_covered_by_parent"
+  | "blocked";
 export type ReviewQueuePriorityFilter = "all" | "low" | "medium" | "high" | "critical";
 export type ReviewQueueTypeFilter =
   | "all"
@@ -166,6 +184,13 @@ export interface DestinationReadinessExplorerFilters {
   blockingOnly: boolean;
 }
 
+export interface ReconstructionManifestExplorerFilters {
+  searchQuery: string;
+  status: ReconstructionManifestStatusFilter;
+  creationStrategy: ReconstructionManifestStrategyFilter;
+  blockingOnly: boolean;
+}
+
 export interface ReviewQueueExplorerFilters {
   searchQuery: string;
   reviewType: ReviewQueueTypeFilter;
@@ -200,6 +225,8 @@ type ClassifiedUiElement = ClassifiedUiElementSnapshot;
 type ComponentResolutionResult = ComponentResolutionResultSnapshot;
 type DestinationReadinessResult = DestinationReadinessResultSnapshot;
 type DestinationReadinessSummary = DestinationReadinessSummarySnapshot;
+type ReconstructionManifestSummary = ReconstructionManifestSummarySnapshot;
+type ReconstructionManifestNode = ReconstructionManifestNodeSnapshot;
 type ComponentMatchResult = ComponentMatchResultSnapshot;
 type ReviewQueueItem = ReviewQueueItemSnapshot;
 type DesignSystemGapItem = DesignSystemGapItemSnapshot;
@@ -235,6 +262,8 @@ export const ANALYSIS_STAGE_ORDER = [
   "PAGE_STRUCTURE_UNDERSTANDING",
   "DESIGN_SYSTEM_DISCOVERY",
   "COMPONENT_INSTANCE_RESOLUTION",
+  "DESTINATION_FIGMA_READINESS",
+  "RECONSTRUCTION_MANIFEST",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -251,6 +280,10 @@ const STAGE_DESCRIPTIONS: Record<(typeof ANALYSIS_STAGE_ORDER)[number], string> 
     "Discovers reusable Figma assets and builds the Design System artifact.",
   COMPONENT_INSTANCE_RESOLUTION:
     "Resolves structure nodes against design-system component instances.",
+  DESTINATION_FIGMA_READINESS:
+    "Validates destination Figma readiness for safe cross-file generation.",
+  RECONSTRUCTION_MANIFEST:
+    "Builds the deterministic reconstruction manifest for later design generation.",
   UI_NORMALIZATION: "Converts captured structure into normalized UI evidence.",
   UI_CLASSIFICATION: "Classifies interface elements into known UI types.",
   FIGMA_CATALOG_LOADING: "Loads the design-system catalog from the configured source.",
@@ -896,6 +929,15 @@ export const getDestinationReadinessResults = (
   snapshot: DashboardSnapshot | null
 ): DestinationReadinessResult[] => snapshot?.destinationReadinessResults ?? [];
 
+export const getReconstructionManifestSummary = (
+  snapshot: DashboardSnapshot | null
+): ReconstructionManifestSummary | null =>
+  snapshot?.reconstructionManifestSummary ?? null;
+
+export const getReconstructionManifestNodes = (
+  snapshot: DashboardSnapshot | null
+): ReconstructionManifestNode[] => snapshot?.reconstructionManifestNodes ?? [];
+
 export const filterDestinationReadinessResults = (
   items: DestinationReadinessResult[],
   filters: DestinationReadinessExplorerFilters
@@ -947,6 +989,58 @@ export const getSelectedDestinationReadinessResult = (
 
   if (selectedResolutionId) {
     const matched = items.find((item) => item.resolutionId === selectedResolutionId);
+    if (matched) {
+      return matched;
+    }
+  }
+
+  return items[0] ?? null;
+};
+
+export const filterReconstructionManifestNodes = (
+  items: ReconstructionManifestNode[],
+  summary: ReconstructionManifestSummary | null,
+  filters: ReconstructionManifestExplorerFilters
+): ReconstructionManifestNode[] => {
+  const normalizedQuery = normalizeSearchText(filters.searchQuery);
+
+  return items.filter((item) => {
+    if (
+      filters.creationStrategy !== "all" &&
+      item.creationStrategy.toLowerCase() !== filters.creationStrategy
+    ) {
+      return false;
+    }
+
+    if (filters.blockingOnly && !item.blocking) {
+      return false;
+    }
+
+    if (filters.status !== "all") {
+      const normalizedStatus = summary?.status.toLowerCase() ?? "not_configured";
+      if (normalizedStatus !== filters.status) {
+        return false;
+      }
+    }
+
+    if (!normalizedQuery) {
+      return true;
+    }
+
+    return item.searchableText.includes(normalizedQuery);
+  });
+};
+
+export const getSelectedReconstructionManifestNode = (
+  items: ReconstructionManifestNode[],
+  selectedNodeId: string | null
+): ReconstructionManifestNode | null => {
+  if (items.length === 0) {
+    return null;
+  }
+
+  if (selectedNodeId) {
+    const matched = items.find((item) => item.id === selectedNodeId);
     if (matched) {
       return matched;
     }

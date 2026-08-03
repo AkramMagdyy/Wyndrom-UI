@@ -11,6 +11,7 @@ import type {
   DestinationReadinessArtifact,
   PageStructureArtifact,
   ProductionPageCapture,
+  ReconstructionManifestArtifact,
   UIClassificationResult
 } from "../../../../dist/packages/shared-types/src/index.js";
 import {
@@ -93,6 +94,8 @@ export interface DashboardSnapshot {
   componentResolutionResults?: ComponentResolutionResultSnapshot[];
   destinationReadinessSummary?: DestinationReadinessSummarySnapshot;
   destinationReadinessResults?: DestinationReadinessResultSnapshot[];
+  reconstructionManifestSummary?: ReconstructionManifestSummarySnapshot;
+  reconstructionManifestNodes?: ReconstructionManifestNodeSnapshot[];
   componentMatchResults?: ComponentMatchResultSnapshot[];
   reviewQueueItems?: ReviewQueueItemSnapshot[];
   designSystemGapItems?: DesignSystemGapItemSnapshot[];
@@ -538,6 +541,82 @@ export interface DestinationReadinessResultSnapshot {
   sourceOrder: number;
 }
 
+export interface ReconstructionManifestSummarySnapshot {
+  status:
+    | "READY"
+    | "READY_WITH_WARNINGS"
+    | "REVIEW_REQUIRED"
+    | "BLOCKED"
+    | "NOT_CONFIGURED";
+  plannerVersion: string;
+  destinationReadiness:
+    | "READY"
+    | "READY_WITH_WARNINGS"
+    | "UNVERIFIED"
+    | "BLOCKED";
+  generationAllowed: boolean;
+  proposedPageName: string;
+  proposedSectionName: string;
+  proposedRootFrameName: string;
+  totalManifestNodes: number;
+  totalOperations: number;
+  linkedComponentInstances: number;
+  primitiveNodes: number;
+  standaloneTextNodes: number;
+  imageNodes: number;
+  unresolvedPlaceholders: number;
+  reviewRequiredNodes: number;
+  blockingNodes: number;
+  uniqueComponentKeys: number;
+  truncated: boolean;
+  warnings: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
+}
+
+export interface ReconstructionManifestNodeSnapshot {
+  id: string;
+  parentId: string | null;
+  kind:
+    | "ROOT_FRAME"
+    | "FRAME"
+    | "AUTO_LAYOUT_FRAME"
+    | "COMPONENT_INSTANCE"
+    | "TEXT"
+    | "IMAGE"
+    | "RECTANGLE"
+    | "DIVIDER"
+    | "PLACEHOLDER"
+    | "SKIP";
+  name: string;
+  creationStrategy:
+    | "CREATE_PRIMITIVE"
+    | "CREATE_LINKED_COMPONENT_INSTANCE"
+    | "CREATE_TEXT_NODE"
+    | "CREATE_IMAGE_NODE"
+    | "CREATE_PLACEHOLDER"
+    | "SKIP_COVERED_BY_PARENT"
+    | "BLOCKED";
+  componentName?: string;
+  componentKey?: string;
+  sourceStructureNodeIds: string[];
+  sourceResolutionIds: string[];
+  childCount: number;
+  warningCount: number;
+  blocking: boolean;
+  fallbackDecision?: string;
+  geometry: {
+    width: number;
+    height: number;
+  };
+  searchableText: string;
+  sourceOrder: number;
+}
+
 export interface ReviewQueueItemSnapshot {
   id: string;
   capturedElementId: string;
@@ -683,6 +762,7 @@ const stageTitles: Record<string, string> = {
   PAGE_STRUCTURE_UNDERSTANDING: "Page Structure Understanding",
   DESIGN_SYSTEM_DISCOVERY: "Design System Discovery",
   COMPONENT_INSTANCE_RESOLUTION: "Component Instance Resolution",
+  RECONSTRUCTION_MANIFEST: "Reconstruction Manifest",
   UI_NORMALIZATION: "UI Normalization",
   UI_CLASSIFICATION: "UI Classification",
   FIGMA_CATALOG_LOADING: "Figma Catalog Loading",
@@ -2229,6 +2309,99 @@ const projectDestinationReadinessResults = (
   }));
 };
 
+const projectReconstructionManifestSummary = (
+  artifact: ReconstructionManifestArtifact
+): ReconstructionManifestSummarySnapshot => ({
+  status: artifact.summary.status,
+  plannerVersion: artifact.plannerVersion,
+  destinationReadiness: artifact.destinationPlan.destinationReadiness,
+  generationAllowed: artifact.destinationPlan.generationAllowed,
+  proposedPageName:
+    sanitizeSafeLabel(artifact.destinationPlan.proposedPageName, 120) ??
+    artifact.destinationPlan.proposedPageName,
+  proposedSectionName:
+    sanitizeSafeLabel(artifact.destinationPlan.proposedSectionName, 120) ??
+    artifact.destinationPlan.proposedSectionName,
+  proposedRootFrameName:
+    sanitizeSafeLabel(artifact.destinationPlan.proposedRootFrameName, 120) ??
+    artifact.destinationPlan.proposedRootFrameName,
+  totalManifestNodes: artifact.summary.totalManifestNodes,
+  totalOperations: artifact.summary.totalOperations,
+  linkedComponentInstances: artifact.summary.linkedComponentInstances,
+  primitiveNodes: artifact.summary.primitiveNodes,
+  standaloneTextNodes: artifact.summary.standaloneTextNodes,
+  imageNodes: artifact.summary.imageNodes,
+  unresolvedPlaceholders: artifact.summary.unresolvedPlaceholders,
+  reviewRequiredNodes: artifact.summary.reviewRequiredNodes,
+  blockingNodes: artifact.summary.blockingNodes,
+  uniqueComponentKeys: artifact.summary.uniqueComponentKeys,
+  truncated: artifact.summary.truncated,
+  warnings: artifact.diagnostics
+    .filter((diagnostic) => diagnostic.severity !== "INFO")
+    .map((diagnostic) => ({
+      code: diagnostic.code,
+      severity: diagnostic.severity,
+      stage: diagnostic.stage,
+      message: sanitizeSafeLabel(diagnostic.message, 220) ?? diagnostic.message,
+      retryable: diagnostic.retryable
+    }))
+});
+
+const projectReconstructionManifestNodes = (
+  artifact: ReconstructionManifestArtifact
+): ReconstructionManifestNodeSnapshot[] =>
+  artifact.flatNodes.map((node, index) => {
+    const componentName =
+      sanitizeSafeLabel(node.component?.componentName, 100) ??
+      node.component?.componentName;
+    const searchableText = [
+      node.id,
+      node.name,
+      node.kind,
+      node.creationStrategy,
+      componentName,
+      node.component?.componentSetName,
+      node.fallback?.decision,
+      ...node.sourceStructureNodeIds,
+      ...node.sourceResolutionIds,
+      ...(node.warnings ?? [])
+    ]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase()
+      .slice(0, 320);
+
+    return {
+      id: node.id,
+      parentId: node.parentId ?? null,
+      kind: node.kind,
+      name: sanitizeSafeLabel(node.name, 100) ?? node.name,
+      creationStrategy: node.creationStrategy,
+      ...(componentName ? { componentName } : {}),
+      ...(node.component?.componentKey
+        ? {
+            componentKey:
+              sanitizeSafeLabel(node.component.componentKey, 120) ??
+              node.component.componentKey
+          }
+        : {}),
+      sourceStructureNodeIds: node.sourceStructureNodeIds.slice(0, 12),
+      sourceResolutionIds: node.sourceResolutionIds.slice(0, 12),
+      childCount: node.childIds.length,
+      warningCount: node.warnings.length,
+      blocking:
+        node.creationStrategy === "BLOCKED" ||
+        node.fallback?.decision === "BLOCKING",
+      ...(node.fallback?.decision ? { fallbackDecision: node.fallback.decision } : {}),
+      geometry: {
+        width: Math.round(node.geometry.width),
+        height: Math.round(node.geometry.height)
+      },
+      searchableText,
+      sourceOrder: index + 1
+    };
+  });
+
 const projectReviewQueueItems = (
   match: Pick<ComponentMatch, "elementMatches" | "designSystemGaps" | "reviewItems">,
   capturedElements: CapturedUiElementSnapshot[],
@@ -2756,6 +2929,9 @@ export const projectDashboardSnapshot = async (
   const destinationReadinessSummary = result.destinationReadiness
     ? projectDestinationReadinessSummary(result.destinationReadiness)
     : undefined;
+  const reconstructionManifestSummary = result.reconstructionManifest
+    ? projectReconstructionManifestSummary(result.reconstructionManifest)
+    : undefined;
   const blockingIssueItems = result.run.stages.flatMap((stage) =>
     stage.failures.map((failure, index) =>
       toBlockingIssue(stage.stageType, failure, index)
@@ -2785,6 +2961,9 @@ export const projectDashboardSnapshot = async (
         result.destinationReadiness,
         result.pageStructure
       )
+    : undefined;
+  const reconstructionManifestNodes = result.reconstructionManifest
+    ? projectReconstructionManifestNodes(result.reconstructionManifest)
     : undefined;
   const reviewQueueItems =
     result.match && capturedUiElements && classifiedUiElements && componentMatchResults
@@ -2821,6 +3000,7 @@ export const projectDashboardSnapshot = async (
     ...(designSystem ? { designSystem } : {}),
     ...(componentResolutionSummary ? { componentResolutionSummary } : {}),
     ...(destinationReadinessSummary ? { destinationReadinessSummary } : {}),
+    ...(reconstructionManifestSummary ? { reconstructionManifestSummary } : {}),
     stageStatuses: result.run.stages.map((stage) => ({
       stage: stage.stageType,
       status: stage.status,
@@ -2837,6 +3017,7 @@ export const projectDashboardSnapshot = async (
     ...(classifiedUiElements ? { classifiedUiElements } : {}),
     ...(componentResolutionResults ? { componentResolutionResults } : {}),
     ...(destinationReadinessResults ? { destinationReadinessResults } : {}),
+    ...(reconstructionManifestNodes ? { reconstructionManifestNodes } : {}),
     ...(componentMatchResults ? { componentMatchResults } : {}),
     ...(reviewQueueItems ? { reviewQueueItems } : {}),
     ...(designSystemGapItems ? { designSystemGapItems } : {}),

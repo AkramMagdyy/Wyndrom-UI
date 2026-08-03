@@ -9,6 +9,7 @@ import {
   type ComponentResolutionArtifact,
   type DestinationReadinessArtifact,
   type DesignSystemDiscoveryArtifact,
+  type ReconstructionManifestArtifact,
   type MatchOverride,
   type PageStructureArtifact,
   type ClassificationOverride,
@@ -128,6 +129,12 @@ export interface DestinationReadinessRepository {
   save(artifact: DestinationReadinessArtifact): Promise<void>;
   getById(id: string): Promise<DestinationReadinessArtifact | undefined>;
   getByRunId(runId: string): Promise<DestinationReadinessArtifact | undefined>;
+}
+
+export interface ReconstructionManifestRepository {
+  save(artifact: ReconstructionManifestArtifact): Promise<void>;
+  getById(id: string): Promise<ReconstructionManifestArtifact | undefined>;
+  getByRunId(runId: string): Promise<ReconstructionManifestArtifact | undefined>;
 }
 
 export interface ComponentMatchRepository {
@@ -677,6 +684,29 @@ export class InMemoryDestinationReadinessRepository
   public async getByRunId(
     runId: string
   ): Promise<DestinationReadinessArtifact | undefined> {
+    const all = await this.store.list();
+    return all.find((artifact) => artifact.runId === runId);
+  }
+}
+
+export class InMemoryReconstructionManifestRepository
+  implements ReconstructionManifestRepository
+{
+  private readonly store = new InMemoryStore<ReconstructionManifestArtifact>();
+
+  public async save(artifact: ReconstructionManifestArtifact): Promise<void> {
+    await this.store.save(artifact);
+  }
+
+  public async getById(
+    id: string
+  ): Promise<ReconstructionManifestArtifact | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByRunId(
+    runId: string
+  ): Promise<ReconstructionManifestArtifact | undefined> {
     const all = await this.store.list();
     return all.find((artifact) => artifact.runId === runId);
   }

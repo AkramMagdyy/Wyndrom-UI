@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|component_resolution|destination_readiness|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|component_resolution|destination_readiness|reconstruction_manifest|reconstruction_manifest_node|reconstruction_operation|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -3276,6 +3276,7 @@ export const AnalysisRunStageTypeSchema = z.enum([
   "DESIGN_SYSTEM_DISCOVERY",
   "COMPONENT_INSTANCE_RESOLUTION",
   "DESTINATION_FIGMA_READINESS",
+  "RECONSTRUCTION_MANIFEST",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -3317,6 +3318,7 @@ export const AnalysisRunArtifactReferenceSchema = z.object({
     "DESIGN_SYSTEM_DISCOVERY_ARTIFACT",
     "COMPONENT_RESOLUTION_ARTIFACT",
     "DESTINATION_READINESS_ARTIFACT",
+    "RECONSTRUCTION_MANIFEST_ARTIFACT",
     "NORMALIZED_UI_TREE",
     "CLASSIFICATION_RESULT",
     "MATCHING_RESULT",
@@ -3426,7 +3428,7 @@ export const AnalysisRunProgressSchema = z.object({
   status: AnalysisRunStatusSchema,
   currentStage: AnalysisRunStageTypeSchema.optional(),
   completedStageCount: z.number().int().nonnegative().default(0),
-  totalStageCount: z.number().int().positive().default(11),
+  totalStageCount: z.number().int().positive().default(12),
   warningCount: z.number().int().nonnegative().default(0),
   blockingIssueCount: z.number().int().nonnegative().default(0),
   reviewItemCount: z.number().int().nonnegative().default(0),
@@ -3551,6 +3553,7 @@ export const AnalysisRunSchema = z.object({
   designSystemId: StableIdSchema.optional(),
   componentResolutionId: StableIdSchema.optional(),
   destinationReadinessId: StableIdSchema.optional(),
+  reconstructionManifestId: StableIdSchema.optional(),
   normalizationId: StableIdSchema.optional(),
   classificationId: StableIdSchema.optional(),
   catalogId: StableIdSchema.optional(),
@@ -3590,6 +3593,382 @@ export const GovernanceDecisionSchema = z.object({
   status: GovernanceDecisionStatusSchema,
   comments: z.array(ReviewCommentSchema),
   auditTrail: z.array(AuditEntrySchema)
+});
+
+export const ReconstructionManifestStatusSchema = z.enum([
+  "READY",
+  "READY_WITH_WARNINGS",
+  "REVIEW_REQUIRED",
+  "BLOCKED",
+  "NOT_CONFIGURED"
+]);
+
+export const ReconstructionManifestNodeKindSchema = z.enum([
+  "ROOT_FRAME",
+  "FRAME",
+  "AUTO_LAYOUT_FRAME",
+  "COMPONENT_INSTANCE",
+  "TEXT",
+  "IMAGE",
+  "RECTANGLE",
+  "DIVIDER",
+  "PLACEHOLDER",
+  "SKIP"
+]);
+
+export const ReconstructionCreationStrategySchema = z.enum([
+  "CREATE_PRIMITIVE",
+  "CREATE_LINKED_COMPONENT_INSTANCE",
+  "CREATE_TEXT_NODE",
+  "CREATE_IMAGE_NODE",
+  "CREATE_PLACEHOLDER",
+  "SKIP_COVERED_BY_PARENT",
+  "BLOCKED"
+]);
+
+export const ReconstructionManifestDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  stage: z.enum([
+    "INPUT",
+    "TREE_PLANNING",
+    "COMPONENT_PLANNING",
+    "LAYOUT_PLANNING",
+    "CONTENT_PLANNING",
+    "FALLBACK_PLANNING",
+    "OPERATION_PLANNING",
+    "VERIFICATION_PLANNING",
+    "NORMALIZATION"
+  ]),
+  message: z.string().min(1).max(240),
+  retryable: z.boolean().default(false),
+  suggestedAction: z.string().max(240).optional(),
+  safeContext: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .default({})
+});
+
+export const ReconstructionManifestOptionsSchema = z.object({
+  allowUnverifiedDestinationLibrary: z.boolean().default(true),
+  allowReviewRequiredComponents: z.boolean().default(false),
+  allowPrimitiveFallbacks: z.boolean().default(true),
+  allowMeaningfulPlaceholders: z.boolean().default(true),
+  maximumManifestNodes: z.number().int().positive().default(2000),
+  maximumDepth: z.number().int().positive().default(30),
+  maximumOperations: z.number().int().positive().default(10000),
+  blockingUnresolvedThreshold: z.number().int().nonnegative().default(1),
+  reviewRequiredThreshold: z.number().int().nonnegative().default(1)
+});
+
+export const ReconstructionDestinationPlanSchema = z.object({
+  destinationFileKeyReference: z.string().min(1),
+  destinationFileName: z.string().min(1).optional(),
+  proposedPageName: z.string().min(1).max(120),
+  proposedSectionName: z.string().min(1).max(120),
+  proposedRootFrameName: z.string().min(1).max(120),
+  destinationReadiness: z.enum([
+    "READY",
+    "READY_WITH_WARNINGS",
+    "UNVERIFIED",
+    "BLOCKED"
+  ]),
+  generationAllowed: z.boolean().default(false),
+  blockingReasons: z.array(z.string().min(1).max(160)).default([]),
+  warnings: z.array(z.string().min(1).max(160)).default([])
+});
+
+export const ReconstructionGeometryPlanSchema = z.object({
+  x: z.number().optional(),
+  y: z.number().optional(),
+  width: z.number().nonnegative(),
+  height: z.number().nonnegative(),
+  widthBehavior: z.enum(["FIXED", "HUG", "FILL", "UNKNOWN"]).default("UNKNOWN"),
+  heightBehavior: z.enum(["FIXED", "HUG", "FILL", "UNKNOWN"]).default("UNKNOWN"),
+  minWidth: z.number().nonnegative().optional(),
+  maxWidth: z.number().nonnegative().optional(),
+  minHeight: z.number().nonnegative().optional(),
+  maxHeight: z.number().nonnegative().optional(),
+  aspectRatio: z.number().positive().optional()
+});
+
+export const ReconstructionPaddingSchema = z.object({
+  top: z.number().nonnegative(),
+  right: z.number().nonnegative(),
+  bottom: z.number().nonnegative(),
+  left: z.number().nonnegative()
+});
+
+export const ReconstructionAlignmentSchema = z.object({
+  primary: z.enum(["START", "CENTER", "END", "SPACE_BETWEEN"]).optional(),
+  counter: z.enum(["START", "CENTER", "END", "STRETCH"]).optional()
+});
+
+export const ReconstructionLayoutPlanSchema = z.object({
+  mode: z.enum(["HORIZONTAL", "VERTICAL", "FREE", "NONE"]).default("NONE"),
+  primaryAxisSizing: z.enum(["FIXED", "HUG", "FILL", "UNKNOWN"]).default("UNKNOWN"),
+  counterAxisSizing: z.enum(["FIXED", "HUG", "FILL", "UNKNOWN"]).default("UNKNOWN"),
+  gap: z.number().nonnegative().optional(),
+  padding: ReconstructionPaddingSchema.optional(),
+  alignment: ReconstructionAlignmentSchema.optional(),
+  wrap: z.boolean().optional(),
+  clipContent: z.boolean().optional(),
+  absolutePositioning: z.boolean().optional(),
+  x: z.number().optional(),
+  y: z.number().optional()
+});
+
+export const ReconstructionAppearancePlanSchema = z.object({
+  background: z.string().min(1).max(80).optional(),
+  borderColor: z.string().min(1).max(80).optional(),
+  borderWidth: z.number().nonnegative().optional(),
+  borderRadius: z.number().nonnegative().optional(),
+  opacity: z.number().min(0).max(1).optional(),
+  shadow: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      blur: z.number().nonnegative(),
+      spread: z.number().optional(),
+      opacity: z.number().min(0).max(1)
+    })
+    .optional(),
+  clipContent: z.boolean().optional()
+});
+
+export const ReconstructionPropertyAssignmentSchema = z.object({
+  propertyName: z.string().min(1),
+  propertyType: z.enum(["TEXT", "BOOLEAN", "VARIANT", "INSTANCE_SWAP"]),
+  value: z.union([z.string(), z.boolean()]),
+  confidence: z.number().min(0).max(1),
+  sourceStructureNodeIds: z.array(StableIdSchema).default([]),
+  required: z.boolean().default(false)
+});
+
+export const ReconstructionTextAssignmentSchema = z.object({
+  targetName: z.string().min(1),
+  value: z.string().min(0).max(160),
+  targetPropertyName: z.string().min(1).optional(),
+  targetNodeReference: z.string().min(1).optional(),
+  confidence: z.number().min(0).max(1),
+  redacted: z.boolean().default(false)
+});
+
+export const ReconstructionInstanceSwapAssignmentSchema = z.object({
+  propertyName: z.string().min(1),
+  preferredComponentId: StableIdSchema.optional(),
+  preferredComponentName: z.string().min(1).optional(),
+  preferredComponentKey: z.string().min(1).optional(),
+  confidence: z.number().min(0).max(1),
+  warning: z.string().min(1).max(160).optional()
+});
+
+export const ReconstructionComponentPlanSchema = z.object({
+  discoveryComponentId: StableIdSchema,
+  resolutionId: StableIdSchema,
+  componentKey: z.string().min(1),
+  componentNodeId: z.string().min(1).optional(),
+  componentSetKey: z.string().min(1).optional(),
+  componentSetNodeId: z.string().min(1).optional(),
+  componentName: z.string().min(1),
+  componentSetName: z.string().min(1).optional(),
+  publicationStatus: z.literal("PUBLISHED"),
+  variantAssignments: z.record(z.string(), z.string()).default({}),
+  propertyAssignments: z.array(ReconstructionPropertyAssignmentSchema).default([]),
+  textAssignments: z.array(ReconstructionTextAssignmentSchema).default([]),
+  instanceSwapAssignments: z
+    .array(ReconstructionInstanceSwapAssignmentSchema)
+    .default([]),
+  crossFileEligibility: z.enum([
+    "READY",
+    "READY_WITH_UNVERIFIED_LIBRARY_ACCESS"
+  ]),
+  verificationRequirements: z.object({
+    requireLinkedInstance: z.boolean().default(true),
+    requireComponentKeyMatch: z.boolean().default(true),
+    requireNoDetach: z.boolean().default(true)
+  })
+});
+
+export const ReconstructionTextPlanSchema = z.object({
+  value: z.string().min(0).max(160),
+  sourceStructureNodeIds: z.array(StableIdSchema).default([]),
+  strategy: z.enum([
+    "COMPONENT_PROPERTY",
+    "TEXT_SLOT",
+    "NESTED_OVERRIDE",
+    "STANDALONE_TEXT"
+  ]),
+  targetPropertyName: z.string().min(1).optional(),
+  targetNodeReference: z.string().min(1).optional(),
+  alignment: z.string().min(1).max(40).optional(),
+  wrapping: z.enum(["AUTO_WIDTH", "AUTO_HEIGHT", "FIXED"]).optional(),
+  maxLines: z.number().int().positive().optional(),
+  redacted: z.boolean().default(false)
+});
+
+export const ReconstructionImagePlanSchema = z.object({
+  sourceReference: z.string().min(1).optional(),
+  sourceKind: z.enum([
+    "CAPTURED_SAFE_REFERENCE",
+    "DATA_REFERENCE",
+    "PLACEHOLDER"
+  ]),
+  fit: z.enum(["FILL", "FIT", "CROP", "TILE"]).default("FIT"),
+  preserveAspectRatio: z.boolean().default(true),
+  placeholderRequired: z.boolean().default(false),
+  altText: z.string().min(1).max(120).optional()
+});
+
+export const ReconstructionFallbackDecisionSchema = z.enum([
+  "PRIMITIVE_ALLOWED",
+  "PLACEHOLDER_REQUIRED",
+  "REVIEW_REQUIRED",
+  "BLOCKING",
+  "SKIP_DECORATIVE"
+]);
+
+export const ReconstructionFallbackPlanSchema = z.object({
+  decision: ReconstructionFallbackDecisionSchema,
+  placeholderLabel: z.string().min(1).max(80).optional(),
+  reason: z.string().min(1).max(160),
+  blocking: z.boolean().default(false)
+});
+
+export const ReconstructionContentPlanSchema = z.object({
+  text: ReconstructionTextPlanSchema.optional(),
+  image: ReconstructionImagePlanSchema.optional()
+});
+
+export const ReconstructionManifestNodeRecordSchema = z.object({
+  id: StableIdSchema,
+  parentId: StableIdSchema.nullable(),
+  childIds: z.array(StableIdSchema).default([]),
+  sourceStructureNodeIds: z.array(StableIdSchema).default([]),
+  sourceResolutionIds: z.array(StableIdSchema).default([]),
+  kind: ReconstructionManifestNodeKindSchema,
+  name: z.string().min(1).max(120),
+  creationStrategy: ReconstructionCreationStrategySchema,
+  geometry: ReconstructionGeometryPlanSchema,
+  layout: ReconstructionLayoutPlanSchema,
+  appearance: ReconstructionAppearancePlanSchema.optional(),
+  component: ReconstructionComponentPlanSchema.optional(),
+  content: ReconstructionContentPlanSchema.optional(),
+  fallback: ReconstructionFallbackPlanSchema.optional(),
+  order: z.number().int().nonnegative(),
+  confidence: z.number().min(0).max(1),
+  warnings: z.array(z.string().min(1).max(160)).default([])
+});
+
+interface ReconstructionManifestNodeShape
+  extends z.infer<typeof ReconstructionManifestNodeRecordSchema> {
+  children: ReconstructionManifestNodeShape[];
+}
+
+export const ReconstructionManifestNodeSchema: z.ZodType<ReconstructionManifestNodeShape> =
+  z.lazy(() =>
+    ReconstructionManifestNodeRecordSchema.extend({
+      children: z.array(ReconstructionManifestNodeSchema).default([])
+    })
+  );
+
+export const ReconstructionOperationKindSchema = z.enum([
+  "PREPARE_DESTINATION",
+  "ENSURE_GENERATED_PAGE",
+  "CREATE_GENERATED_SECTION",
+  "CREATE_ROOT_FRAME",
+  "CREATE_FRAME",
+  "CREATE_COMPONENT_INSTANCE",
+  "APPLY_VARIANTS",
+  "APPLY_COMPONENT_PROPERTIES",
+  "APPLY_TEXT",
+  "APPLY_IMAGE",
+  "SET_LAYOUT",
+  "SET_GEOMETRY",
+  "SET_APPEARANCE",
+  "APPEND_CHILD",
+  "VERIFY_NODE",
+  "VERIFY_COMPONENT_LINK",
+  "FINALIZE_SECTION"
+]);
+
+export const ReconstructionOperationSchema = z.object({
+  id: StableIdSchema,
+  order: z.number().int().nonnegative(),
+  kind: ReconstructionOperationKindSchema,
+  targetManifestNodeId: StableIdSchema.optional(),
+  dependencyOperationIds: z.array(StableIdSchema).default([]),
+  required: z.boolean().default(true),
+  retryable: z.boolean().default(false),
+  safePayload: z.record(z.string(), z.unknown()).default({})
+});
+
+export const ReconstructionVerificationPlanSchema = z.object({
+  expectedRootFrames: z.number().int().nonnegative(),
+  expectedManifestNodes: z.number().int().nonnegative(),
+  expectedComponentInstances: z.number().int().nonnegative(),
+  expectedPrimitiveNodes: z.number().int().nonnegative(),
+  expectedTextNodes: z.number().int().nonnegative(),
+  expectedImageNodes: z.number().int().nonnegative(),
+  expectedPlaceholders: z.number().int().nonnegative(),
+  requiredLinkedComponentKeys: z.array(z.string().min(1)).default([]),
+  requiredVariantAssignments: z.number().int().nonnegative(),
+  requiredPropertyAssignments: z.number().int().nonnegative(),
+  requiredTextAssignments: z.number().int().nonnegative(),
+  requiredManifestNodeIds: z.array(StableIdSchema).default([]),
+  allowedSkippedManifestNodeIds: z.array(StableIdSchema).default([]),
+  requireNoDetachedInstances: z.boolean().default(true),
+  requireRootFrame: z.boolean().default(true),
+  requireChildOrderValidation: z.boolean().default(true)
+});
+
+export const ReconstructionManifestSummarySchema = z.object({
+  totalManifestNodes: z.number().int().nonnegative(),
+  maximumDepth: z.number().int().nonnegative(),
+  totalOperations: z.number().int().nonnegative(),
+  rootFrames: z.number().int().nonnegative(),
+  structuralFrames: z.number().int().nonnegative(),
+  autoLayoutFrames: z.number().int().nonnegative(),
+  linkedComponentInstances: z.number().int().nonnegative(),
+  uniqueComponentKeys: z.number().int().nonnegative(),
+  variantAssignments: z.number().int().nonnegative(),
+  textPropertyAssignments: z.number().int().nonnegative(),
+  booleanPropertyAssignments: z.number().int().nonnegative(),
+  instanceSwapAssignments: z.number().int().nonnegative(),
+  standaloneTextNodes: z.number().int().nonnegative(),
+  imageNodes: z.number().int().nonnegative(),
+  primitiveNodes: z.number().int().nonnegative(),
+  coveredByParentNodes: z.number().int().nonnegative(),
+  unresolvedPlaceholders: z.number().int().nonnegative(),
+  reviewRequiredNodes: z.number().int().nonnegative(),
+  blockingNodes: z.number().int().nonnegative(),
+  skippedDecorativeNodes: z.number().int().nonnegative(),
+  readyNodes: z.number().int().nonnegative(),
+  warningNodes: z.number().int().nonnegative(),
+  truncated: z.boolean().default(false),
+  status: ReconstructionManifestStatusSchema
+});
+
+export const ReconstructionManifestArtifactSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  version: z.literal("1"),
+  plannerVersion: z.string().min(1),
+  runId: StableIdSchema,
+  generatedAt: z.string().datetime(),
+  sourceVersions: z.object({
+    pageStructureVersion: z.string().min(1),
+    componentResolutionVersion: z.string().min(1),
+    destinationReadinessVersion: z.string().min(1)
+  }),
+  options: ReconstructionManifestOptionsSchema,
+  destinationPlan: ReconstructionDestinationPlanSchema,
+  root: ReconstructionManifestNodeSchema,
+  flatNodes: z.array(ReconstructionManifestNodeRecordSchema).default([]),
+  operations: z.array(ReconstructionOperationSchema).default([]),
+  verificationPlan: ReconstructionVerificationPlanSchema,
+  summary: ReconstructionManifestSummarySchema,
+  diagnostics: z.array(ReconstructionManifestDiagnosticSchema).default([]),
+  truncated: z.boolean().default(false)
 });
 
 export const ReconstructionNodeTypeSchema = z.enum([
@@ -3837,6 +4216,81 @@ export type MatchReviewItem = z.infer<typeof MatchReviewItemSchema>;
 export type MatchOverride = z.infer<typeof MatchOverrideSchema>;
 export type ComponentMatchReport = z.infer<typeof ComponentMatchReportSchema>;
 export type GovernanceDecision = z.infer<typeof GovernanceDecisionSchema>;
+export type ReconstructionManifestStatus = z.infer<
+  typeof ReconstructionManifestStatusSchema
+>;
+export type ReconstructionManifestNodeKind = z.infer<
+  typeof ReconstructionManifestNodeKindSchema
+>;
+export type ReconstructionCreationStrategy = z.infer<
+  typeof ReconstructionCreationStrategySchema
+>;
+export type ReconstructionManifestDiagnostic = z.infer<
+  typeof ReconstructionManifestDiagnosticSchema
+>;
+export type ReconstructionManifestOptions = z.infer<
+  typeof ReconstructionManifestOptionsSchema
+>;
+export type ReconstructionDestinationPlan = z.infer<
+  typeof ReconstructionDestinationPlanSchema
+>;
+export type ReconstructionGeometryPlan = z.infer<
+  typeof ReconstructionGeometryPlanSchema
+>;
+export type ReconstructionLayoutPlan = z.infer<
+  typeof ReconstructionLayoutPlanSchema
+>;
+export type ReconstructionAppearancePlan = z.infer<
+  typeof ReconstructionAppearancePlanSchema
+>;
+export type ReconstructionPropertyAssignment = z.infer<
+  typeof ReconstructionPropertyAssignmentSchema
+>;
+export type ReconstructionTextAssignment = z.infer<
+  typeof ReconstructionTextAssignmentSchema
+>;
+export type ReconstructionInstanceSwapAssignment = z.infer<
+  typeof ReconstructionInstanceSwapAssignmentSchema
+>;
+export type ReconstructionComponentPlan = z.infer<
+  typeof ReconstructionComponentPlanSchema
+>;
+export type ReconstructionTextPlan = z.infer<
+  typeof ReconstructionTextPlanSchema
+>;
+export type ReconstructionImagePlan = z.infer<
+  typeof ReconstructionImagePlanSchema
+>;
+export type ReconstructionFallbackDecision = z.infer<
+  typeof ReconstructionFallbackDecisionSchema
+>;
+export type ReconstructionFallbackPlan = z.infer<
+  typeof ReconstructionFallbackPlanSchema
+>;
+export type ReconstructionContentPlan = z.infer<
+  typeof ReconstructionContentPlanSchema
+>;
+export type ReconstructionManifestNodeRecord = z.infer<
+  typeof ReconstructionManifestNodeRecordSchema
+>;
+export type ReconstructionManifestNode = z.infer<
+  typeof ReconstructionManifestNodeSchema
+>;
+export type ReconstructionOperationKind = z.infer<
+  typeof ReconstructionOperationKindSchema
+>;
+export type ReconstructionOperation = z.infer<
+  typeof ReconstructionOperationSchema
+>;
+export type ReconstructionVerificationPlan = z.infer<
+  typeof ReconstructionVerificationPlanSchema
+>;
+export type ReconstructionManifestSummary = z.infer<
+  typeof ReconstructionManifestSummarySchema
+>;
+export type ReconstructionManifestArtifact = z.infer<
+  typeof ReconstructionManifestArtifactSchema
+>;
 export type FigmaReconstructionPlan = z.infer<typeof FigmaReconstructionPlanSchema>;
 export type ValidationReport = z.infer<typeof ValidationReportSchema>;
 export type CaptureArtifact = z.infer<typeof CaptureArtifactSchema>;
