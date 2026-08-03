@@ -1,8 +1,18 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import AgentWorkspace from "../apps/web/src/app/workspace/workspace";
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: vi.fn()
+  }),
+  useSearchParams: () => new URLSearchParams()
+}));
+
+import NewRunSetup from "../apps/web/src/app/new-run-setup";
+import AgentWorkspace, {
+  buildWorkspaceRunUrl
+} from "../apps/web/src/app/workspace/workspace";
 import { createAgentExperienceViewModel } from "../apps/web/src/lib/agent-experience";
 import type {
   DashboardSnapshot,
@@ -177,9 +187,32 @@ describe("agent experience view model", () => {
     expect(viewModel.state).toBe("WAITING_FOR_FIGMA");
     expect(viewModel.pairingCode).toBe("ABCD1234");
   });
+
+  it("switches to analyzing immediately when a real draft is running", () => {
+    const viewModel = createAgentExperienceViewModel({
+      mode: "real",
+      setupDraft: createDraft(),
+      snapshot: null,
+      preflight: null,
+      generationJob: null,
+      running: true,
+      elapsedMs: 1200,
+      error: null
+    });
+
+    expect(viewModel.state).toBe("ANALYZING");
+    expect(viewModel.title).toBe("Wyndrom is understanding your interface");
+  });
 });
 
 describe("workspace route UI", () => {
+  it("builds a safe run reference URL once a real run ID exists", () => {
+    expect(buildWorkspaceRunUrl("analysis_real")).toBe(
+      "/workspace?source=setup&runId=analysis_real"
+    );
+    expect(buildWorkspaceRunUrl()).toBe("/workspace?source=setup");
+  });
+
   it("renders the product-facing review workflow instead of the developer tab shell", () => {
     const markup = renderToStaticMarkup(
       React.createElement(AgentWorkspace, {
@@ -194,5 +227,17 @@ describe("workspace route UI", () => {
     expect(markup).toContain("Developer details");
     expect(markup).not.toContain("Analysis Workspace");
     expect(markup).not.toContain("Captured UI");
+  });
+
+  it("shows the immediate starting-analysis label on the setup surface when submission is in progress", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(NewRunSetup, {
+        submitting: true,
+        pendingSubmitLabel: "Starting analysis…"
+      })
+    );
+
+    expect(markup).toContain("Starting analysis…");
+    expect(markup).toContain("disabled");
   });
 });

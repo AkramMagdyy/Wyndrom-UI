@@ -23,6 +23,7 @@ import {
   readRunSetupDraft,
   validateProductionUrl,
   writeRunSetupDraft,
+  type RunSetupDraft,
   type RunSetupAction
 } from "../lib/run-setup";
 import styles from "./new-run-setup.module.css";
@@ -126,6 +127,10 @@ export default function NewRunSetup(props?: {
   heading?: string;
   subheading?: React.ReactNode;
   submitLabel?: string;
+  pendingSubmitLabel?: string;
+  submitting?: boolean;
+  inlineError?: string | null;
+  onSubmitDraft?: (draft: RunSetupDraft) => void | Promise<void>;
 }) {
   const router = useRouter();
   const [isNavigating, startTransition] = useTransition();
@@ -259,6 +264,13 @@ export default function NewRunSetup(props?: {
       return;
     }
 
+    writeRunSetupDraft(window.sessionStorage, draftResult.value);
+
+    if (props?.onSubmitDraft) {
+      void props.onSubmitDraft(draftResult.value);
+      return;
+    }
+
     startTransition(() => {
       clearRunSetupDraft(window.sessionStorage);
       writeRunSetupDraft(window.sessionStorage, draftResult.value);
@@ -373,15 +385,23 @@ export default function NewRunSetup(props?: {
                 </div>
               ) : null}
 
+              {props?.inlineError ? (
+                <div className={styles.validationList}>
+                  <p className={styles.error}>{props.inlineError}</p>
+                </div>
+              ) : null}
+
               <div className={styles.buttonRow}>
                 <button
                   type="button"
                   className={styles.button}
                   onClick={handleSubmit}
-                  disabled={!canStart || isNavigating}
+                  disabled={!canStart || isNavigating || Boolean(props?.submitting)}
                 >
-                  {isNavigating
-                    ? "Opening workspace…"
+                  {props?.submitting
+                    ? (props.pendingSubmitLabel ?? "Starting analysis…")
+                    : isNavigating
+                      ? "Opening workspace…"
                     : (props?.submitLabel ?? "Analyze interface")}
                 </button>
               </div>

@@ -11,6 +11,7 @@ import {
   AnalysisRequestManager,
   buildRealModeRequestPath,
   createSafeErrorFromHttp,
+  isDashboardSnapshot,
   type AnalysisUiError,
   type WorkspaceMode
 } from "../../lib/analysis-interface";
@@ -25,6 +26,7 @@ import {
   type AgentReviewItemViewModel
 } from "../../lib/agent-experience";
 import {
+  writeRunSetupDraft,
   readRunSetupDraft,
   type RunSetupDraft
 } from "../../lib/run-setup";
@@ -36,6 +38,93 @@ import styles from "./workspace.module.css";
 const REAL_RUN_TIMEOUT_MS = 210_000;
 const FIXTURE_RUN_TIMEOUT_MS = 60_000;
 const REAL_GENERATION_JOB_STORAGE_KEY = "wyndrom:real-generation-job-id";
+const REAL_ANALYSIS_SNAPSHOT_STORAGE_KEY = "wyndrom:real-analysis-snapshot";
+const REAL_ANALYSIS_ACTIVE_STORAGE_KEY = "wyndrom:real-analysis-active";
+
+interface StoredAnalysisSession {
+  runId: string;
+  draft: RunSetupDraft;
+  snapshot: DashboardSnapshot;
+  savedAt: string;
+}
+
+const isStoredAnalysisSession = (value: unknown): value is StoredAnalysisSession => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const candidate = value as Partial<StoredAnalysisSession>;
+  return (
+    typeof candidate.runId === "string" &&
+    typeof candidate.savedAt === "string" &&
+    typeof candidate.draft === "object" &&
+    candidate.draft !== null &&
+    isDashboardSnapshot(candidate.snapshot)
+  );
+};
+
+const readStoredAnalysisSession = (
+  storage: Storage
+): StoredAnalysisSession | null => {
+  const raw = storage.getItem(REAL_ANALYSIS_SNAPSHOT_STORAGE_KEY);
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isStoredAnalysisSession(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredAnalysisSession = (
+  storage: Storage,
+  input: StoredAnalysisSession
+): void => {
+  storage.setItem(REAL_ANALYSIS_SNAPSHOT_STORAGE_KEY, JSON.stringify(input));
+};
+
+const clearStoredAnalysisSession = (storage: Storage): void => {
+  storage.removeItem(REAL_ANALYSIS_SNAPSHOT_STORAGE_KEY);
+};
+
+const readActiveAnalysisDraft = (storage: Storage): RunSetupDraft | null => {
+  const raw = storage.getItem(REAL_ANALYSIS_ACTIVE_STORAGE_KEY);
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as { draft?: unknown };
+    return parsed?.draft && typeof parsed.draft === "object"
+      ? (parsed.draft as RunSetupDraft)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeActiveAnalysisDraft = (
+  storage: Storage,
+  draft: RunSetupDraft
+): void => {
+  storage.setItem(
+    REAL_ANALYSIS_ACTIVE_STORAGE_KEY,
+    JSON.stringify({
+      draft,
+      startedAt: new Date().toISOString()
+    })
+  );
+};
+
+const clearActiveAnalysisDraft = (storage: Storage): void => {
+  storage.removeItem(REAL_ANALYSIS_ACTIVE_STORAGE_KEY);
+};
+
+export const buildWorkspaceRunUrl = (runId?: string | null): string =>
+  runId ? `/workspace?source=setup&runId=${encodeURIComponent(runId)}` : "/workspace?source=setup";
 
 const applyAppearance = (appearance: Appearance): void => {
   if (typeof document === "undefined") {
@@ -361,6 +450,7 @@ export default function AgentWorkspace(props: {
   initialMode?: WorkspaceMode;
 }) {
   const requestManagerRef = useRef<AnalysisRequestManager | null>(null);
+  const analysisStartInFlightRef = useRef(false);
 
   if (!requestManagerRef.current && typeof window !== "undefined") {
     requestManagerRef.current = new AnalysisRequestManager(window.fetch.bind(window));
@@ -438,27 +528,44 @@ export default function AgentWorkspace(props: {
       return;
     }
 
-    const searchParams = new URLSearchParams(window.location.search);
-    if (searchParams.get("source") !== "setup" || searchParams.get("action") !== "ANALYZE") {
+    const currentSearchParams = new URLSearchParams(window.location.search);
+    const runId = currentSearchParams.get("runId");
+    const storedSession = readStoredAnalysisSession(window.sessionStorage);
+    if (runId && storedSession?.runId === runId) {
+      setSetupDraft(storedSession.draft);
+      setSnapshot(storedSession.snapshot);
+      setMode("real");
       return;
     }
 
-    const restored = readRunSetupDraft(window.sessionStorage);
-    if (!restored.ok) {
-      setUiError({
-        title: "Run setup could not be restored.",
-        message: restored.error
-      });
+    if (
+      currentSearchParams.get("source") === "setup" &&
+      currentSearchParams.get("action") === "ANALYZE"
+    ) {
+      const restored = readRunSetupDraft(window.sessionStorage);
+      if (!restored.ok) {
+        setUiError({
+          title: "Run setup could not be restored.",
+          message: restored.error
+        });
+        return;
+      }
+
+      if (!restored.value) {
+        return;
+      }
+
+      window.history.replaceState({}, "", buildWorkspaceRunUrl());
+      setSetupDraft(restored.value);
+      setMode("real");
+      setAutoAnalyzeRequested(true);
       return;
     }
 
-    if (!restored.value) {
-      return;
+    const activeDraft = readActiveAnalysisDraft(window.sessionStorage);
+    if (activeDraft) {
+      setSetupDraft(activeDraft);
     }
-
-    setSetupDraft(restored.value);
-    setMode("real");
-    setAutoAnalyzeRequested(true);
   }, [props.initialSetupDraft]);
 
   async function loadPreflight(
@@ -511,9 +618,11 @@ export default function AgentWorkspace(props: {
 
   async function runAnalysis(options?: {
     reusePreflight?: RealModePreflightReport | null;
+    draftOverride?: RunSetupDraft | null;
   }): Promise<void> {
     const manager = requestManagerRef.current;
     if (!manager) {
+      analysisStartInFlightRef.current = false;
       setUiError({
         title: "Workspace is not ready.",
         message: "The browser request manager could not be initialized."
@@ -521,15 +630,22 @@ export default function AgentWorkspace(props: {
       return;
     }
 
-    const nextMode = setupDraft ? "real" : mode;
+    const draft = options?.draftOverride ?? setupDraft;
+    const nextMode = draft ? "real" : mode;
     setMode(nextMode);
+    const nextRuntimeOverrides = draft
+      ? {
+          productionUrl: draft.productionUrl,
+          figmaFileKey: draft.figmaFileKey,
+          ...(draft.destinationLink ? { destinationLink: draft.destinationLink } : {}),
+          ...(draft.destinationFileKey ? { destinationFileKey: draft.destinationFileKey } : {})
+        }
+      : null;
 
-    let confirmedPreflight = options?.reusePreflight ?? preflight;
-    if (nextMode === "real") {
-      confirmedPreflight = confirmedPreflight ?? (await loadPreflight(runtimeOverrides));
-      if (!confirmedPreflight || !confirmedPreflight.ready) {
-        return;
-      }
+    if (typeof window !== "undefined" && draft) {
+      writeRunSetupDraft(window.sessionStorage, draft);
+      writeActiveAnalysisDraft(window.sessionStorage, draft);
+      window.history.replaceState({}, "", buildWorkspaceRunUrl());
     }
 
     setIsRunning(true);
@@ -537,23 +653,48 @@ export default function AgentWorkspace(props: {
     setUiError(null);
     setSnapshot(null);
     setGenerationJob(null);
+    let confirmedPreflight = options?.reusePreflight ?? preflight;
+    if (nextMode === "real") {
+      confirmedPreflight = confirmedPreflight ?? (await loadPreflight(nextRuntimeOverrides));
+      if (!confirmedPreflight || !confirmedPreflight.ready) {
+        if (typeof window !== "undefined") {
+          clearActiveAnalysisDraft(window.sessionStorage);
+        }
+        setIsRunning(false);
+        return;
+      }
+    }
 
     try {
       const result = await manager.run({
         mode: nextMode,
         timeoutMs: nextMode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS,
-        runtimeOverrides
+        runtimeOverrides: nextRuntimeOverrides
       });
 
       setElapsedMs(result.durationMs);
       if (result.ok) {
         setSnapshot(result.snapshot);
         setSelectedReviewItemId(result.snapshot.reviewQueueItems?.[0]?.id ?? null);
+        if (typeof window !== "undefined" && draft) {
+          writeStoredAnalysisSession(window.sessionStorage, {
+            runId: result.snapshot.runId,
+            draft,
+            snapshot: result.snapshot,
+            savedAt: new Date().toISOString()
+          });
+          clearActiveAnalysisDraft(window.sessionStorage);
+          window.history.replaceState({}, "", buildWorkspaceRunUrl(result.snapshot.runId));
+        }
         return;
       }
 
+      if (typeof window !== "undefined") {
+        clearActiveAnalysisDraft(window.sessionStorage);
+      }
       setUiError(result.error);
     } finally {
+      analysisStartInFlightRef.current = false;
       setIsRunning(false);
     }
   }
@@ -734,6 +875,20 @@ export default function AgentWorkspace(props: {
     }
   };
 
+  const handleSetupSubmit = async (draft: RunSetupDraft): Promise<void> => {
+    if (isRunning || analysisStartInFlightRef.current) {
+      return;
+    }
+
+    analysisStartInFlightRef.current = true;
+    setSetupDraft(draft);
+    setMode("real");
+    clearStoredAnalysisSession(window.sessionStorage);
+    void runAnalysis({
+      draftOverride: draft
+    });
+  };
+
   const handleSecondaryAction = (): void => {
     if (viewModel.secondaryActionLabel === "Developer details") {
       setDeveloperDetailsOpen((current) => !current);
@@ -759,6 +914,10 @@ export default function AgentWorkspace(props: {
           </>
         }
         submitLabel="Analyze interface"
+        pendingSubmitLabel="Starting analysis…"
+        submitting={isRunning}
+        inlineError={uiError?.message ?? null}
+        onSubmitDraft={handleSetupSubmit}
       />
     );
   }
