@@ -123,6 +123,9 @@ export default function NewRunSetup(props?: {
   initialFigmaLink?: string;
   initialDestinationLink?: string;
   initialSelectedAction?: RunSetupAction;
+  heading?: string;
+  subheading?: React.ReactNode;
+  submitLabel?: string;
 }) {
   const router = useRouter();
   const [isNavigating, startTransition] = useTransition();
@@ -277,10 +280,17 @@ export default function NewRunSetup(props?: {
 
         <section className={styles.stage} aria-label="Run setup">
           <div className={styles.heroCopy}>
-            <h1 className={styles.heading}>Connect your sources.</h1>
+            <h1 className={styles.heading}>
+              {props?.heading ?? "Turn your live interface into an editable Figma design."}
+            </h1>
             <p className={styles.subheading}>
-              Let <span className={styles.highlight}>Wyndrom</span> understand your
-              interface.
+              {props?.subheading ?? (
+                <>
+                  Connect the page, your Design System, and the Figma file where{" "}
+                  <span className={styles.highlight}>Wyndrom</span> should build the
+                  result.
+                </>
+              )}
             </p>
           </div>
 
@@ -370,7 +380,9 @@ export default function NewRunSetup(props?: {
                   onClick={handleSubmit}
                   disabled={!canStart || isNavigating}
                 >
-                  {isNavigating ? "Opening analysis…" : "Continue"}
+                  {isNavigating
+                    ? "Opening workspace…"
+                    : (props?.submitLabel ?? "Analyze interface")}
                 </button>
               </div>
 

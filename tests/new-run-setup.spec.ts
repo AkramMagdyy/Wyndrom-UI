@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import AnalysisWorkspace from "../apps/web/src/app/analysis/analysis-workspace";
 import HomePage from "../apps/web/src/app/page";
 import NewRunSetup from "../apps/web/src/app/new-run-setup";
-import AnalysisPage from "../apps/web/src/app/analysis/page";
 import {
   APPEARANCE_STORAGE_KEY,
   readStoredAppearance,
@@ -157,8 +156,8 @@ describe("new run setup helpers", () => {
     expect(storage.removeItem).toHaveBeenCalledWith(RUN_SETUP_DRAFT_STORAGE_KEY);
   });
 
-  it("builds the setup navigation URL for the Analysis Workspace", () => {
-    expect(buildAnalysisSetupUrl()).toBe("/analysis?action=ANALYZE&source=setup");
+  it("builds the setup navigation URL for the product workspace", () => {
+    expect(buildAnalysisSetupUrl()).toBe("/workspace?action=ANALYZE&source=setup");
   });
 });
 
@@ -198,11 +197,11 @@ describe("new run setup UI", () => {
   it("renders the ultra-minimal root interface on the root route", () => {
     const markup = renderToStaticMarkup(HomePage());
 
-    expect(markup).toContain("Connect your sources.");
+    expect(markup).toContain("Turn your live interface into an editable Figma design.");
     expect(markup).toContain("Wyndrom");
     expect(markup).toContain("Production URL");
     expect(markup).toContain("Figma Design System");
-    expect(markup).toContain("Continue");
+    expect(markup).toContain("Analyze interface");
     expect(markup).toContain('data-brand-logo="wyndrom"');
   });
 
@@ -228,7 +227,11 @@ describe("new run setup UI", () => {
 
   it("renders the decorative animated background on the root page only", () => {
     const rootMarkup = renderToStaticMarkup(React.createElement(NewRunSetup));
-    const analysisMarkup = renderToStaticMarkup(AnalysisPage());
+    const analysisMarkup = renderToStaticMarkup(
+      React.createElement(AnalysisWorkspace, {
+        nodeEnv: "production"
+      })
+    );
 
     expect(rootMarkup).toContain('data-design-background="animated-pattern"');
     expect(analysisMarkup).not.toContain('data-design-background="animated-pattern"');
@@ -252,7 +255,7 @@ describe("new run setup UI", () => {
     );
   });
 
-  it("shows only one primary Continue action even when both sources are valid", () => {
+  it("shows only one primary Analyze action even when both sources are valid", () => {
     const markup = renderToStaticMarkup(
       React.createElement(NewRunSetup, {
         initialProductionUrl: "https://app.example.com/login",
@@ -261,7 +264,7 @@ describe("new run setup UI", () => {
       })
     );
 
-    expect(markup).toContain("Continue");
+    expect(markup).toContain("Analyze interface");
     expect(markup).not.toContain("Choose how to start");
     expect(markup).not.toContain("Reconstruct");
     expect(markup).not.toContain("Compare &amp; Sync");
@@ -286,7 +289,7 @@ describe("new run setup UI", () => {
     expect(markup).toContain('data-connection-state="connected"');
   });
 
-  it("keeps Continue disabled until the configuration is valid", () => {
+  it("keeps Analyze interface disabled until the configuration is valid", () => {
     const invalidMarkup = renderToStaticMarkup(React.createElement(NewRunSetup));
     const validMarkup = renderToStaticMarkup(
       React.createElement(NewRunSetup, {
@@ -296,9 +299,9 @@ describe("new run setup UI", () => {
       })
     );
 
-    expect(invalidMarkup).toMatch(/Continue<\/button>/);
+    expect(invalidMarkup).toMatch(/Analyze interface<\/button>/);
     expect(invalidMarkup).toMatch(/disabled=""/);
-    expect(validMarkup).toMatch(/Continue<\/button>/);
+    expect(validMarkup).toMatch(/Analyze interface<\/button>/);
     expect(validMarkup).not.toMatch(/disabled=""/);
   });
 
@@ -329,7 +332,7 @@ describe("new run setup UI", () => {
     );
 
     expect(markup).not.toContain("FIGMA_ACCESS_TOKEN");
-    expect(buildAnalysisSetupUrl()).toBe("/analysis?action=ANALYZE&source=setup");
+    expect(buildAnalysisSetupUrl()).toBe("/workspace?action=ANALYZE&source=setup");
   });
 });
 

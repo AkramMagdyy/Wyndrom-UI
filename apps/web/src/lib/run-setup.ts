@@ -528,4 +528,4 @@ export const canSubmitRunSetup = (input: {
 
 export const buildAnalysisSetupUrl = (
   action: RunSetupAction = "ANALYZE"
-): string => `/analysis?action=${encodeURIComponent(action)}&source=setup`;
+): string => `/workspace?action=${encodeURIComponent(action)}&source=setup`;

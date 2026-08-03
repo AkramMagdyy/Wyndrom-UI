@@ -1,13 +1,38 @@
-import { createElement } from "react";
-import AnalysisWorkspace from "./analysis-workspace";
+import { redirect } from "next/navigation";
 
 export const metadata = {
-  title: "Analysis Workspace | Wyndrom UI",
-  description: "Interactive workspace for fixture and real-mode Wyndrom UI analysis."
+  title: "Workspace Redirect | Wyndrom UI",
+  description: "Compatibility redirect for the Wyndrom product workspace."
 };
 
-export default function AnalysisPage() {
-  return createElement(AnalysisWorkspace, {
-    nodeEnv: process.env.NODE_ENV
-  });
+const appendSearchParams = (
+  params: URLSearchParams,
+  value: string | string[] | undefined,
+  key: string
+): void => {
+  if (typeof value === "undefined") {
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      params.append(key, item);
+    }
+    return;
+  }
+
+  params.set(key, value);
+};
+
+export default async function AnalysisPage(props: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const searchParams = (await props.searchParams) ?? {};
+  const params = new URLSearchParams();
+
+  for (const [key, value] of Object.entries(searchParams)) {
+    appendSearchParams(params, value, key);
+  }
+
+  redirect(params.size > 0 ? `/workspace?${params.toString()}` : "/workspace");
 }
