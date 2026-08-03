@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ANALYSIS_STAGE_ORDER,
   AnalysisRequestManager,
   buildRealModeRequestPath,
   canRunAnalysis,
@@ -84,7 +85,7 @@ describe("analysis interface helpers", () => {
       running: false
     });
 
-    expect(stages).toHaveLength(12);
+    expect(stages).toHaveLength(ANALYSIS_STAGE_ORDER.length);
     expect(stages.every((stage) => stage.status === "PENDING")).toBe(true);
   });
 

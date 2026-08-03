@@ -132,10 +132,15 @@ const createReviewItemViewModel = (
   item: ReviewQueueItemSnapshot
 ): AgentReviewItemViewModel => ({
   id: item.id,
-  title: `${humanize(item.productionElementType)} requires review`,
+  title:
+    item.reviewType === "Editable frame fallback"
+      ? `${humanize(item.productionElementType)} will use an editable frame`
+      : `${humanize(item.productionElementType)} requires review`,
   subtitle: item.suggestedComponentName
     ? `Suggested component: ${item.suggestedComponentName}`
-    : "No Design System component selected yet",
+    : item.reviewType === "Design System blocker"
+      ? "Design System setup needs attention"
+      : "No Design System component selected yet",
   statusLabel: item.statusLabel,
   severityLabel: item.severity,
   priorityLabel: item.priority,
@@ -280,6 +285,10 @@ const createSummaryChips = (input: {
 
   if (input.reviewItems.length > 0) {
     chips.push(`${input.reviewItems.length} decisions need review`);
+  }
+
+  if (snapshot?.designSystemMatchReadiness?.message) {
+    chips.push(snapshot.designSystemMatchReadiness.message);
   }
 
   if (snapshot?.componentMatchResults) {

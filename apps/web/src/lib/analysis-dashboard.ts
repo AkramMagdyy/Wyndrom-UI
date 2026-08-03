@@ -87,6 +87,7 @@ export interface DashboardSnapshot {
   captureOverview?: CaptureOverviewSnapshot;
   pageStructure?: PageStructureSnapshot;
   designSystem?: DesignSystemSnapshot;
+  designSystemMatchReadiness?: DesignSystemMatchReadinessSnapshot;
   stageStatuses: Array<{
     stage: string;
     status: string;
@@ -326,6 +327,30 @@ export interface DesignSystemSnapshot {
   variables: DesignSystemVariableSnapshot[];
   styles: DesignSystemStyleSnapshot[];
   diagnostics: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
+}
+
+export interface DesignSystemMatchReadinessSnapshot {
+  discoveredComponents: number;
+  publishedComponents: number;
+  eligibleComponents: number;
+  componentSets: number;
+  componentsWithUsableKeys: number;
+  libraryAvailability: string;
+  message: string;
+  blockers: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
+  warnings: Array<{
     code: string;
     severity: "INFO" | "WARNING" | "ERROR";
     stage: string;
@@ -1003,6 +1028,326 @@ const sanitizeSafeLabel = (
       .replace(PHONE_PATTERN, "[redacted phone]")
       .replace(IDENTIFIER_PATTERN, "[redacted identifier]"),
     maximumLength
+  );
+
+const SEMANTIC_INTERACTIVE_KINDS = new Set([
+  "BUTTON",
+  "INPUT",
+  "TEXTAREA",
+  "SELECT",
+  "CHECKBOX",
+  "RADIO",
+  "NAVIGATION",
+  "SIDEBAR",
+  "TABLE",
+  "TABLE_ROW",
+  "REPEATED_GROUP",
+  "FORM",
+  "FIELD_GROUP",
+  "MODAL"
+]);
+
+const SEMANTIC_STRUCTURAL_KINDS = new Set([
+  "HEADER",
+  "SECTION",
+  "CARD",
+  "TABLE",
+  "TABLE_ROW",
+  "LIST_ITEM",
+  "REPEATED_GROUP",
+  "FORM",
+  "FIELD_GROUP",
+  "MODAL"
+]);
+
+const humanizeSemanticKind = (value: string): string =>
+  value
+    .toLowerCase()
+    .split("_")
+    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`)
+    .join(" ");
+
+const isGenericSemanticName = (value: string | undefined): boolean => {
+  if (!value) {
+    return true;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  return (
+    normalized.length === 0 ||
+    normalized === "section" ||
+    normalized === "card" ||
+    normalized === "group" ||
+    normalized === "container" ||
+    normalized === "layout" ||
+    normalized === "navigation" ||
+    normalized === "table row"
+  );
+};
+
+const getSemanticElementLabel = (input: {
+  structureKind: string;
+  structureName: string;
+  selectedComponentName: string | undefined;
+}): string =>
+  isGenericSemanticName(input.structureName)
+    ? humanizeSemanticKind(input.structureKind)
+    : sanitizeSafeLabel(input.structureName, 80) ??
+      sanitizeSafeLabel(input.selectedComponentName, 80) ??
+      humanizeSemanticKind(input.structureKind);
+
+const isInteractiveSemanticKind = (value: string): boolean =>
+  SEMANTIC_INTERACTIVE_KINDS.has(value);
+
+const usesStructuralFrameFallback = (
+  resolution: ComponentResolutionResultSnapshot
+): boolean =>
+  resolution.status === "UNRESOLVED" &&
+  SEMANTIC_STRUCTURAL_KINDS.has(resolution.structureKind);
+
+const isHardDestinationBlocker = (
+  destination?: DestinationReadinessResultSnapshot
+): boolean =>
+  Boolean(
+    destination &&
+      destination.destinationStatus.startsWith("BLOCKED_") &&
+      destination.destinationStatus !== "BLOCKED_RESOLUTION_UNRESOLVED"
+  );
+
+const getSemanticReviewType = (input: {
+  resolution: ComponentResolutionResultSnapshot;
+  destination: DestinationReadinessResultSnapshot | undefined;
+  systemicDesignSystemIssue: boolean;
+}): string => {
+  if (input.systemicDesignSystemIssue) {
+    return "Design System blocker";
+  }
+
+  if (isHardDestinationBlocker(input.destination)) {
+    return "Destination component blocker";
+  }
+
+  if (input.resolution.status === "REVIEW_REQUIRED") {
+    return input.resolution.selectedComponentName
+      ? "Recommendation confirmation"
+      : "Component selection";
+  }
+
+  if (usesStructuralFrameFallback(input.resolution) && input.resolution.selectedComponentName) {
+    return "Recommendation confirmation";
+  }
+
+  if (usesStructuralFrameFallback(input.resolution)) {
+    return "Editable frame fallback";
+  }
+
+  if (input.resolution.status === "UNRESOLVED") {
+    return isInteractiveSemanticKind(input.resolution.structureKind)
+      ? "Interactive fallback decision"
+      : "Structural fallback";
+  }
+
+  return "Semantic review";
+};
+
+const getSemanticReviewPriority = (input: {
+  resolution: ComponentResolutionResultSnapshot;
+  destination: DestinationReadinessResultSnapshot | undefined;
+  systemicDesignSystemIssue: boolean;
+}): ReviewQueueItemSnapshot["priority"] => {
+  if (
+    input.systemicDesignSystemIssue ||
+    isHardDestinationBlocker(input.destination)
+  ) {
+    return "High";
+  }
+
+  if (
+    input.resolution.status === "UNRESOLVED" &&
+    isInteractiveSemanticKind(input.resolution.structureKind)
+  ) {
+    return "Medium";
+  }
+
+  if (input.resolution.status === "REVIEW_REQUIRED") {
+    return "Medium";
+  }
+
+  return "Low";
+};
+
+const getSemanticReviewSeverity = (input: {
+  reviewType: string;
+  resolution: ComponentResolutionResultSnapshot;
+  destination: DestinationReadinessResultSnapshot | undefined;
+  systemicDesignSystemIssue: boolean;
+}): ReviewQueueItemSnapshot["severity"] => {
+  if (
+    input.systemicDesignSystemIssue ||
+    isHardDestinationBlocker(input.destination)
+  ) {
+    return "High";
+  }
+
+  if (input.reviewType === "Editable frame fallback") {
+    return "Low";
+  }
+
+  if (input.resolution.status === "REVIEW_REQUIRED") {
+    return "Medium";
+  }
+
+  return isInteractiveSemanticKind(input.resolution.structureKind) ? "Medium" : "Low";
+};
+
+const getSemanticReviewRecommendedAction = (input: {
+  resolution: ComponentResolutionResultSnapshot;
+  destination: DestinationReadinessResultSnapshot | undefined;
+  systemicDesignSystemIssue: boolean;
+  selectedComponentName: string | undefined;
+}): string => {
+  if (input.systemicDesignSystemIssue) {
+    return "Review Design System setup or continue with editable layout frames where safe.";
+  }
+
+  if (input.destination?.destinationStatus === "BLOCKED_LIBRARY_UNAVAILABLE") {
+    return "Verify destination library access before using linked component instances.";
+  }
+
+  if (input.destination?.destinationStatus === "BLOCKED_LOCAL_ONLY") {
+    return "Choose a published reusable component or accept an editable frame fallback.";
+  }
+
+  if (input.destination?.destinationStatus === "BLOCKED_MISSING_COMPONENT_KEY") {
+    return "Use a reusable component with a published key or accept a safe fallback.";
+  }
+
+  if (usesStructuralFrameFallback(input.resolution)) {
+    return "Wyndrom will create this area as an editable layout frame.";
+  }
+
+  if (input.resolution.status === "REVIEW_REQUIRED" && input.selectedComponentName) {
+    return `Confirm ${input.selectedComponentName} or choose another safe fallback.`;
+  }
+
+  if (input.resolution.status === "UNRESOLVED" && isInteractiveSemanticKind(input.resolution.structureKind)) {
+    return "Choose an eligible component or accept an editable fallback for this control.";
+  }
+
+  return (
+    input.resolution.unresolvedSuggestedAction ??
+    "Review the recommendation and continue with the safest available output."
+  );
+};
+
+const getSemanticReviewDecisionOptions = (input: {
+  resolution: ComponentResolutionResultSnapshot;
+  destination: DestinationReadinessResultSnapshot | undefined;
+  selectedComponentName: string | undefined;
+  systemicDesignSystemIssue: boolean;
+}): string[] => {
+  if (input.systemicDesignSystemIssue) {
+    return ["Review Design System setup", "Continue with editable layout frames"];
+  }
+
+  if (usesStructuralFrameFallback(input.resolution)) {
+    return ["Accept editable frame fallback"];
+  }
+
+  if (input.selectedComponentName) {
+    return [
+      `Use ${input.selectedComponentName}`,
+      "Choose another component",
+      "Use editable fallback"
+    ];
+  }
+
+  if (
+    isHardDestinationBlocker(input.destination) ||
+    input.resolution.status === "UNRESOLVED"
+  ) {
+    return ["Choose an eligible component", "Use editable fallback"];
+  }
+
+  return ["Continue"];
+};
+
+const getLinkedCapturedElementId = (input: {
+  sourceCapturedNodeIds: string[];
+  capturedElements: CapturedUiElementSnapshot[];
+  sourceOrder: number;
+}): string => {
+  const capturedElementById = new Map(
+    input.capturedElements.map((element) => [element.id, element] as const)
+  );
+  const directMatch = input.sourceCapturedNodeIds.find((elementId) =>
+    capturedElementById.has(elementId)
+  );
+
+  if (directMatch) {
+    return directMatch;
+  }
+
+  return (
+    input.capturedElements.find((element) => element.sourceOrder === input.sourceOrder)?.id ??
+    input.capturedElements[0]?.id ??
+    ""
+  );
+};
+
+const getLinkedClassificationId = (input: {
+  linkedCapturedElementId: string;
+  linkedCapturedElement?: CapturedUiElementSnapshot;
+  classifiedElements: ClassifiedUiElementSnapshot[];
+  sourceOrder: number;
+  preferredSemanticRole?: string;
+}): string => {
+  const direct = input.classifiedElements.find(
+    (classification) => classification.id === input.linkedCapturedElementId
+  );
+
+  if (direct) {
+    return direct.id;
+  }
+
+  const roleMatch = input.classifiedElements.find(
+    (classification) =>
+      classification.sourceOrder === input.sourceOrder &&
+      input.preferredSemanticRole &&
+      classification.semanticRole?.toLowerCase() === input.preferredSemanticRole.toLowerCase()
+  );
+
+  if (roleMatch) {
+    return roleMatch.id;
+  }
+
+  const sourceOrderMatch = input.classifiedElements.find(
+    (classification) => classification.sourceOrder === input.sourceOrder
+  );
+
+  if (sourceOrderMatch) {
+    return sourceOrderMatch.id;
+  }
+
+  return (
+    input.classifiedElements.find(
+      (classification) =>
+        classification.primaryType.toLowerCase() ===
+        (input.linkedCapturedElement?.elementType ?? "").toLowerCase()
+    )?.id ??
+    input.classifiedElements[0]?.id ??
+    ""
+  );
+};
+
+const findLinkedRawMatch = (
+  resolution: ComponentResolutionResultSnapshot,
+  rawMatches: ComponentMatch["elementMatches"]
+): ComponentMatch["elementMatches"][number] | undefined =>
+  rawMatches.find((item) =>
+    item.sourceElementIds.some((elementId) =>
+      resolution.sourceCapturedNodeIds.includes(elementId)
+    )
   );
 
 const getConfidenceLabel = (
@@ -2320,6 +2665,617 @@ const projectComponentResolutionResults = (
   });
 };
 
+const projectDesignSystemMatchReadiness = (input: {
+  designSystem: DesignSystemSnapshot;
+  componentResolutionResults: ComponentResolutionResultSnapshot[];
+  destinationReadinessResults: DestinationReadinessResultSnapshot[] | undefined;
+}): DesignSystemMatchReadinessSnapshot => {
+  const eligibleComponents = input.componentResolutionResults.filter(
+    (item) => item.publicationStatus === "PUBLISHED"
+  ).length;
+  const componentsWithUsableKeys = input.designSystem.components.filter(
+    (component) => component.componentKeyAvailable
+  ).length;
+  const blockers = [
+    ...input.designSystem.diagnostics.filter((item) => item.severity === "ERROR"),
+    ...(input.destinationReadinessResults ?? [])
+      .filter((item) => item.destinationStatus.startsWith("BLOCKED_"))
+      .map((item) => ({
+        code: `DESTINATION_${item.destinationStatus}`,
+        severity: "ERROR" as const,
+        stage: "DESTINATION_READINESS",
+        message:
+          item.blockingReasons[0] ??
+          `${item.structureName} is blocked for destination component usage.`,
+        retryable: false
+      }))
+  ];
+  const warnings = [
+    ...input.designSystem.diagnostics.filter((item) => item.severity !== "ERROR"),
+    ...(input.destinationReadinessResults ?? [])
+      .filter((item) => item.destinationStatus === "REVIEW_REQUIRED")
+      .map((item) => ({
+        code: "DESTINATION_REVIEW_REQUIRED",
+        severity: "WARNING" as const,
+        stage: "DESTINATION_READINESS",
+        message:
+          item.warnings[0] ??
+          `${item.structureName} still needs review before using a linked component instance.`,
+        retryable: false
+      }))
+  ];
+  const message =
+    eligibleComponents === 0
+      ? input.designSystem.library.status === "NO_REUSABLE_COMPONENTS"
+        ? "No eligible published Design System components are currently available for matching."
+        : "The Design System was read, but its components are not enabled for matching yet."
+      : `${eligibleComponents} reusable Design System components are available.`;
+
+  return {
+    discoveredComponents: input.designSystem.summary.totalComponents,
+    publishedComponents: input.designSystem.summary.publishedComponents,
+    eligibleComponents,
+    componentSets: input.designSystem.summary.totalComponentSets,
+    componentsWithUsableKeys,
+    libraryAvailability: input.designSystem.library.status,
+    message,
+    blockers,
+    warnings
+  };
+};
+
+const projectSemanticComponentMatchResults = (input: {
+  componentResolutionResults: ComponentResolutionResultSnapshot[];
+  capturedElements: CapturedUiElementSnapshot[];
+  classifiedElements: ClassifiedUiElementSnapshot[];
+  rawMatch: Pick<ComponentMatch, "elementMatches" | "designSystemGaps"> | undefined;
+}): ComponentMatchResultSnapshot[] => {
+  const classificationById = new Map(
+    input.classifiedElements.map((classification) => [classification.id, classification] as const)
+  );
+  const mapped = input.componentResolutionResults
+    .filter((resolution) => resolution.status !== "NOT_APPLICABLE")
+    .map((resolution, index) => {
+      const linkedCapturedElementId = getLinkedCapturedElementId({
+        sourceCapturedNodeIds: resolution.sourceCapturedNodeIds,
+        capturedElements: input.capturedElements,
+        sourceOrder: resolution.sourceOrder
+      });
+      const linkedCapturedElement = input.capturedElements.find(
+        (element) => element.id === linkedCapturedElementId
+      );
+      const classificationId = getLinkedClassificationId({
+        linkedCapturedElementId,
+        classifiedElements: input.classifiedElements,
+        sourceOrder: resolution.sourceOrder,
+        ...(linkedCapturedElement ? { linkedCapturedElement } : {}),
+        ...(linkedCapturedElement?.semanticRole
+          ? { preferredSemanticRole: linkedCapturedElement.semanticRole }
+          : {})
+      });
+      const linkedClassification = classificationById.get(classificationId);
+      const linkedRawMatch = input.rawMatch
+        ? findLinkedRawMatch(resolution, input.rawMatch.elementMatches)
+        : undefined;
+      const linkedGap = linkedRawMatch
+        ? input.rawMatch?.designSystemGaps.find((gap) =>
+            gap.productionElementIds.includes(linkedRawMatch.productionElementId)
+          )
+        : undefined;
+      const reasoningSummary = sanitizeSafeLabel(
+        linkedRawMatch?.bestCandidate?.positiveEvidence[0]?.detail ??
+          linkedRawMatch?.bestCandidate?.negativeEvidence[0]?.detail ??
+          linkedRawMatch?.bestCandidate?.contradictoryEvidence[0]?.detail ??
+          resolution.evidenceSummary[0] ??
+          resolution.warningSummary[0] ??
+          resolution.contradictionSummary[0] ??
+          resolution.unresolvedReason,
+        MAX_REASONING_SUMMARY_LENGTH
+      );
+      const mismatchedProperties = Array.from(
+        new Set(
+          [
+            ...resolution.warningSummary,
+            ...resolution.contradictionSummary,
+            ...(linkedRawMatch?.bestCandidate?.candidate.missingProperties ?? []),
+            ...(linkedRawMatch?.bestCandidate?.candidate.extraProperties ?? []),
+            ...(linkedRawMatch?.bestCandidate?.differences.map((item) => item.field) ?? [])
+          ]
+            .map((item) => sanitizeSafeLabel(item))
+            .filter((item): item is string => Boolean(item))
+        )
+      ).slice(0, MAX_MATCH_PROPERTY_ITEMS);
+      const matchType = linkedRawMatch
+        ? getMatchType(linkedRawMatch.status)
+        : resolution.status === "RESOLVED"
+          ? resolution.confidence >= 0.9
+            ? "EXACT"
+            : "STRUCTURAL"
+          : resolution.status === "REVIEW_REQUIRED"
+            ? resolution.selectedComponentName
+              ? "PARTIAL"
+              : "NEAR"
+            : resolution.alternativeComponents.length > 0
+              ? "NEAR"
+              : "NO_MATCH";
+      const reviewRequired =
+        resolution.status === "REVIEW_REQUIRED" ||
+        (resolution.status === "UNRESOLVED" &&
+          ((isInteractiveSemanticKind(resolution.structureKind) &&
+            !usesStructuralFrameFallback(resolution)) ||
+            (resolution.structureKind === "FIELD_GROUP" &&
+              Boolean(
+                resolution.selectedComponentName ??
+                  linkedRawMatch?.bestCandidate?.candidate.figmaComponentId
+              ))));
+
+      return {
+        id: linkedRawMatch?.id ?? `semantic_match_${resolution.id}`,
+        capturedElementId: linkedCapturedElementId,
+        classificationId,
+        productionElementType: getSemanticElementLabel({
+          structureKind: resolution.structureKind,
+          structureName: resolution.structureName,
+          selectedComponentName: resolution.selectedComponentName
+        }),
+        classifiedType:
+          linkedClassification?.primaryType ?? humanizeSemanticKind(resolution.structureKind),
+        ...(resolution.selectedComponentId
+          ? { suggestedComponentId: resolution.selectedComponentId }
+          : {}),
+        ...(resolution.selectedComponentName
+          ? { suggestedComponentName: resolution.selectedComponentName }
+          : {}),
+        ...(resolution.selectedComponentSetName
+          ? { suggestedComponentSetName: resolution.selectedComponentSetName }
+          : {}),
+        matchType,
+        confidence: resolution.confidence,
+        confidenceLabel: resolution.confidenceLabel,
+        reviewRequired,
+        matchStatus: resolution.status,
+        ...(reasoningSummary ? { reasoningSummary } : {}),
+        matchedProperties: Array.from(
+          new Set(
+            [
+              ...resolution.selectedVariantSummary,
+              ...resolution.componentPropertySummary,
+              ...resolution.textAssignmentSummary,
+              ...(linkedRawMatch?.bestCandidate?.candidate.supportedProperties ?? [])
+            ]
+              .map((item) => sanitizeSafeLabel(item))
+              .filter((item): item is string => Boolean(item))
+          )
+        ).slice(0, MAX_MATCH_PROPERTY_ITEMS),
+        mismatchedProperties,
+        alternativeComponents: Array.from(
+          new Set(
+            [
+              ...resolution.alternativeComponents,
+              ...(linkedRawMatch?.alternativeCandidates.map((item) =>
+                toTitleCase(item.candidate.figmaComponentId)
+              ) ?? [])
+            ]
+              .map((item) => sanitizeSafeLabel(item))
+              .filter((item): item is string => Boolean(item))
+          )
+        ).slice(0, MAX_ALTERNATIVE_COMPONENTS),
+        recommendedAction:
+          resolution.status === "RESOLVED"
+            ? `Use ${resolution.selectedComponentName ?? "the recommended component"}.`
+            : usesStructuralFrameFallback(resolution)
+              ? "Create this area as an editable layout frame."
+              : resolution.unresolvedSuggestedAction ?? "Review this semantic element.",
+        ...(linkedGap ? { designSystemGapId: linkedGap.id } : {}),
+        sourceOrder: linkedCapturedElement?.sourceOrder ?? resolution.sourceOrder ?? index + 1
+      };
+    });
+
+  const deduped = new Map<string, ComponentMatchResultSnapshot>();
+
+  for (const item of mapped) {
+    const existing = deduped.get(item.capturedElementId);
+
+    if (!existing) {
+      deduped.set(item.capturedElementId, item);
+      continue;
+    }
+
+    const currentScore =
+      (item.reviewRequired ? 4 : 0) +
+      (item.designSystemGapId ? 3 : 0) +
+      (item.matchType === "NO_MATCH" ? 2 : 0) +
+      item.confidence;
+    const existingScore =
+      (existing.reviewRequired ? 4 : 0) +
+      (existing.designSystemGapId ? 3 : 0) +
+      (existing.matchType === "NO_MATCH" ? 2 : 0) +
+      (existing.confidence ?? 0);
+
+    if (currentScore > existingScore) {
+      deduped.set(item.capturedElementId, item);
+    }
+  }
+
+  return Array.from(deduped.values()).sort(
+    (left, right) => left.sourceOrder - right.sourceOrder
+  );
+};
+
+const projectSemanticReviewQueueItems = (input: {
+  componentResolutionResults: ComponentResolutionResultSnapshot[];
+  componentMatchResults: ComponentMatchResultSnapshot[];
+  capturedElements: CapturedUiElementSnapshot[];
+  classifiedElements: ClassifiedUiElementSnapshot[];
+  destinationReadinessResults: DestinationReadinessResultSnapshot[] | undefined;
+  designSystemMatchReadiness: DesignSystemMatchReadinessSnapshot | undefined;
+  rawMatch:
+    | Pick<ComponentMatch, "reviewItems" | "elementMatches" | "designSystemGaps">
+    | undefined;
+}): ReviewQueueItemSnapshot[] => {
+  const componentMatchById = new Map(
+    input.componentMatchResults.map((item) => [item.id, item] as const)
+  );
+  const componentMatchByCapturedId = new Map(
+    input.componentMatchResults.map((item) => [item.capturedElementId, item] as const)
+  );
+  const destinationByResolutionId = new Map(
+    (input.destinationReadinessResults ?? []).map((item) => [item.resolutionId, item] as const)
+  );
+  const grouped = new Map<string, ReviewQueueItemSnapshot>();
+  const firstCapturedElementId = input.capturedElements[0]?.id ?? "";
+  const firstClassificationId = input.classifiedElements[0]?.id ?? "";
+
+  if (input.designSystemMatchReadiness && input.designSystemMatchReadiness.eligibleComponents === 0) {
+    const blocker = input.designSystemMatchReadiness.blockers[0];
+    grouped.set("design-system-blocker", {
+      id: "semantic_review_design_system_blocker",
+      capturedElementId: firstCapturedElementId,
+      classificationId: firstClassificationId,
+      productionElementType: "Design System matching",
+      classifiedType: "Design System blocker",
+      reviewType: "Design System blocker",
+      priority: "High",
+      severity: "High",
+      blocking: true,
+      status: "PENDING",
+      statusLabel: "Pending human review",
+      reasonSummary:
+        blocker?.message ??
+        "No eligible published Design System components are currently available for matching.",
+      impactSummary:
+        "Wyndrom can continue with editable layout frames where safe, but reusable component matching is blocked.",
+      evidenceSummary: [],
+      candidateComponents: [],
+      recommendedAction:
+        "Review Design System setup or continue with editable layout frames where safe.",
+      decisionOptions: ["Review Design System setup", "Continue with editable layout frames"],
+      sourceOrder: 0
+    });
+  }
+
+  for (const resolution of input.componentResolutionResults) {
+    if (resolution.status === "NOT_APPLICABLE") {
+      continue;
+    }
+
+    const linkedCapturedElementId = getLinkedCapturedElementId({
+      sourceCapturedNodeIds: resolution.sourceCapturedNodeIds,
+      capturedElements: input.capturedElements,
+      sourceOrder: resolution.sourceOrder
+    });
+    const linkedCapturedElement = input.capturedElements.find(
+      (element) => element.id === linkedCapturedElementId
+    );
+    const classificationId = getLinkedClassificationId({
+      linkedCapturedElementId,
+      classifiedElements: input.classifiedElements,
+      sourceOrder: resolution.sourceOrder,
+      ...(linkedCapturedElement ? { linkedCapturedElement } : {}),
+      ...(linkedCapturedElement?.semanticRole
+        ? { preferredSemanticRole: linkedCapturedElement.semanticRole }
+        : {})
+    });
+    const destination = destinationByResolutionId.get(resolution.id);
+    const componentMatch =
+      componentMatchByCapturedId.get(linkedCapturedElementId) ??
+      input.componentMatchResults.find(
+        (item) =>
+          item.classificationId === classificationId &&
+          item.sourceOrder === resolution.sourceOrder
+      );
+    const linkedGap = componentMatch?.designSystemGapId
+      ? input.rawMatch?.designSystemGaps.find(
+          (gap) => gap.id === componentMatch.designSystemGapId
+        )
+      : undefined;
+    const systemicDesignSystemIssue =
+      Boolean(input.designSystemMatchReadiness) &&
+      (input.designSystemMatchReadiness?.eligibleComponents ?? 0) === 0;
+    const requiresDecision =
+      isHardDestinationBlocker(destination) ||
+      resolution.status === "REVIEW_REQUIRED" ||
+      (resolution.status === "UNRESOLVED" &&
+        ((isInteractiveSemanticKind(resolution.structureKind) &&
+          !usesStructuralFrameFallback(resolution)) ||
+          (resolution.structureKind === "FIELD_GROUP" &&
+            Boolean(componentMatch?.suggestedComponentName ?? resolution.selectedComponentName))));
+
+    if (!requiresDecision) {
+      continue;
+    }
+
+    const reviewType = getSemanticReviewType({
+      resolution,
+      destination,
+      systemicDesignSystemIssue
+    });
+    const priority = getSemanticReviewPriority({
+      resolution,
+      destination,
+      systemicDesignSystemIssue
+    });
+    const severity = getSemanticReviewSeverity({
+      reviewType,
+      resolution,
+      destination,
+      systemicDesignSystemIssue
+    });
+    const effectivePriority =
+      linkedGap?.type === "MISSING_COMPONENT" ? "High" : priority;
+    const effectiveSeverity =
+      linkedGap?.type === "MISSING_COMPONENT" ? "High" : severity;
+    const selectedComponentName =
+      componentMatch?.suggestedComponentName ?? resolution.selectedComponentName;
+    const evidenceSummary = Array.from(
+      new Set(
+        [
+          ...resolution.evidenceSummary,
+          ...resolution.warningSummary,
+          ...resolution.contradictionSummary,
+          ...(destination?.blockingReasons ?? []),
+          ...(destination?.warnings ?? [])
+        ]
+          .map((item) => sanitizeSafeLabel(item, MAX_REASONING_SUMMARY_LENGTH))
+          .filter((item): item is string => Boolean(item))
+      )
+    ).slice(0, MAX_REVIEW_EVIDENCE_ITEMS);
+    const candidateComponents = Array.from(
+      new Set(
+        [
+          ...(selectedComponentName ? [selectedComponentName] : []),
+          ...resolution.alternativeComponents
+        ]
+          .map((item) => sanitizeSafeLabel(item))
+          .filter((item): item is string => Boolean(item))
+      )
+    ).slice(0, MAX_REVIEW_CANDIDATE_COMPONENTS);
+    const rawReview = input.rawMatch && componentMatch
+      ? input.rawMatch.reviewItems.find(
+          (item) =>
+            item.reviewId === componentMatch.id ||
+            item.productionElementIds.some((elementId) =>
+              resolution.sourceCapturedNodeIds.includes(elementId)
+            )
+        )
+      : undefined;
+    const dedupeKey = [
+      reviewType,
+      resolution.structureKind,
+      selectedComponentName ?? "no-component",
+      destination?.destinationStatus ?? "no-destination-status",
+      resolution.unresolvedReason ?? "no-unresolved-reason"
+    ].join("|");
+
+    if (grouped.has(dedupeKey)) {
+      continue;
+    }
+
+    grouped.set(dedupeKey, {
+      id: rawReview?.reviewId ?? `semantic_review_${resolution.id}`,
+      capturedElementId: linkedCapturedElementId,
+      classificationId,
+      ...(componentMatch && componentMatchById.has(componentMatch.id)
+        ? { componentMatchId: componentMatch.id }
+        : {}),
+      ...(componentMatch?.designSystemGapId
+        ? { designSystemGapId: componentMatch.designSystemGapId }
+        : {}),
+      productionElementType: getSemanticElementLabel({
+        structureKind: resolution.structureKind,
+        structureName: resolution.structureName,
+        selectedComponentName
+      }),
+      classifiedType: humanizeSemanticKind(resolution.structureKind),
+      ...(linkedCapturedElement?.textPreview
+        ? { textPreview: linkedCapturedElement.textPreview }
+        : {}),
+      ...(selectedComponentName ? { suggestedComponentName: selectedComponentName } : {}),
+      reviewType,
+      priority: effectivePriority,
+      severity: effectiveSeverity,
+      blocking:
+        systemicDesignSystemIssue ||
+        isHardDestinationBlocker(destination) ||
+        effectivePriority === "High",
+      status: "PENDING",
+      statusLabel: "Pending human review",
+      reasonSummary: (() => {
+        if (resolution.status === "REVIEW_REQUIRED" && selectedComponentName) {
+          return `The ${getSemanticElementLabel({
+            structureKind: resolution.structureKind,
+            structureName: resolution.structureName,
+            selectedComponentName
+          }).toLowerCase()} recommendation needs human confirmation.`;
+        }
+
+        return (
+          sanitizeSafeLabel(
+            destination?.blockingReasons[0] ??
+              destination?.warnings[0] ??
+              resolution.unresolvedReason ??
+              resolution.warningSummary[0] ??
+              resolution.evidenceSummary[0],
+            MAX_REASONING_SUMMARY_LENGTH
+          ) ?? "Semantic review is required for this interface element."
+        );
+      })(),
+      impactSummary:
+        isInteractiveSemanticKind(resolution.structureKind)
+          ? "This decision affects an interactive control in the generated design."
+          : "This decision affects the semantic grouping used for generation.",
+      evidenceSummary,
+      candidateComponents,
+      ...(selectedComponentName ? { recommendedComponentName: selectedComponentName } : {}),
+      recommendedAction: getSemanticReviewRecommendedAction({
+        resolution,
+        destination,
+        systemicDesignSystemIssue,
+        selectedComponentName
+      }),
+      decisionOptions: getSemanticReviewDecisionOptions({
+        resolution,
+        destination,
+        selectedComponentName,
+        systemicDesignSystemIssue
+      }),
+      sourceOrder: linkedCapturedElement?.sourceOrder ?? resolution.sourceOrder
+    });
+  }
+
+  return Array.from(grouped.values()).sort((left, right) => left.sourceOrder - right.sourceOrder);
+};
+
+const projectSemanticDesignSystemGapItems = (input: {
+  rawMatch: Pick<ComponentMatch, "designSystemGaps" | "elementMatches"> | undefined;
+  componentMatchResults: ComponentMatchResultSnapshot[];
+  reviewQueueItems: ReviewQueueItemSnapshot[];
+  capturedElements: CapturedUiElementSnapshot[];
+  classifiedElements: ClassifiedUiElementSnapshot[];
+}): DesignSystemGapItemSnapshot[] | undefined => {
+  if (!input.rawMatch) {
+    return undefined;
+  }
+
+  const capturedElementById = new Map(
+    input.capturedElements.map((element) => [element.id, element] as const)
+  );
+  const classificationById = new Map(
+    input.classifiedElements.map((classification) => [classification.id, classification] as const)
+  );
+
+  return input.rawMatch.designSystemGaps.map((gap, index) => {
+    const linkedRawMatch = input.rawMatch?.elementMatches.find((item) =>
+      gap.productionElementIds.includes(item.productionElementId)
+    );
+    const adaptationRecommendation = linkedRawMatch?.adaptationRecommendations[0];
+    const linkedComponentMatch =
+      input.componentMatchResults.find((item) => item.id === linkedRawMatch?.id) ??
+      input.componentMatchResults.find((item) =>
+        linkedRawMatch?.sourceElementIds.includes(item.capturedElementId)
+      );
+    const linkedReviewItem =
+      input.reviewQueueItems.find((item) => item.designSystemGapId === gap.id) ??
+      (gap.type === "MISSING_COMPONENT"
+        ? input.reviewQueueItems.find(
+            (item) => item.reviewType === "Recommendation confirmation"
+          )
+        : undefined);
+    const capturedElementId =
+      linkedComponentMatch?.capturedElementId ??
+      linkedRawMatch?.sourceElementIds.find((elementId) => capturedElementById.has(elementId)) ??
+      input.capturedElements[0]?.id ??
+      "";
+    const classificationId =
+      linkedComponentMatch?.classificationId ??
+      input.classifiedElements.find(
+        (item) => item.id === linkedRawMatch?.classificationElementId
+      )?.id ??
+      input.classifiedElements[0]?.id ??
+      "";
+    const linkedClassification = classificationById.get(classificationId);
+    const candidateComponentName = sanitizeSafeLabel(
+      linkedReviewItem?.recommendedComponentName ??
+        linkedComponentMatch?.suggestedComponentName ??
+        (gap.relatedFigmaComponentIds[0]
+          ? toTitleCase(gap.relatedFigmaComponentIds[0])
+          : undefined)
+    );
+    const evidenceSummary = Array.from(
+      new Set(
+        gap.evidence
+          .map((entry) => sanitizeSafeLabel(entry.detail, MAX_REASONING_SUMMARY_LENGTH))
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_REVIEW_EVIDENCE_ITEMS);
+    const affectedProperties = Array.from(
+      new Set(
+        [
+          ...(adaptationRecommendation?.requiredProperties ?? []),
+          ...(linkedComponentMatch?.matchedProperties ?? []),
+          ...(linkedComponentMatch?.mismatchedProperties ?? [])
+        ]
+          .map((value) => sanitizeSafeLabel(value))
+          .filter((value): value is string => Boolean(value))
+      )
+    ).slice(0, MAX_MATCH_PROPERTY_ITEMS);
+    const gapType = getDesignSystemGapTypeLabel(gap.type);
+    const severity = toTitleCase(gap.severity) as DesignSystemGapItemSnapshot["severity"];
+
+    return {
+      id: gap.id,
+      capturedElementId,
+      classificationId,
+      componentMatchId: linkedComponentMatch?.id ?? `semantic_gap_match_${index + 1}`,
+      ...(linkedReviewItem ? { reviewItemId: linkedReviewItem.id } : {}),
+      gapType,
+      title: getDesignSystemGapTitle({
+        gapType,
+        classifiedType:
+          linkedComponentMatch?.productionElementType ??
+          linkedClassification?.primaryType ??
+          "semantic element",
+        ...(candidateComponentName ? { candidateComponentName } : {})
+      }),
+      description:
+        sanitizeSafeLabel(gap.description, MAX_REASONING_SUMMARY_LENGTH) ??
+        "A reusable Design System component decision is still required.",
+      severity,
+      priority:
+        linkedReviewItem?.priority ??
+        (gapType === "Missing component"
+          ? "High"
+          : undefined) ??
+        (adaptationRecommendation?.priority
+          ? (toTitleCase(adaptationRecommendation.priority) as DesignSystemGapItemSnapshot["priority"])
+          : severity === "High"
+            ? "High"
+            : "Medium"),
+      gapStatus: "Open",
+      recommendedAction:
+        linkedReviewItem?.recommendedAction ??
+        "Review this gap and choose a reusable component or safe fallback.",
+      ...(candidateComponentName ? { candidateComponentName } : {}),
+      ...(affectedProperties.some((item) => item.toLowerCase().includes("state"))
+        ? { candidateVariantName: "State variant" }
+        : {}),
+      ...(adaptationRecommendation?.type === "COMPOSE_FROM_EXISTING_COMPONENTS"
+        ? { compositionSuggestion: "Compose existing components" }
+        : {}),
+      legacyPattern: false,
+      impactSummary:
+        linkedReviewItem?.impactSummary ??
+        "This affects component reuse in the generated design.",
+      evidenceSummary,
+      affectedProperties,
+      sourceOrder:
+        capturedElementById.get(capturedElementId)?.sourceOrder ??
+        linkedComponentMatch?.sourceOrder ??
+        index + 1
+    };
+  });
+};
+
 const projectDestinationReadinessSummary = (
   artifact: DestinationReadinessArtifact
 ): DestinationReadinessSummarySnapshot => ({
@@ -3194,14 +4150,6 @@ export const projectDashboardSnapshot = async (
     result.classification && capturedUiElements
       ? projectClassifiedUiElements(result.classification, capturedUiElements)
       : undefined;
-  const componentMatchResults =
-    result.match && capturedUiElements && classifiedUiElements
-      ? projectComponentMatchResults(
-          result.match,
-          capturedUiElements,
-          classifiedUiElements
-        )
-      : undefined;
   const componentResolutionResults =
     result.componentResolution && result.pageStructure
       ? projectComponentResolutionResults(
@@ -3210,11 +4158,36 @@ export const projectDashboardSnapshot = async (
         )
       : undefined;
   const destinationReadinessResults = result.destinationReadiness
-    ? projectDestinationReadinessResults(
+      ? projectDestinationReadinessResults(
         result.destinationReadiness,
         result.pageStructure
       )
     : undefined;
+  const designSystemMatchReadiness =
+    designSystem && componentResolutionResults
+      ? projectDesignSystemMatchReadiness({
+          designSystem,
+          componentResolutionResults,
+          destinationReadinessResults
+        })
+      : undefined;
+  const componentMatchResults =
+    capturedUiElements && classifiedUiElements
+      ? componentResolutionResults
+        ? projectSemanticComponentMatchResults({
+            componentResolutionResults,
+            capturedElements: capturedUiElements,
+            classifiedElements: classifiedUiElements,
+            rawMatch: result.match
+          })
+        : result.match
+          ? projectComponentMatchResults(
+              result.match,
+              capturedUiElements,
+              classifiedUiElements
+            )
+          : undefined
+      : undefined;
   const reconstructionManifestNodes = result.reconstructionManifest
     ? projectReconstructionManifestNodes(result.reconstructionManifest)
     : undefined;
@@ -3222,27 +4195,48 @@ export const projectDashboardSnapshot = async (
     ? projectGeneratedDesignOperations(result.figmaDesignGeneration)
     : undefined;
   const reviewQueueItems =
-    result.match && capturedUiElements && classifiedUiElements && componentMatchResults
-      ? projectReviewQueueItems(
-          result.match,
-          capturedUiElements,
-          classifiedUiElements,
-          componentMatchResults
-        )
+    capturedUiElements && classifiedUiElements && componentMatchResults
+      ? componentResolutionResults
+        ? projectSemanticReviewQueueItems({
+            componentResolutionResults,
+            componentMatchResults,
+            capturedElements: capturedUiElements,
+            classifiedElements: classifiedUiElements,
+            destinationReadinessResults,
+            designSystemMatchReadiness,
+            rawMatch: result.match
+          })
+        : result.match
+          ? projectReviewQueueItems(
+              result.match,
+              capturedUiElements,
+              classifiedUiElements,
+              componentMatchResults
+            )
+          : undefined
       : undefined;
   const designSystemGapItems =
-    result.match &&
     capturedUiElements &&
     classifiedUiElements &&
     componentMatchResults &&
     reviewQueueItems
-      ? projectDesignSystemGapItems(
-          result.match,
-          capturedUiElements,
-          classifiedUiElements,
-          componentMatchResults,
-          reviewQueueItems
-        )
+      ? componentResolutionResults
+        ? projectSemanticDesignSystemGapItems({
+            rawMatch: result.match,
+            componentMatchResults,
+            reviewQueueItems,
+            capturedElements: capturedUiElements,
+            classifiedElements: classifiedUiElements
+          })
+        : result.match
+          ? projectDesignSystemGapItems(
+              result.match,
+              capturedUiElements,
+              classifiedUiElements,
+              componentMatchResults,
+              reviewQueueItems
+            )
+          : undefined
       : undefined;
 
   return {
@@ -3254,6 +4248,7 @@ export const projectDashboardSnapshot = async (
     ...(captureOverview ? { captureOverview } : {}),
     ...(pageStructure ? { pageStructure } : {}),
     ...(designSystem ? { designSystem } : {}),
+    ...(designSystemMatchReadiness ? { designSystemMatchReadiness } : {}),
     ...(componentResolutionSummary ? { componentResolutionSummary } : {}),
     ...(destinationReadinessSummary ? { destinationReadinessSummary } : {}),
     ...(reconstructionManifestSummary ? { reconstructionManifestSummary } : {}),
@@ -3284,12 +4279,21 @@ export const projectDashboardSnapshot = async (
       capturedElements: result.report.summary.captureCoverage.capturedElementCount,
       classifiedElements:
         result.report.summary.classificationCoverage.classifiedElementCount,
-      reviewItems: result.report.summary.reviewItemCount,
+      reviewItems: reviewQueueItems?.length ?? result.report.summary.reviewItemCount,
       blockingIssues: result.report.summary.blockingIssueCount,
-      exactMatchRate: result.report.summary.matchingCoverage.exactMatchRate,
+      exactMatchRate:
+        componentMatchResults && componentMatchResults.length > 0
+          ? componentMatchResults.filter((item) => item.matchType === "EXACT").length /
+            componentMatchResults.length
+          : result.report.summary.matchingCoverage.exactMatchRate,
       structuralMatchRate:
-        result.report.summary.matchingCoverage.structuralMatchRate,
+        componentMatchResults && componentMatchResults.length > 0
+          ? componentMatchResults.filter(
+              (item) => item.matchType === "EXACT" || item.matchType === "STRUCTURAL"
+            ).length / componentMatchResults.length
+          : result.report.summary.matchingCoverage.structuralMatchRate,
       designSystemGapCount:
+        designSystemGapItems?.length ??
         result.report.summary.designSystemMetrics.designSystemGapCount,
       durationMs: result.report.summary.durationMs
     }
