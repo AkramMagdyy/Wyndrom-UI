@@ -9,6 +9,7 @@ import type {
   ComponentResolutionArtifact,
   DesignSystemDiscoveryArtifact,
   DestinationReadinessArtifact,
+  FigmaDesignGenerationArtifact,
   PageStructureArtifact,
   ProductionPageCapture,
   ReconstructionManifestArtifact,
@@ -96,6 +97,8 @@ export interface DashboardSnapshot {
   destinationReadinessResults?: DestinationReadinessResultSnapshot[];
   reconstructionManifestSummary?: ReconstructionManifestSummarySnapshot;
   reconstructionManifestNodes?: ReconstructionManifestNodeSnapshot[];
+  generatedDesignSummary?: GeneratedDesignSummarySnapshot;
+  generatedDesignOperationResults?: GeneratedDesignOperationSnapshot[];
   componentMatchResults?: ComponentMatchResultSnapshot[];
   reviewQueueItems?: ReviewQueueItemSnapshot[];
   designSystemGapItems?: DesignSystemGapItemSnapshot[];
@@ -614,6 +617,51 @@ export interface ReconstructionManifestNodeSnapshot {
     height: number;
   };
   searchableText: string;
+  sourceOrder: number;
+}
+
+export interface GeneratedDesignSummarySnapshot {
+  status:
+    | "NOT_STARTED"
+    | "IN_PROGRESS"
+    | "COMPLETED"
+    | "COMPLETED_WITH_WARNINGS"
+    | "PARTIALLY_GENERATED"
+    | "FAILED"
+    | "ROLLED_BACK";
+  generatorVersion: string;
+  generatedAt: string;
+  generatedPageName?: string;
+  generatedSectionName?: string;
+  generatedRootFrameName?: string;
+  resultUrl?: string;
+  dryRun: boolean;
+  totalOperations: number;
+  completedOperations: number;
+  failedOperations: number;
+  skippedOperations: number;
+  createdNodeCount: number;
+  linkedInstanceCount: number;
+  placeholderCount: number;
+  diagnostics: Array<{
+    code: string;
+    severity: "INFO" | "WARNING" | "ERROR";
+    stage: string;
+    message: string;
+    retryable: boolean;
+  }>;
+}
+
+export interface GeneratedDesignOperationSnapshot {
+  id: string;
+  operationId: string;
+  operationKind: string;
+  manifestNodeId?: string;
+  status: "COMPLETED" | "WARNING" | "FAILED" | "SKIPPED" | "BLOCKED";
+  createdNodeId?: string;
+  linkedComponentKeyVerified?: boolean;
+  warnings: string[];
+  diagnostics: string[];
   sourceOrder: number;
 }
 
@@ -2402,6 +2450,59 @@ const projectReconstructionManifestNodes = (
     };
   });
 
+const projectGeneratedDesignSummary = (
+  artifact: FigmaDesignGenerationArtifact
+): GeneratedDesignSummarySnapshot => ({
+  status: artifact.status,
+  generatorVersion: artifact.generatorVersion,
+  generatedAt: artifact.generatedAt,
+  ...(artifact.destination.pageName
+    ? { generatedPageName: artifact.destination.pageName }
+    : {}),
+  ...(artifact.destination.sectionName
+    ? { generatedSectionName: artifact.destination.sectionName }
+    : {}),
+  ...(artifact.destination.rootFrameName
+    ? { generatedRootFrameName: artifact.destination.rootFrameName }
+    : {}),
+  ...(artifact.destination.resultUrl
+    ? { resultUrl: artifact.destination.resultUrl }
+    : {}),
+  dryRun: artifact.summary.dryRun,
+  totalOperations: artifact.summary.totalOperations,
+  completedOperations: artifact.summary.completedOperations,
+  failedOperations: artifact.summary.failedOperations,
+  skippedOperations: artifact.summary.skippedOperations,
+  createdNodeCount: artifact.summary.createdNodeCount,
+  linkedInstanceCount: artifact.summary.linkedInstanceCount,
+  placeholderCount: artifact.summary.placeholderCount,
+  diagnostics: artifact.diagnostics.map((diagnostic) => ({
+    code: diagnostic.code,
+    severity: diagnostic.severity,
+    stage: diagnostic.stage,
+    message: sanitizeSafeLabel(diagnostic.message, 220) ?? diagnostic.message,
+    retryable: diagnostic.retryable
+  }))
+});
+
+const projectGeneratedDesignOperations = (
+  artifact: FigmaDesignGenerationArtifact
+): GeneratedDesignOperationSnapshot[] =>
+  artifact.operationResults.map((operation, index) => ({
+    id: operation.id,
+    operationId: operation.operationId,
+    operationKind: operation.operationKind,
+    ...(operation.manifestNodeId ? { manifestNodeId: operation.manifestNodeId } : {}),
+    status: operation.status,
+    ...(operation.createdNodeId ? { createdNodeId: operation.createdNodeId } : {}),
+    ...(typeof operation.linkedComponentKeyVerified === "boolean"
+      ? { linkedComponentKeyVerified: operation.linkedComponentKeyVerified }
+      : {}),
+    warnings: operation.warnings.slice(0, 4),
+    diagnostics: operation.diagnostics.map((diagnostic) => diagnostic.code).slice(0, 4),
+    sourceOrder: index + 1
+  }));
+
 const projectReviewQueueItems = (
   match: Pick<ComponentMatch, "elementMatches" | "designSystemGaps" | "reviewItems">,
   capturedElements: CapturedUiElementSnapshot[],
@@ -2932,6 +3033,9 @@ export const projectDashboardSnapshot = async (
   const reconstructionManifestSummary = result.reconstructionManifest
     ? projectReconstructionManifestSummary(result.reconstructionManifest)
     : undefined;
+  const generatedDesignSummary = result.figmaDesignGeneration
+    ? projectGeneratedDesignSummary(result.figmaDesignGeneration)
+    : undefined;
   const blockingIssueItems = result.run.stages.flatMap((stage) =>
     stage.failures.map((failure, index) =>
       toBlockingIssue(stage.stageType, failure, index)
@@ -2964,6 +3068,9 @@ export const projectDashboardSnapshot = async (
     : undefined;
   const reconstructionManifestNodes = result.reconstructionManifest
     ? projectReconstructionManifestNodes(result.reconstructionManifest)
+    : undefined;
+  const generatedDesignOperationResults = result.figmaDesignGeneration
+    ? projectGeneratedDesignOperations(result.figmaDesignGeneration)
     : undefined;
   const reviewQueueItems =
     result.match && capturedUiElements && classifiedUiElements && componentMatchResults
@@ -3001,6 +3108,7 @@ export const projectDashboardSnapshot = async (
     ...(componentResolutionSummary ? { componentResolutionSummary } : {}),
     ...(destinationReadinessSummary ? { destinationReadinessSummary } : {}),
     ...(reconstructionManifestSummary ? { reconstructionManifestSummary } : {}),
+    ...(generatedDesignSummary ? { generatedDesignSummary } : {}),
     stageStatuses: result.run.stages.map((stage) => ({
       stage: stage.stageType,
       status: stage.status,
@@ -3018,6 +3126,7 @@ export const projectDashboardSnapshot = async (
     ...(componentResolutionResults ? { componentResolutionResults } : {}),
     ...(destinationReadinessResults ? { destinationReadinessResults } : {}),
     ...(reconstructionManifestNodes ? { reconstructionManifestNodes } : {}),
+    ...(generatedDesignOperationResults ? { generatedDesignOperationResults } : {}),
     ...(componentMatchResults ? { componentMatchResults } : {}),
     ...(reviewQueueItems ? { reviewQueueItems } : {}),
     ...(designSystemGapItems ? { designSystemGapItems } : {}),
@@ -3097,6 +3206,90 @@ export const getRealDashboardSnapshot = async (
 
   return projectDashboardSnapshot(result.value);
 };
+
+const runGenerationSnapshot = async (input: {
+  mode: "fixture" | "real";
+  realInput?: RealAnalysisInput;
+  dryRun?: boolean;
+}): Promise<DashboardSnapshot> => {
+  const [{ createFixtureAnalysisRunRequest, createFixtureAnalysisWorkspace, createRealAnalysisRunRequest, createRealAnalysisWorkspace }, { parseConfig }] =
+    await Promise.all([
+      import("../../../../dist/packages/analysis-workspace/src/index.js"),
+      import("../../../../dist/packages/shared-types/src/index.js")
+    ]);
+
+  const config =
+    input.mode === "fixture"
+      ? parseConfig(createConfig())
+      : parseConfig(getResolvedConfigEnv(input.realInput?.productionUrl ?? ""));
+  const workspace =
+    input.mode === "fixture"
+      ? createFixtureAnalysisWorkspace(config)
+      : createRealAnalysisWorkspace(config);
+  const request =
+    input.mode === "fixture"
+      ? createFixtureAnalysisRunRequest(config)
+      : createRealAnalysisRunRequest(config, {
+          ...input.realInput!,
+          ...(input.realInput?.destinationLink && input.realInput.destinationFileKey
+            ? {
+                destinationFigma: {
+                  normalizedUrl: input.realInput.destinationLink,
+                  fileKey: input.realInput.destinationFileKey
+                }
+              }
+            : {})
+        });
+  const created = await workspace.createRun(request);
+
+  if (!created.ok) {
+    throw created.error;
+  }
+
+  const analyzed = await workspace.run(created.value.id);
+
+  if (!analyzed.ok) {
+    throw analyzed.error;
+  }
+
+  const generated = await workspace.generateDesign(created.value.id, {
+    dryRun: Boolean(input.dryRun)
+  });
+
+  if (!generated.ok) {
+    throw generated.error;
+  }
+
+  const finalRun = await workspace.getRun(created.value.id);
+  const report = analyzed.value.report;
+
+  return projectDashboardSnapshot({
+    ...analyzed.value,
+    run: finalRun ?? analyzed.value.run,
+    report,
+    figmaDesignGeneration: generated.value
+  });
+};
+
+export const getFixtureGenerationDashboardSnapshot = async (options?: {
+  dryRun?: boolean;
+}): Promise<DashboardSnapshot> =>
+  runGenerationSnapshot({
+    mode: "fixture",
+    ...(typeof options?.dryRun === "boolean" ? { dryRun: options.dryRun } : {})
+  });
+
+export const getRealGenerationDashboardSnapshot = async (
+  input: RealAnalysisInput,
+  options?: {
+    dryRun?: boolean;
+  }
+): Promise<DashboardSnapshot> =>
+  runGenerationSnapshot({
+    mode: "real",
+    realInput: input,
+    ...(typeof options?.dryRun === "boolean" ? { dryRun: options.dryRun } : {})
+  });
 
 const buildRealModePreflightReport = async (
   input: RealAnalysisInput

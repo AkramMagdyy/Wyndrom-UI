@@ -40,6 +40,8 @@ import {
   getDesignSystemPublicationStatusLabel,
   getDesignSystemSnapshot,
   getEnvironmentLabel,
+  getGeneratedDesignOperations,
+  getGeneratedDesignSummary,
   getBlockingChecks,
   getReconstructionManifestNodes,
   getReconstructionManifestSummary,
@@ -97,6 +99,7 @@ type ResultTab =
   | "component-resolution"
   | "destination-readiness"
   | "reconstruction-manifest"
+  | "generated-design"
   | "classification"
   | "component-matches"
   | "review-queue"
@@ -111,6 +114,7 @@ const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
   { id: "component-resolution", label: "Component Resolution" },
   { id: "destination-readiness", label: "Destination Readiness" },
   { id: "reconstruction-manifest", label: "Reconstruction Manifest" },
+  { id: "generated-design", label: "Generated Design" },
   { id: "classification", label: "Classification" },
   { id: "component-matches", label: "Component Matches" },
   { id: "review-queue", label: "Review Queue" },
@@ -341,6 +345,8 @@ export default function AnalysisWorkspace(props: {
   const [showRawResponse, setShowRawResponse] = useState(false);
   const [runModeLabel, setRunModeLabel] = useState<WorkspaceMode>("fixture");
   const [setupDraftMessage, setSetupDraftMessage] = useState<string | null>(null);
+  const [showGenerationConfirm, setShowGenerationConfirm] = useState(false);
+  const [generationDryRun, setGenerationDryRun] = useState(false);
   const [capturedUiSearchQuery, setCapturedUiSearchQuery] = useState(
     props.initialCapturedUiSearchQuery ?? ""
   );
@@ -555,6 +561,8 @@ export default function AnalysisWorkspace(props: {
     isRunning,
     preflight
   });
+  const generateDisabled =
+    isRunning || (mode === "real" && !preflight?.ready);
 
   const headline = getResultHeadline(snapshot, uiError);
   const sourceSummary = getAnalysisSourceSummary(setupDraft);
@@ -726,6 +734,99 @@ export default function AnalysisWorkspace(props: {
     }
   }
 
+  async function handleGenerateDesign(): Promise<void> {
+    if (isRunning) {
+      return;
+    }
+
+    if (mode === "real" && !preflight?.ready) {
+      setUiError({
+        title: "Real mode is not ready.",
+        message:
+          "Run preflight and resolve blocking checks before starting Figma generation."
+      });
+      return;
+    }
+
+    const manager = requestManagerRef.current;
+
+    if (!manager) {
+      setUiError({
+        title: "Workspace is not ready.",
+        message: "The browser request manager could not be initialized."
+      });
+      return;
+    }
+
+    setIsRunning(true);
+    setElapsedMs(0);
+    setUiError(null);
+    setShowGenerationConfirm(false);
+    setRunModeLabel(mode);
+
+    try {
+      const result = await manager.generate({
+        mode,
+        timeoutMs: mode === "fixture" ? FIXTURE_RUN_TIMEOUT_MS : REAL_RUN_TIMEOUT_MS,
+        runtimeOverrides,
+        dryRun: generationDryRun
+      });
+
+      setElapsedMs(result.durationMs);
+
+      if (result.ok) {
+        setSnapshot(result.snapshot);
+        setRawResponse(result.rawResponse);
+        setSelectedCapturedUiElementId(
+          result.snapshot.capturedUiElements?.[0]?.id ?? null
+        );
+        setSelectedPageStructureNodeId(
+          result.snapshot.pageStructure?.root.id ?? null
+        );
+        setExpandedPageStructureNodeIds(
+          new Set(
+            result.snapshot.pageStructure
+              ? [result.snapshot.pageStructure.root.id]
+              : []
+          )
+        );
+        setSelectedClassificationId(
+          result.snapshot.classifiedUiElements?.[0]?.id ?? null
+        );
+        setSelectedComponentMatchId(
+          result.snapshot.componentMatchResults?.[0]?.id ?? null
+        );
+        setSelectedDesignSystemComponentId(
+          result.snapshot.designSystem?.components?.[0]?.id ?? null
+        );
+        setSelectedDesignSystemComponentSetId(
+          result.snapshot.designSystem?.componentSets?.[0]?.id ?? null
+        );
+        setSelectedReviewQueueItemId(
+          result.snapshot.reviewQueueItems?.[0]?.id ?? null
+        );
+        setSelectedDesignSystemGapId(
+          result.snapshot.designSystemGapItems?.[0]?.id ?? null
+        );
+        setSelectedTab("generated-design");
+        return;
+      }
+
+      setUiError(result.error);
+      if (result.rawResponse) {
+        setRawResponse(result.rawResponse);
+      }
+    } catch {
+      setUiError({
+        title: "Generation request failed.",
+        message:
+          "The browser could not complete the Figma generation request. Check connectivity or server diagnostics and try again."
+      });
+    } finally {
+      setIsRunning(false);
+    }
+  }
+
   function handleCancelAnalysis(): void {
     requestManagerRef.current?.cancel();
     setIsRunning(false);
@@ -756,6 +857,8 @@ export default function AnalysisWorkspace(props: {
   const destinationReadinessResults = getDestinationReadinessResults(snapshot);
   const reconstructionManifestSummary = getReconstructionManifestSummary(snapshot);
   const reconstructionManifestNodes = getReconstructionManifestNodes(snapshot);
+  const generatedDesignSummary = getGeneratedDesignSummary(snapshot);
+  const generatedDesignOperations = getGeneratedDesignOperations(snapshot);
   const componentMatchResults = getComponentMatchResults(snapshot);
   const reviewQueueItems = getReviewQueueItems(snapshot);
   const designSystemGapItems = getDesignSystemGapItems(snapshot);
@@ -1395,6 +1498,49 @@ export default function AnalysisWorkspace(props: {
           </section>
         ) : null}
 
+        {showGenerationConfirm ? (
+          <div className={styles.modalBackdrop} role="presentation">
+            <section
+              className={styles.modalCard}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="generation-confirm-heading"
+            >
+              <h2 id="generation-confirm-heading" className={styles.sectionTitle}>
+                Generate design in Figma
+              </h2>
+              <p className={styles.sectionIntro}>
+                This runs the bounded Phase 7 generation workflow after analysis and
+                writes the result only to the configured destination file.
+              </p>
+              <label className={styles.checkboxLabel}>
+                <input
+                  type="checkbox"
+                  checked={generationDryRun}
+                  onChange={(event) => setGenerationDryRun(event.target.checked)}
+                />
+                Run as dry run only
+              </label>
+              <div className={styles.buttonRow}>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  onClick={() => setShowGenerationConfirm(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.actionButton}
+                  onClick={() => void handleGenerateDesign()}
+                >
+                  Generate design in Figma
+                </button>
+              </div>
+            </section>
+          </div>
+        ) : null}
+
         <div className={styles.grid}>
           <div className={styles.stack}>
             <section className={styles.card} aria-labelledby="setup-heading">
@@ -1548,6 +1694,16 @@ export default function AnalysisWorkspace(props: {
                   aria-label={`Run ${mode} analysis`}
                 >
                   {isRunning ? "Analysis Running…" : `Run ${mode === "fixture" ? "Fixture" : "Real"} Analysis`}
+                </button>
+
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${generateDisabled ? styles.buttonDisabled : ""}`}
+                  onClick={() => setShowGenerationConfirm(true)}
+                  disabled={generateDisabled}
+                  aria-label="Generate design in Figma"
+                >
+                  Generate design in Figma
                 </button>
 
                 {isRunning ? (
@@ -4518,6 +4674,171 @@ export default function AnalysisWorkspace(props: {
                             </h4>
                             <p className={styles.emptyCopy}>
                               Adjust the search or filters to reveal more planned nodes.
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
+                ) : null}
+
+                {selectedTab === "generated-design" ? (
+                  <>
+                    <h3 className={styles.tabTitle}>Generated Design</h3>
+                    <p className={styles.tabText}>
+                      Review the safe Phase 7 generation result, verification state,
+                      and bounded operation diagnostics for the destination Figma file.
+                    </p>
+                    {!snapshot ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>No analysis executed yet.</h4>
+                        <p className={styles.emptyCopy}>
+                          Run Fixture Analysis first, then use Generate design in Figma.
+                        </p>
+                      </div>
+                    ) : !generatedDesignSummary ? (
+                      <div className={styles.emptyState}>
+                        <h4 className={styles.emptyTitle}>
+                          Generated Design details are not available yet.
+                        </h4>
+                        <p className={styles.emptyCopy}>
+                          Use Generate design in Figma to create the Phase 7 artifact,
+                          or keep older runs in their backward-compatible empty state.
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        <div className={styles.inlineList}>
+                          <span className={styles.tag}>
+                            Status: {formatManifestStatusLabel(generatedDesignSummary.status)}
+                          </span>
+                          <span className={styles.tag}>
+                            Dry run: {generationDryRun || generatedDesignSummary.dryRun ? "Yes" : "No"}
+                          </span>
+                          <span className={styles.tag}>
+                            Operations: {generatedDesignSummary.completedOperations}/
+                            {generatedDesignSummary.totalOperations}
+                          </span>
+                          <span className={styles.tag}>
+                            Created nodes: {generatedDesignSummary.createdNodeCount}
+                          </span>
+                          <span className={styles.tag}>
+                            Linked instances: {generatedDesignSummary.linkedInstanceCount}
+                          </span>
+                        </div>
+
+                        <div className={styles.capturedUiDefinitionGrid}>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Generator version</span>
+                            <p className={styles.definitionValue}>
+                              {generatedDesignSummary.generatorVersion}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Generated at</span>
+                            <p className={styles.definitionValue}>
+                              {generatedDesignSummary.generatedAt}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Generated page</span>
+                            <p className={styles.definitionValue}>
+                              {generatedDesignSummary.generatedPageName ?? "Not recorded"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Generated section</span>
+                            <p className={styles.definitionValue}>
+                              {generatedDesignSummary.generatedSectionName ?? "Not recorded"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Root frame</span>
+                            <p className={styles.definitionValue}>
+                              {generatedDesignSummary.generatedRootFrameName ?? "Not recorded"}
+                            </p>
+                          </div>
+                          <div className={styles.definitionItem}>
+                            <span className={styles.definitionLabel}>Result link</span>
+                            <p className={styles.definitionValue}>
+                              {generatedDesignSummary.resultUrl ? (
+                                <a
+                                  className={styles.editLink}
+                                  href={generatedDesignSummary.resultUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Open generated result
+                                </a>
+                              ) : (
+                                "Not available"
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        {generatedDesignSummary.diagnostics.length > 0 ? (
+                          <div className={styles.detailList}>
+                            {generatedDesignSummary.diagnostics.map((diagnostic) => (
+                              <article key={diagnostic.code} className={styles.detailItem}>
+                                <div className={styles.detailHeader}>
+                                  <h4 className={styles.detailTitle}>{diagnostic.code}</h4>
+                                  <span className={styles.tag}>
+                                    {diagnostic.severity} · {diagnostic.stage}
+                                  </span>
+                                </div>
+                                <p className={styles.detailCopy}>{diagnostic.message}</p>
+                              </article>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {generatedDesignOperations.length > 0 ? (
+                          <div className={styles.capturedUiList}>
+                            {generatedDesignOperations.map((operation) => (
+                              <article key={operation.id} className={styles.capturedUiCard}>
+                                <div className={styles.capturedUiCardHeader}>
+                                  <div>
+                                    <h4 className={styles.detailTitle}>
+                                      {formatManifestStatusLabel(operation.operationKind)}
+                                    </h4>
+                                    <p className={styles.detailCopy}>
+                                      {operation.manifestNodeId ?? "No manifest node reference"}
+                                    </p>
+                                  </div>
+                                  <span className={styles.tag}>
+                                    {formatManifestStatusLabel(operation.status)}
+                                  </span>
+                                </div>
+                                <div className={styles.capturedUiMeta}>
+                                  <span>Order: {operation.sourceOrder}</span>
+                                  <span>
+                                    Created node: {operation.createdNodeId ?? "Not created"}
+                                  </span>
+                                  <span>
+                                    Linked key verified:{" "}
+                                    {typeof operation.linkedComponentKeyVerified === "boolean"
+                                      ? operation.linkedComponentKeyVerified
+                                        ? "Yes"
+                                        : "No"
+                                      : "N/A"}
+                                  </span>
+                                </div>
+                                <p className={styles.capturedUiPreview}>
+                                  {operation.diagnostics[0] ??
+                                    operation.warnings[0] ??
+                                    "Operation completed without additional diagnostics."}
+                                </p>
+                              </article>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className={styles.emptyState}>
+                            <h4 className={styles.emptyTitle}>
+                              No generation operation results were recorded.
+                            </h4>
+                            <p className={styles.emptyCopy}>
+                              Run Generate design in Figma to populate the Phase 7 operation log.
                             </p>
                           </div>
                         )}

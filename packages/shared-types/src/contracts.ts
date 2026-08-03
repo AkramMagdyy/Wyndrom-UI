@@ -7,7 +7,7 @@ import { CURRENT_SCHEMA_VERSION } from "./versioning.js";
 export const SchemaVersionSchema = z.literal(CURRENT_SCHEMA_VERSION);
 
 export const StableIdSchema = z.string().regex(
-  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|component_resolution|destination_readiness|reconstruction_manifest|reconstruction_manifest_node|reconstruction_operation|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
+  /^(project|product|capture_request|capture|asset|element|normalization_request|normalization|classification_request|classification_result|classification_review|classification_override|classification_conflict|gap|legacy|override|normalized_page|normalized_element|relationship|region|pattern|report|catalog|scan|page|search|match|analysis|export|review|review_decision|reconstruction|validation|job|audit|decision|page_structure|structure_node|design_system|component_resolution|destination_readiness|reconstruction_manifest|reconstruction_manifest_node|reconstruction_operation|figma_design_generation|figma_generation_operation|design_system_component|design_system_component_set|design_system_page|design_system_variable|design_system_variable_collection|design_system_style)_[a-zA-Z0-9]+$/,
   "Invalid stable identifier."
 );
 
@@ -3277,6 +3277,7 @@ export const AnalysisRunStageTypeSchema = z.enum([
   "COMPONENT_INSTANCE_RESOLUTION",
   "DESTINATION_FIGMA_READINESS",
   "RECONSTRUCTION_MANIFEST",
+  "FIGMA_DESIGN_GENERATION",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -3319,6 +3320,7 @@ export const AnalysisRunArtifactReferenceSchema = z.object({
     "COMPONENT_RESOLUTION_ARTIFACT",
     "DESTINATION_READINESS_ARTIFACT",
     "RECONSTRUCTION_MANIFEST_ARTIFACT",
+    "FIGMA_DESIGN_GENERATION_ARTIFACT",
     "NORMALIZED_UI_TREE",
     "CLASSIFICATION_RESULT",
     "MATCHING_RESULT",
@@ -3428,7 +3430,7 @@ export const AnalysisRunProgressSchema = z.object({
   status: AnalysisRunStatusSchema,
   currentStage: AnalysisRunStageTypeSchema.optional(),
   completedStageCount: z.number().int().nonnegative().default(0),
-  totalStageCount: z.number().int().positive().default(12),
+  totalStageCount: z.number().int().positive().default(13),
   warningCount: z.number().int().nonnegative().default(0),
   blockingIssueCount: z.number().int().nonnegative().default(0),
   reviewItemCount: z.number().int().nonnegative().default(0),
@@ -3554,6 +3556,7 @@ export const AnalysisRunSchema = z.object({
   componentResolutionId: StableIdSchema.optional(),
   destinationReadinessId: StableIdSchema.optional(),
   reconstructionManifestId: StableIdSchema.optional(),
+  figmaDesignGenerationId: StableIdSchema.optional(),
   normalizationId: StableIdSchema.optional(),
   classificationId: StableIdSchema.optional(),
   catalogId: StableIdSchema.optional(),
@@ -3971,6 +3974,176 @@ export const ReconstructionManifestArtifactSchema = z.object({
   truncated: z.boolean().default(false)
 });
 
+export const FigmaDesignGenerationStatusSchema = z.enum([
+  "NOT_STARTED",
+  "IN_PROGRESS",
+  "COMPLETED",
+  "COMPLETED_WITH_WARNINGS",
+  "PARTIALLY_GENERATED",
+  "FAILED",
+  "ROLLED_BACK"
+]);
+
+export const FigmaDesignGenerationRegenerationPolicySchema = z.enum([
+  "RETURN_EXISTING",
+  "CREATE_NEW_VERSION",
+  "REPLACE_PREVIOUS_WYNDROM_SECTION"
+]);
+
+export const FigmaDesignGenerationOptionsSchema = z.object({
+  generatedPageName: z.string().min(1).max(120).default("Wyndrom Generated"),
+  createNewSectionPerRun: z.boolean().default(true),
+  allowReadyWithWarnings: z.boolean().default(true),
+  allowUnverifiedLibraryAccess: z.boolean().default(true),
+  allowNonBlockingPlaceholders: z.boolean().default(true),
+  maxNodesCreated: z.number().int().positive().default(2000),
+  maxComponentImports: z.number().int().positive().default(250),
+  maxImageTransfers: z.number().int().positive().default(50),
+  maxConcurrentOperations: z.number().int().positive().default(1),
+  maxRetriesPerOperation: z.number().int().nonnegative().default(1),
+  operationTimeoutMs: z.number().int().positive().default(15000),
+  regenerationPolicy: FigmaDesignGenerationRegenerationPolicySchema.default(
+    "CREATE_NEW_VERSION"
+  ),
+  dryRun: z.boolean().default(false)
+});
+
+export const FigmaDesignGenerationDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  severity: z.enum(["INFO", "WARNING", "ERROR"]),
+  stage: z.enum([
+    "PREREQUISITES",
+    "DESTINATION",
+    "PAGE_SETUP",
+    "SECTION_SETUP",
+    "OPERATION_EXECUTION",
+    "VERIFICATION",
+    "ROLLBACK",
+    "ADAPTER"
+  ]),
+  message: z.string().min(1).max(240),
+  retryable: z.boolean().default(false),
+  suggestedAction: z.string().max(240).optional(),
+  safeContext: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .default({})
+});
+
+export const FigmaGenerationOperationResultSchema = z.object({
+  id: StableIdSchema,
+  operationId: StableIdSchema,
+  operationKind: ReconstructionOperationKindSchema,
+  manifestNodeId: StableIdSchema.optional(),
+  status: z.enum(["COMPLETED", "WARNING", "FAILED", "SKIPPED", "BLOCKED"]),
+  retryable: z.boolean().default(false),
+  attempts: z.number().int().positive().default(1),
+  warnings: z.array(z.string().min(1).max(160)).default([]),
+  diagnostics: z.array(FigmaDesignGenerationDiagnosticSchema).default([]),
+  createdNodeId: z.string().min(1).optional(),
+  linkedComponentKeyVerified: z.boolean().optional(),
+  durationMs: z.number().int().nonnegative().optional()
+});
+
+export const GeneratedFigmaNodeReferenceSchema = z.object({
+  manifestNodeId: StableIdSchema,
+  operationId: StableIdSchema,
+  nodeId: z.string().min(1),
+  nodeType: z.string().min(1).max(60),
+  nodeName: z.string().min(1).max(160),
+  parentNodeId: z.string().min(1).optional(),
+  pageId: z.string().min(1).optional(),
+  sectionId: z.string().min(1).optional(),
+  rootFrameId: z.string().min(1).optional(),
+  visibleInResult: z.boolean().default(true)
+});
+
+export const GeneratedComponentInstanceReferenceSchema = z.object({
+  manifestNodeId: StableIdSchema,
+  resolutionId: StableIdSchema,
+  instanceNodeId: z.string().min(1),
+  componentKey: z.string().min(1),
+  componentSetKey: z.string().min(1).optional(),
+  linked: z.boolean().default(false),
+  detached: z.boolean().default(false),
+  componentKeyVerified: z.boolean().default(false),
+  variantAssignmentsVerified: z.boolean().default(false),
+  propertyAssignmentsVerified: z.boolean().default(false),
+  warnings: z.array(z.string().min(1).max(160)).default([])
+});
+
+export const GeneratedFallbackReferenceSchema = z.object({
+  manifestNodeId: StableIdSchema,
+  nodeId: z.string().min(1).optional(),
+  kind: z.enum(["PLACEHOLDER", "PRIMITIVE", "SKIPPED"]),
+  reason: z.string().min(1).max(160),
+  blocking: z.boolean().default(false)
+});
+
+export const FigmaDesignGenerationVerificationSchema = z.object({
+  rootFrameCreated: z.boolean().default(false),
+  sectionCreated: z.boolean().default(false),
+  pagePrepared: z.boolean().default(false),
+  manifestNodeCoverageRate: z.number().min(0).max(1).default(0),
+  requiredOperationsSucceeded: z.boolean().default(false),
+  linkedInstanceVerificationRate: z.number().min(0).max(1).default(0),
+  detachedInstanceCount: z.number().int().nonnegative().default(0),
+  missingRequiredNodeCount: z.number().int().nonnegative().default(0),
+  verificationWarnings: z.array(z.string().min(1).max(160)).default([])
+});
+
+export const FigmaDesignGenerationSummarySchema = z.object({
+  status: FigmaDesignGenerationStatusSchema,
+  totalOperations: z.number().int().nonnegative().default(0),
+  completedOperations: z.number().int().nonnegative().default(0),
+  warningOperations: z.number().int().nonnegative().default(0),
+  failedOperations: z.number().int().nonnegative().default(0),
+  skippedOperations: z.number().int().nonnegative().default(0),
+  blockedOperations: z.number().int().nonnegative().default(0),
+  createdNodeCount: z.number().int().nonnegative().default(0),
+  linkedInstanceCount: z.number().int().nonnegative().default(0),
+  placeholderCount: z.number().int().nonnegative().default(0),
+  componentImportRequests: z.number().int().nonnegative().default(0),
+  componentImportSuccesses: z.number().int().nonnegative().default(0),
+  componentImportFailures: z.number().int().nonnegative().default(0),
+  componentImportCacheHits: z.number().int().nonnegative().default(0),
+  dryRun: z.boolean().default(false)
+});
+
+export const FigmaDesignGenerationArtifactSchema = z.object({
+  schemaVersion: SchemaVersionSchema,
+  id: StableIdSchema,
+  version: z.literal("1"),
+  generatorVersion: z.string().min(1),
+  runId: StableIdSchema,
+  generatedAt: z.string().datetime(),
+  sourceVersions: z.object({
+    reconstructionManifestVersion: z.string().min(1),
+    destinationReadinessVersion: z.string().min(1)
+  }),
+  options: FigmaDesignGenerationOptionsSchema,
+  destination: z.object({
+    fileReference: z.string().min(1),
+    fileName: z.string().min(1).optional(),
+    pageId: z.string().min(1).optional(),
+    pageName: z.string().min(1).optional(),
+    sectionId: z.string().min(1).optional(),
+    sectionName: z.string().min(1).optional(),
+    rootFrameId: z.string().min(1).optional(),
+    rootFrameName: z.string().min(1).optional(),
+    resultUrl: z.url().optional()
+  }),
+  status: FigmaDesignGenerationStatusSchema,
+  operationResults: z.array(FigmaGenerationOperationResultSchema).default([]),
+  createdNodes: z.array(GeneratedFigmaNodeReferenceSchema).default([]),
+  componentInstances: z
+    .array(GeneratedComponentInstanceReferenceSchema)
+    .default([]),
+  fallbacks: z.array(GeneratedFallbackReferenceSchema).default([]),
+  verification: FigmaDesignGenerationVerificationSchema,
+  summary: FigmaDesignGenerationSummarySchema,
+  diagnostics: z.array(FigmaDesignGenerationDiagnosticSchema).default([])
+});
+
 export const ReconstructionNodeTypeSchema = z.enum([
   "frame",
   "component-instance",
@@ -4290,6 +4463,39 @@ export type ReconstructionManifestSummary = z.infer<
 >;
 export type ReconstructionManifestArtifact = z.infer<
   typeof ReconstructionManifestArtifactSchema
+>;
+export type FigmaDesignGenerationStatus = z.infer<
+  typeof FigmaDesignGenerationStatusSchema
+>;
+export type FigmaDesignGenerationRegenerationPolicy = z.infer<
+  typeof FigmaDesignGenerationRegenerationPolicySchema
+>;
+export type FigmaDesignGenerationOptions = z.infer<
+  typeof FigmaDesignGenerationOptionsSchema
+>;
+export type FigmaDesignGenerationDiagnostic = z.infer<
+  typeof FigmaDesignGenerationDiagnosticSchema
+>;
+export type FigmaGenerationOperationResult = z.infer<
+  typeof FigmaGenerationOperationResultSchema
+>;
+export type GeneratedFigmaNodeReference = z.infer<
+  typeof GeneratedFigmaNodeReferenceSchema
+>;
+export type GeneratedComponentInstanceReference = z.infer<
+  typeof GeneratedComponentInstanceReferenceSchema
+>;
+export type GeneratedFallbackReference = z.infer<
+  typeof GeneratedFallbackReferenceSchema
+>;
+export type FigmaDesignGenerationVerification = z.infer<
+  typeof FigmaDesignGenerationVerificationSchema
+>;
+export type FigmaDesignGenerationSummary = z.infer<
+  typeof FigmaDesignGenerationSummarySchema
+>;
+export type FigmaDesignGenerationArtifact = z.infer<
+  typeof FigmaDesignGenerationArtifactSchema
 >;
 export type FigmaReconstructionPlan = z.infer<typeof FigmaReconstructionPlanSchema>;
 export type ValidationReport = z.infer<typeof ValidationReportSchema>;

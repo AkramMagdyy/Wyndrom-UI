@@ -9,6 +9,7 @@ import {
   type ComponentResolutionArtifact,
   type DestinationReadinessArtifact,
   type DesignSystemDiscoveryArtifact,
+  type FigmaDesignGenerationArtifact,
   type ReconstructionManifestArtifact,
   type MatchOverride,
   type PageStructureArtifact,
@@ -135,6 +136,12 @@ export interface ReconstructionManifestRepository {
   save(artifact: ReconstructionManifestArtifact): Promise<void>;
   getById(id: string): Promise<ReconstructionManifestArtifact | undefined>;
   getByRunId(runId: string): Promise<ReconstructionManifestArtifact | undefined>;
+}
+
+export interface FigmaDesignGenerationRepository {
+  save(artifact: FigmaDesignGenerationArtifact): Promise<void>;
+  getById(id: string): Promise<FigmaDesignGenerationArtifact | undefined>;
+  getByRunId(runId: string): Promise<FigmaDesignGenerationArtifact | undefined>;
 }
 
 export interface ComponentMatchRepository {
@@ -707,6 +714,29 @@ export class InMemoryReconstructionManifestRepository
   public async getByRunId(
     runId: string
   ): Promise<ReconstructionManifestArtifact | undefined> {
+    const all = await this.store.list();
+    return all.find((artifact) => artifact.runId === runId);
+  }
+}
+
+export class InMemoryFigmaDesignGenerationRepository
+  implements FigmaDesignGenerationRepository
+{
+  private readonly store = new InMemoryStore<FigmaDesignGenerationArtifact>();
+
+  public async save(artifact: FigmaDesignGenerationArtifact): Promise<void> {
+    await this.store.save(artifact);
+  }
+
+  public async getById(
+    id: string
+  ): Promise<FigmaDesignGenerationArtifact | undefined> {
+    return this.store.getById(id);
+  }
+
+  public async getByRunId(
+    runId: string
+  ): Promise<FigmaDesignGenerationArtifact | undefined> {
     const all = await this.store.list();
     return all.find((artifact) => artifact.runId === runId);
   }

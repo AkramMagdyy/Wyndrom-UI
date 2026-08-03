@@ -10,6 +10,8 @@ import type {
   DesignSystemComponentSnapshot,
   DesignSystemGapItemSnapshot,
   DesignSystemSnapshot,
+  GeneratedDesignOperationSnapshot,
+  GeneratedDesignSummarySnapshot,
   PreflightCheck,
   ReconstructionManifestNodeSnapshot,
   ReconstructionManifestSummarySnapshot,
@@ -227,6 +229,8 @@ type DestinationReadinessResult = DestinationReadinessResultSnapshot;
 type DestinationReadinessSummary = DestinationReadinessSummarySnapshot;
 type ReconstructionManifestSummary = ReconstructionManifestSummarySnapshot;
 type ReconstructionManifestNode = ReconstructionManifestNodeSnapshot;
+type GeneratedDesignSummary = GeneratedDesignSummarySnapshot;
+type GeneratedDesignOperation = GeneratedDesignOperationSnapshot;
 type ComponentMatchResult = ComponentMatchResultSnapshot;
 type ReviewQueueItem = ReviewQueueItemSnapshot;
 type DesignSystemGapItem = DesignSystemGapItemSnapshot;
@@ -264,6 +268,7 @@ export const ANALYSIS_STAGE_ORDER = [
   "COMPONENT_INSTANCE_RESOLUTION",
   "DESTINATION_FIGMA_READINESS",
   "RECONSTRUCTION_MANIFEST",
+  "FIGMA_DESIGN_GENERATION",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -284,6 +289,8 @@ const STAGE_DESCRIPTIONS: Record<(typeof ANALYSIS_STAGE_ORDER)[number], string> 
     "Validates destination Figma readiness for safe cross-file generation.",
   RECONSTRUCTION_MANIFEST:
     "Builds the deterministic reconstruction manifest for later design generation.",
+  FIGMA_DESIGN_GENERATION:
+    "Generates the editable destination Figma design when explicitly requested.",
   UI_NORMALIZATION: "Converts captured structure into normalized UI evidence.",
   UI_CLASSIFICATION: "Classifies interface elements into known UI types.",
   FIGMA_CATALOG_LOADING: "Loads the design-system catalog from the configured source.",
@@ -938,6 +945,15 @@ export const getReconstructionManifestNodes = (
   snapshot: DashboardSnapshot | null
 ): ReconstructionManifestNode[] => snapshot?.reconstructionManifestNodes ?? [];
 
+export const getGeneratedDesignSummary = (
+  snapshot: DashboardSnapshot | null
+): GeneratedDesignSummary | null => snapshot?.generatedDesignSummary ?? null;
+
+export const getGeneratedDesignOperations = (
+  snapshot: DashboardSnapshot | null
+): GeneratedDesignOperation[] =>
+  snapshot?.generatedDesignOperationResults ?? [];
+
 export const filterDestinationReadinessResults = (
   items: DestinationReadinessResult[],
   filters: DestinationReadinessExplorerFilters
@@ -1568,6 +1584,17 @@ export const buildRealModeRequestPath = (
   return `${basePath}?${params.toString()}`;
 };
 
+const buildGenerationRequestPath = (
+  mode: WorkspaceMode,
+  runtimeOverrides?: RealModeRuntimeOverrides | null
+): string =>
+  mode === "fixture"
+    ? "/api/generation/fixture"
+    : buildRealModeRequestPath("/api/analysis/real", runtimeOverrides).replace(
+        "/api/analysis/real",
+        "/api/generation/real"
+      );
+
 export const getAnalysisSourceSummary = (
   draft: RunSetupDraft | null
 ): {
@@ -1701,6 +1728,38 @@ export class AnalysisRequestManager {
     timeoutMs: number;
     runtimeOverrides?: RealModeRuntimeOverrides | null;
   }): Promise<AnalysisRunResult> {
+    return this.executeRequest({
+      path:
+        input.mode === "fixture"
+          ? "/api/analysis/fixture"
+          : buildRealModeRequestPath("/api/analysis/real", input.runtimeOverrides),
+      method: "GET",
+      timeoutMs: input.timeoutMs
+    });
+  }
+
+  public async generate(input: {
+    mode: WorkspaceMode;
+    timeoutMs: number;
+    runtimeOverrides?: RealModeRuntimeOverrides | null;
+    dryRun?: boolean;
+  }): Promise<AnalysisRunResult> {
+    return this.executeRequest({
+      path: buildGenerationRequestPath(input.mode, input.runtimeOverrides),
+      method: "POST",
+      timeoutMs: input.timeoutMs,
+      body: JSON.stringify({
+        dryRun: Boolean(input.dryRun)
+      })
+    });
+  }
+
+  private async executeRequest(input: {
+    path: string;
+    method: "GET" | "POST";
+    timeoutMs: number;
+    body?: string;
+  }): Promise<AnalysisRunResult> {
     if (this.inFlight) {
       return {
         ok: false,
@@ -1722,18 +1781,17 @@ export class AnalysisRequestManager {
     let settledResult: AnalysisRunResult | null = null;
 
     try {
-      const response = await this.fetchImpl(
-        input.mode === "fixture"
-          ? "/api/analysis/fixture"
-          : buildRealModeRequestPath("/api/analysis/real", input.runtimeOverrides),
-        {
-          method: "GET",
-          signal: controller.signal,
-          headers: {
-            Accept: "application/json"
-          }
-        }
-      );
+      const response = await this.fetchImpl(input.path, {
+        method: input.method,
+        signal: controller.signal,
+        headers: {
+          Accept: "application/json",
+          ...(input.method === "POST"
+            ? { "Content-Type": "application/json" }
+            : {})
+        },
+        ...(input.body ? { body: input.body } : {})
+      });
 
       const rawResponse = await response.text();
 

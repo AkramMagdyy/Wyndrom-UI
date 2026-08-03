@@ -5,6 +5,7 @@ import type { BrowserCaptureService } from "@wyndrom/browser-capture";
 import type { ComponentMatchingService } from "@wyndrom/component-matcher";
 import type { ComponentResolverService } from "../../component-resolver/src/index.js";
 import type { DestinationReadinessService } from "../../destination-readiness/src/index.js";
+import type { FigmaDesignGeneratorService } from "../../figma-design-generator/src/index.js";
 import type { ReconstructionManifestBuilderService } from "../../reconstruction-manifest/src/index.js";
 import type {
   AnalysisExportRepository,
@@ -16,6 +17,7 @@ import type {
   ComponentMatchRepository,
   ComponentResolutionRepository,
   DestinationReadinessRepository,
+  FigmaDesignGenerationRepository,
   ReconstructionManifestRepository,
   DesignSystemDiscoveryRepository,
   FigmaCatalogAuditRepository,
@@ -40,6 +42,8 @@ import {
   ComponentResolutionArtifactSchema,
   ConsoleLogger,
   DestinationReadinessArtifactSchema,
+  FigmaDesignGenerationArtifactSchema,
+  FigmaDesignGenerationOptionsSchema,
   ReconstructionManifestArtifactSchema,
   DomainError,
   ProductContextSchema,
@@ -62,6 +66,8 @@ import {
   type DesignSystemDiscoveryArtifact,
   type DestinationReadinessArtifact,
   type DomainError as DomainErrorType,
+  type FigmaDesignGenerationArtifact,
+  type FigmaDesignGenerationOptions,
   type FigmaCatalogAuditSummary,
   type FigmaCatalogScanRequest,
   type FigmaCatalogScanResult,
@@ -76,6 +82,7 @@ import {
 } from "@wyndrom/shared-types";
 import type { UIClassificationService } from "@wyndrom/ui-classifier";
 
+import { DeterministicFigmaDesignGenerator, FixtureFigmaExecutionAdapter, UnavailableRealFigmaExecutionAdapter } from "../../figma-design-generator/src/index.js";
 import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, buildDesignSystemDiscoveryArtifact, createFixtureScanRequest } from "@wyndrom/figma-catalog";
 import { PlaywrightBrowserCaptureService, LocalArtifactStorage, FixtureBrowserCaptureService, DEFAULT_NETWORK_POLICY } from "@wyndrom/browser-capture";
 import { DeterministicComponentResolverService } from "../../component-resolver/src/index.js";
@@ -97,6 +104,7 @@ import {
   InMemoryComponentMatchRepository,
   InMemoryComponentResolutionRepository,
   InMemoryDestinationReadinessRepository,
+  InMemoryFigmaDesignGenerationRepository,
   InMemoryReconstructionManifestRepository,
   InMemoryDesignSystemDiscoveryRepository,
   InMemoryFigmaCatalogAuditRepository,
@@ -117,6 +125,7 @@ const PIPELINE_STAGE_ORDER: AnalysisRunStageType[] = [
   "COMPONENT_INSTANCE_RESOLUTION",
   "DESTINATION_FIGMA_READINESS",
   "RECONSTRUCTION_MANIFEST",
+  "FIGMA_DESIGN_GENERATION",
   "UI_NORMALIZATION",
   "UI_CLASSIFICATION",
   "FIGMA_CATALOG_LOADING",
@@ -140,6 +149,7 @@ interface AnalysisWorkspacePersistence {
   componentResolutions: ComponentResolutionRepository;
   destinationReadiness: DestinationReadinessRepository;
   reconstructionManifests: ReconstructionManifestRepository;
+  figmaDesignGenerations: FigmaDesignGenerationRepository;
   catalogs: FigmaCatalogRepository;
   catalogScans: FigmaCatalogScanRepository;
   catalogAudits: FigmaCatalogAuditRepository;
@@ -155,6 +165,7 @@ interface AnalysisWorkspaceDependencies {
   componentResolver: ComponentResolverService;
   destinationReadinessService: DestinationReadinessService;
   reconstructionManifestBuilder: ReconstructionManifestBuilderService;
+  figmaDesignGenerator: FigmaDesignGeneratorService;
   matchingService: ComponentMatchingService;
 }
 
@@ -170,6 +181,7 @@ interface StageArtifacts {
   componentResolution?: ComponentResolutionArtifact;
   destinationReadiness?: DestinationReadinessArtifact;
   reconstructionManifest?: ReconstructionManifestArtifact;
+  figmaDesignGeneration?: FigmaDesignGenerationArtifact;
   match?: ComponentMatch;
   report?: AnalysisRunReport;
 }
@@ -186,6 +198,7 @@ export interface AnalysisWorkspaceRunResult {
   componentResolution?: ComponentResolutionArtifact;
   destinationReadiness?: DestinationReadinessArtifact;
   reconstructionManifest?: ReconstructionManifestArtifact;
+  figmaDesignGeneration?: FigmaDesignGenerationArtifact;
   classification?: UIClassificationResult;
   match?: ComponentMatch;
 }
@@ -202,6 +215,7 @@ export interface AnalysisWorkspaceData {
     componentResolution: Record<string, unknown> | null;
     destinationReadiness: Record<string, unknown> | null;
     reconstructionManifest: Record<string, unknown> | null;
+    generatedDesign: Record<string, unknown> | null;
     classification: Record<string, unknown> | null;
     componentMatching: Record<string, unknown> | null;
     designSystemGaps: Record<string, unknown> | null;
@@ -554,6 +568,13 @@ export class AnalysisWorkspaceService {
             run.reconstructionManifestId
           )
         : undefined);
+    const figmaDesignGeneration =
+      artifacts.figmaDesignGeneration ??
+      (run.figmaDesignGenerationId
+        ? await this.persistence.figmaDesignGenerations.getById(
+            run.figmaDesignGenerationId
+          )
+        : undefined);
     const match =
       artifacts.match ??
       (run.matchId ? await this.persistence.matches.getById(run.matchId) : undefined);
@@ -586,6 +607,7 @@ export class AnalysisWorkspaceService {
       ...(componentResolution ? { componentResolution } : {}),
       ...(destinationReadiness ? { destinationReadiness } : {}),
       ...(reconstructionManifest ? { reconstructionManifest } : {}),
+      ...(figmaDesignGeneration ? { figmaDesignGeneration } : {}),
       ...(classification ? { classification } : {}),
       ...(match ? { match } : {})
     });
@@ -726,6 +748,114 @@ export class AnalysisWorkspaceService {
     return this.persistence.runs.getById(analysisRunId);
   }
 
+  public async generateDesign(
+    analysisRunId: string,
+    options: Partial<FigmaDesignGenerationOptions> = {}
+  ): Promise<Result<FigmaDesignGenerationArtifact, DomainErrorType>> {
+    const run = await this.persistence.runs.getById(analysisRunId);
+
+    if (!run) {
+      return err(
+        new DomainError({
+          code: "VALIDATION_ERROR",
+          message: `Analysis run "${analysisRunId}" does not exist.`
+        })
+      );
+    }
+
+    const stage = this.getStage(run, "FIGMA_DESIGN_GENERATION");
+    const normalizedOptions = FigmaDesignGenerationOptionsSchema.parse(options);
+    const destinationReadiness =
+      run.destinationReadinessId
+        ? await this.persistence.destinationReadiness.getById(run.destinationReadinessId)
+        : undefined;
+    const reconstructionManifest =
+      run.reconstructionManifestId
+        ? await this.persistence.reconstructionManifests.getById(run.reconstructionManifestId)
+        : undefined;
+
+    if (!destinationReadiness || !reconstructionManifest) {
+      return err(
+        new DomainError({
+          code: "FIGMA_GENERATION_PREREQUISITES_MISSING",
+          message:
+            "Figma design generation requires persisted destination readiness and reconstruction manifest artifacts."
+        })
+      );
+    }
+
+    const markedRunning = await this.markStage(run, "FIGMA_DESIGN_GENERATION", {
+      status: "RUNNING",
+      startedAt: new Date().toISOString(),
+      progress: null,
+      warnings: []
+    });
+
+    const result = await this.dependencies.figmaDesignGenerator.generate({
+      runId: markedRunning.id,
+      destinationReadiness,
+      reconstructionManifest,
+      options: normalizedOptions
+    });
+
+    if (!result.ok) {
+      await this.markStage(markedRunning, "FIGMA_DESIGN_GENERATION", {
+        status: "FAILED",
+        completedAt: new Date().toISOString(),
+        failures: [
+          ...stage.failures,
+          serializeError(result.error, "FIGMA_DESIGN_GENERATION")
+        ],
+        retryable: result.error.retryable
+      });
+
+      return result;
+    }
+
+    const artifact = FigmaDesignGenerationArtifactSchema.parse(result.value);
+    await this.persistence.figmaDesignGenerations.save(artifact);
+
+    const status =
+      artifact.status === "COMPLETED"
+        ? "COMPLETED"
+        : artifact.status === "COMPLETED_WITH_WARNINGS"
+          ? "PARTIALLY_COMPLETED"
+          : "FAILED";
+
+    const runWithGeneration = await this.updateRun(markedRunning, {
+      figmaDesignGenerationId: artifact.id,
+      artifactReferences: [
+        ...markedRunning.artifactReferences,
+        {
+          id: createStableId(
+            "asset",
+            artifact.id.replace(
+              "figma_design_generation_",
+              "figmadesigngenerationartifact"
+            )
+          ),
+          artifactType: "FIGMA_DESIGN_GENERATION_ARTIFACT",
+          referenceId: artifact.id,
+          label: "Figma design generation artifact",
+          contentType: "application/json",
+          createdAt: artifact.generatedAt
+        }
+      ]
+    });
+
+    await this.markStage(runWithGeneration, "FIGMA_DESIGN_GENERATION", {
+      status,
+      completedAt: new Date().toISOString(),
+      outputReferences: [artifact.id],
+      warnings: artifact.diagnostics
+        .filter((diagnostic) => diagnostic.severity !== "INFO")
+        .map((diagnostic) => diagnostic.code),
+      retryable: artifact.diagnostics.some((diagnostic) => diagnostic.retryable)
+    });
+
+    return ok(artifact);
+  }
+
   public async getWorkspaceData(
     analysisRunId: string
   ): Promise<Result<AnalysisWorkspaceData, DomainErrorType>> {
@@ -739,7 +869,7 @@ export class AnalysisWorkspaceService {
       );
     }
 
-    const [report, reviewDecisions, capture, pageStructure, designSystem, componentResolution, destinationReadiness, reconstructionManifest, _normalizedPage, classification, match] =
+    const [report, reviewDecisions, capture, pageStructure, designSystem, componentResolution, destinationReadiness, reconstructionManifest, figmaDesignGeneration, _normalizedPage, classification, match] =
       await Promise.all([
         this.persistence.reports.getByAnalysisRunId(analysisRunId),
         this.persistence.reviewDecisions.listByAnalysisRunId(analysisRunId),
@@ -759,6 +889,11 @@ export class AnalysisWorkspaceService {
         run.reconstructionManifestId
           ? this.persistence.reconstructionManifests.getById(
               run.reconstructionManifestId
+            )
+          : Promise.resolve(undefined),
+        run.figmaDesignGenerationId
+          ? this.persistence.figmaDesignGenerations.getById(
+              run.figmaDesignGenerationId
             )
           : Promise.resolve(undefined),
         run.normalizationId
@@ -885,6 +1020,19 @@ export class AnalysisWorkspaceService {
                 .map((diagnostic) => diagnostic.code)
             }
           : null,
+        generatedDesign: figmaDesignGeneration
+          ? {
+              status: figmaDesignGeneration.status,
+              createdNodeCount: figmaDesignGeneration.summary.createdNodeCount,
+              linkedInstanceCount:
+                figmaDesignGeneration.summary.linkedInstanceCount,
+              placeholderCount: figmaDesignGeneration.summary.placeholderCount,
+              resultUrl: figmaDesignGeneration.destination.resultUrl ?? null,
+              warnings: figmaDesignGeneration.diagnostics
+                .filter((diagnostic) => diagnostic.severity !== "INFO")
+                .map((diagnostic) => diagnostic.code)
+            }
+          : null,
         componentMatching: match
           ? {
               elementMatches: match.elementMatches.map((item) => ({
@@ -980,6 +1128,8 @@ export class AnalysisWorkspaceService {
         return this.executeDestinationReadiness(run, artifacts);
       case "RECONSTRUCTION_MANIFEST":
         return this.executeReconstructionManifest(run, artifacts);
+      case "FIGMA_DESIGN_GENERATION":
+        return this.executeGenerationPlaceholder(run);
       case "UI_NORMALIZATION":
         return this.executeNormalization(run, artifacts);
       case "UI_CLASSIFICATION":
@@ -1613,6 +1763,52 @@ export class AnalysisWorkspaceService {
     });
   }
 
+  private async executeGenerationPlaceholder(
+    run: AnalysisRun
+  ): Promise<
+    Result<
+      {
+        status: AnalysisRunStage["status"];
+        outputReferences: string[];
+        warnings: string[];
+        retryable: boolean;
+      },
+      DomainErrorType
+    >
+  > {
+    const existing =
+      run.figmaDesignGenerationId
+        ? await this.persistence.figmaDesignGenerations.getById(
+            run.figmaDesignGenerationId
+          )
+        : undefined;
+
+    if (existing) {
+      return ok({
+        status:
+          existing.status === "COMPLETED"
+            ? "COMPLETED"
+            : existing.status === "COMPLETED_WITH_WARNINGS"
+              ? "PARTIALLY_COMPLETED"
+              : "FAILED",
+        outputReferences: [existing.id],
+        warnings: existing.diagnostics
+          .filter((diagnostic) => diagnostic.severity !== "INFO")
+          .map((diagnostic) => diagnostic.code),
+        retryable: existing.diagnostics.some((diagnostic) => diagnostic.retryable)
+      });
+    }
+
+    return ok({
+      status: "SKIPPED",
+      outputReferences: [],
+      warnings: [
+        "Generate design in Figma is available as a separate Phase 7 action."
+      ],
+      retryable: false
+    });
+  }
+
   private async executeCatalogLoading(
     run: AnalysisRun,
     artifacts: StageArtifacts
@@ -2151,7 +2347,9 @@ export class AnalysisWorkspaceService {
       }
 
       const startedAt = patch.startedAt ?? stage.startedAt;
-      const completedAt = patch.completedAt ?? stage.completedAt;
+      const completedAt =
+        patch.completedAt ??
+        (patch.status === "RUNNING" && patch.startedAt ? undefined : stage.completedAt);
       const durationMs =
         patch.durationMs ??
         (startedAt && completedAt ? new Date(completedAt).getTime() - new Date(startedAt).getTime() : stage.durationMs);
@@ -2391,6 +2589,7 @@ export const createFixtureAnalysisWorkspace = (
     componentResolutions: new InMemoryComponentResolutionRepository(),
     destinationReadiness: new InMemoryDestinationReadinessRepository(),
     reconstructionManifests: new InMemoryReconstructionManifestRepository(),
+    figmaDesignGenerations: new InMemoryFigmaDesignGenerationRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
@@ -2418,6 +2617,9 @@ export const createFixtureAnalysisWorkspace = (
     componentResolver: new DeterministicComponentResolverService(),
     destinationReadinessService: new DeterministicDestinationReadinessService(),
     reconstructionManifestBuilder: new DeterministicReconstructionManifestBuilder(),
+    figmaDesignGenerator: new DeterministicFigmaDesignGenerator(
+      new FixtureFigmaExecutionAdapter()
+    ),
     matchingService: new FixtureComponentMatchingService({
       requests: persistence.matches,
       results: persistence.matches
@@ -2458,6 +2660,7 @@ export const createRealAnalysisWorkspace = (
     componentResolutions: new InMemoryComponentResolutionRepository(),
     destinationReadiness: new InMemoryDestinationReadinessRepository(),
     reconstructionManifests: new InMemoryReconstructionManifestRepository(),
+    figmaDesignGenerations: new InMemoryFigmaDesignGenerationRepository(),
     catalogs: new InMemoryFigmaCatalogRepository(),
     catalogScans: new InMemoryFigmaCatalogScanRepository(),
     catalogAudits: new InMemoryFigmaCatalogAuditRepository(),
@@ -2511,6 +2714,9 @@ export const createRealAnalysisWorkspace = (
     componentResolver: new DeterministicComponentResolverService(),
     destinationReadinessService: new DeterministicDestinationReadinessService(),
     reconstructionManifestBuilder: new DeterministicReconstructionManifestBuilder(),
+    figmaDesignGenerator: new DeterministicFigmaDesignGenerator(
+      new UnavailableRealFigmaExecutionAdapter()
+    ),
     matchingService: new ProductionComponentMatchingService({
       requests: persistence.matches,
       results: persistence.matches

@@ -45,6 +45,8 @@ const ENTITY_PREFIXES = [
   "reconstruction_manifest",
   "reconstruction_manifest_node",
   "reconstruction_operation",
+  "figma_design_generation",
+  "figma_generation_operation",
   "design_system_component",
   "design_system_component_set",
   "design_system_page",
