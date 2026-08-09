@@ -19,6 +19,7 @@ const resolveOverridesFromRequest = (
 ) => {
   const url = new URL(request.url);
   const productionUrl = url.searchParams.get("productionUrl");
+  const figmaLink = url.searchParams.get("figmaLink");
   const figmaFileKey = url.searchParams.get("figmaFileKey");
   const destinationLink = url.searchParams.get("destinationLink");
   const destinationFileKey = url.searchParams.get("destinationFileKey");
@@ -27,6 +28,7 @@ const resolveOverridesFromRequest = (
 
   return {
     ...(productionUrl ? { productionUrl } : {}),
+    ...(figmaLink ? { figmaLink } : {}),
     ...(figmaFileKey ? { figmaFileKey } : {}),
     ...(destinationLink ? { destinationLink } : {}),
     ...(destinationFileKey ? { destinationFileKey } : {}),

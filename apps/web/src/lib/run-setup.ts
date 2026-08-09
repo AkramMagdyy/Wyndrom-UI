@@ -56,6 +56,14 @@ export interface ParsedFigmaLink {
   branchKey?: string;
 }
 
+export interface RunSetupSourceFingerprint {
+  productionUrl: string;
+  figmaLink: string;
+  figmaFileKey: string;
+  destinationLink?: string;
+  destinationFileKey?: string;
+}
+
 const boundText = (value: string, maximumLength: number): string =>
   value.trim().slice(0, maximumLength);
 
@@ -310,6 +318,36 @@ export const parseFigmaDesignLink = (
     }
   };
 };
+
+export const createNormalizedFigmaDesignLink = (
+  fileKey: string,
+  fileLabel?: string
+): string => {
+  const normalizedLabel = fileLabel
+    ? fileLabel
+        .trim()
+        .replace(/\s+/g, "-")
+        .replace(/[^A-Za-z0-9-]/g, "")
+        .slice(0, MAX_FIGMA_NAME_LENGTH)
+    : "";
+
+  return normalizedLabel.length > 0
+    ? `https://www.figma.com/design/${fileKey}/${normalizedLabel}`
+    : `https://www.figma.com/design/${fileKey}`;
+};
+
+export const createRunSetupSourceFingerprint = (
+  draft: Pick<
+    RunSetupDraft,
+    "productionUrl" | "figmaLink" | "figmaFileKey" | "destinationLink" | "destinationFileKey"
+  >
+): RunSetupSourceFingerprint => ({
+  productionUrl: draft.productionUrl,
+  figmaLink: draft.figmaLink,
+  figmaFileKey: draft.figmaFileKey,
+  ...(draft.destinationLink ? { destinationLink: draft.destinationLink } : {}),
+  ...(draft.destinationFileKey ? { destinationFileKey: draft.destinationFileKey } : {})
+});
 
 export const validateDistinctFigmaFiles = (
   sourceFileKey: string,

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { access, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AnalysisWorkspaceRunResult } from "../../../../dist/packages/analysis-workspace/src/index.js";
@@ -16,6 +17,7 @@ import type {
   UIClassificationResult
 } from "../../../../dist/packages/shared-types/src/index.js";
 import {
+  createNormalizedFigmaDesignLink,
   parseFigmaDesignLink,
   validateDistinctFigmaFiles,
   validateFigmaFileKey,
@@ -84,6 +86,7 @@ export interface DashboardSnapshot {
   projectId: string;
   productId: string;
   productionUrl: string;
+  sourceBinding?: SourceBindingSnapshot;
   captureOverview?: CaptureOverviewSnapshot;
   pageStructure?: PageStructureSnapshot;
   designSystem?: DesignSystemSnapshot;
@@ -121,6 +124,22 @@ export interface DashboardSnapshot {
     structuralMatchRate: number;
     designSystemGapCount: number;
     durationMs: number;
+  };
+}
+
+export interface SourceBindingSnapshot {
+  runId: string;
+  source: "USER_SUBMITTED" | "DEVELOPMENT_DEFAULT";
+  productionUrl: string;
+  designSystem: {
+    originalUrl: string;
+    fileKeyReference: string;
+    fileName?: string;
+  };
+  destination?: {
+    originalUrl: string;
+    fileKeyReference: string;
+    fileName?: string;
   };
 }
 
@@ -790,9 +809,27 @@ export interface RealAnalysisInput {
   projectId: string;
   productId: string;
   productionUrl: string;
+  figmaLink: string;
   figmaFileKey: string;
   destinationLink?: string;
   destinationFileKey?: string;
+  sourceBinding: {
+    version: "1";
+    runId: string;
+    productionUrl: string;
+    designSystem: {
+      originalUrl: string;
+      fileKey: string;
+      fileName?: string;
+    };
+    destination?: {
+      originalUrl: string;
+      fileKey: string;
+      fileName?: string;
+    };
+    source: "USER_SUBMITTED" | "DEVELOPMENT_DEFAULT";
+  };
+  sourceDefaultUsed: boolean;
   viewportWidth: number;
   viewportHeight: number;
   authenticationReferenceId?: string;
@@ -811,7 +848,10 @@ export interface PreflightCheck {
 export interface RealModePreflightReport {
   ready: boolean;
   checks: PreflightCheck[];
-  resolvedInput: Omit<RealAnalysisInput, "authenticationReferenceId"> & {
+  resolvedInput: Omit<
+    RealAnalysisInput,
+    "authenticationReferenceId" | "sourceBinding" | "figmaLink" | "sourceDefaultUsed"
+  > & {
     authenticationReferenceConfigured: boolean;
   };
 }
@@ -3580,11 +3620,17 @@ const runAnalysisWorkspace = async (input: {
       ? createFixtureAnalysisRunRequest(config)
       : createRealAnalysisRunRequest(config, {
           ...input.realInput!,
+          sourceBinding: input.realInput!.sourceBinding,
           ...(input.realInput?.destinationLink && input.realInput.destinationFileKey
             ? {
                 destinationFigma: {
                   normalizedUrl: input.realInput.destinationLink,
-                  fileKey: input.realInput.destinationFileKey
+                  fileKey: input.realInput.destinationFileKey,
+                  ...(input.realInput.sourceBinding.destination?.fileName
+                    ? {
+                        fileLabel: input.realInput.sourceBinding.destination.fileName
+                      }
+                    : {})
                 }
               }
             : {})
@@ -3776,32 +3822,114 @@ const tryParseUrl = (value: string): URL | null => {
   }
 };
 
+const createMaskedFileKeyReference = (fileKey: string): string =>
+  fileKey.length <= 8 ? fileKey : `${fileKey.slice(0, 4)}…${fileKey.slice(-4)}`;
+
+const createAnalysisRunId = (seed: string): string =>
+  `analysis_${createHash("sha256").update(seed).digest("hex").slice(0, 24)}`;
+
+const resolveDesignSystemReference = (overrides: Partial<RealAnalysisInput>) => {
+  const explicitLink = overrides.figmaLink?.trim();
+  if (explicitLink) {
+    const parsed = parseFigmaDesignLink(explicitLink, "Figma Design System");
+    if (parsed.ok) {
+      return {
+        originalUrl: parsed.value.link,
+        fileKey: parsed.value.fileKey,
+        ...(parsed.value.fileLabel ? { fileName: parsed.value.fileLabel } : {}),
+        source: "USER_SUBMITTED" as const,
+        usedDefault: false
+      };
+    }
+  }
+
+  if (overrides.figmaFileKey?.trim()) {
+    const validated = validateFigmaFileKey(overrides.figmaFileKey);
+    if (validated.ok) {
+      return {
+        originalUrl: createNormalizedFigmaDesignLink(validated.value),
+        fileKey: validated.value,
+        source: "USER_SUBMITTED" as const,
+        usedDefault: false
+      };
+    }
+  }
+
+  const envFileKey =
+    process.env.WYNDROM_TEST_FIGMA_FILE_KEY ??
+    process.env.ANALYSIS_FIGMA_FILE_KEY ??
+    "";
+  const validated = validateFigmaFileKey(envFileKey);
+  if (!validated.ok) {
+    return null;
+  }
+
+  return {
+    originalUrl: createNormalizedFigmaDesignLink(validated.value),
+    fileKey: validated.value,
+    source: "DEVELOPMENT_DEFAULT" as const,
+    usedDefault: true
+  };
+};
+
+const resolveDestinationReference = (overrides: Partial<RealAnalysisInput>) => {
+  const explicitLink = overrides.destinationLink?.trim();
+  if (explicitLink) {
+    const parsed = parseFigmaDesignLink(explicitLink, "Destination Figma File");
+    if (parsed.ok) {
+      return {
+        originalUrl: parsed.value.link,
+        fileKey: parsed.value.fileKey,
+        ...(parsed.value.fileLabel ? { fileName: parsed.value.fileLabel } : {}),
+        source: "USER_SUBMITTED" as const,
+        usedDefault: false
+      };
+    }
+  }
+
+  if (overrides.destinationFileKey?.trim()) {
+    const validated = validateFigmaFileKey(overrides.destinationFileKey);
+    if (validated.ok) {
+      return {
+        originalUrl: createNormalizedFigmaDesignLink(validated.value),
+        fileKey: validated.value,
+        source: "USER_SUBMITTED" as const,
+        usedDefault: false
+      };
+    }
+  }
+
+  const envLink =
+    process.env.WYNDROM_TEST_DESTINATION_FIGMA_URL ??
+    process.env.ANALYSIS_DESTINATION_FIGMA_URL;
+  if (!envLink?.trim()) {
+    return null;
+  }
+
+  const parsed = parseFigmaDesignLink(envLink, "Destination Figma File");
+  if (!parsed.ok) {
+    return null;
+  }
+
+  return {
+    originalUrl: parsed.value.link,
+    fileKey: parsed.value.fileKey,
+    ...(parsed.value.fileLabel ? { fileName: parsed.value.fileLabel } : {}),
+    source: "DEVELOPMENT_DEFAULT" as const,
+    usedDefault: true
+  };
+};
+
 const resolveRealAnalysisInput = (
   overrides: Partial<RealAnalysisInput> = {}
 ): RealAnalysisInput => {
+  const designSystemReference = resolveDesignSystemReference(overrides);
+  const destinationReference = resolveDestinationReference(overrides);
   const productionUrl =
     overrides.productionUrl ??
     process.env.WYNDROM_TEST_PRODUCTION_URL ??
     process.env.ANALYSIS_PRODUCTION_URL ??
     "";
-  const figmaFileKey =
-    overrides.figmaFileKey ??
-    process.env.WYNDROM_TEST_FIGMA_FILE_KEY ??
-    process.env.ANALYSIS_FIGMA_FILE_KEY ??
-    "";
-  const destinationLink =
-    overrides.destinationLink ??
-    process.env.WYNDROM_TEST_DESTINATION_FIGMA_URL ??
-    process.env.ANALYSIS_DESTINATION_FIGMA_URL ??
-    undefined;
-  const parsedDestinationLink = destinationLink
-    ? parseFigmaDesignLink(destinationLink, "Destination Figma File")
-    : null;
-  const destinationFileKey =
-    overrides.destinationFileKey ??
-    (parsedDestinationLink?.ok
-      ? parsedDestinationLink.value.fileKey
-      : undefined);
   const authenticationReferenceId =
     overrides.authenticationReferenceId ??
     process.env.WYNDROM_TEST_AUTH_REFERENCE_ID ??
@@ -3826,6 +3954,78 @@ const resolveRealAnalysisInput = (
     overrides.captureReadySelector ??
     process.env.WYNDROM_TEST_CAPTURE_READY_SELECTOR?.trim() ??
     undefined;
+  const runId =
+    overrides.sourceBinding?.runId ??
+    createAnalysisRunId(
+      JSON.stringify({
+        productionUrl,
+        figmaLink:
+          overrides.figmaLink ??
+          designSystemReference?.originalUrl ??
+          overrides.figmaFileKey ??
+          "",
+        destinationLink:
+          overrides.destinationLink ??
+          destinationReference?.originalUrl ??
+          overrides.destinationFileKey ??
+          ""
+      })
+    );
+  const sourceOrigin =
+    overrides.sourceBinding?.source ??
+    designSystemReference?.source ??
+    "DEVELOPMENT_DEFAULT";
+  const sourceDefaultUsed =
+    sourceOrigin === "DEVELOPMENT_DEFAULT" ||
+    Boolean(destinationReference?.usedDefault);
+  const figmaLink =
+    overrides.figmaLink ??
+    overrides.sourceBinding?.designSystem.originalUrl ??
+    designSystemReference?.originalUrl ??
+    "";
+  const figmaFileKey =
+    overrides.figmaFileKey ??
+    overrides.sourceBinding?.designSystem.fileKey ??
+    designSystemReference?.fileKey ??
+    "";
+  const destinationLink =
+    overrides.destinationLink ??
+    overrides.sourceBinding?.destination?.originalUrl ??
+    destinationReference?.originalUrl ??
+    undefined;
+  const destinationFileKey =
+    overrides.destinationFileKey ??
+    overrides.sourceBinding?.destination?.fileKey ??
+    destinationReference?.fileKey ??
+    undefined;
+  const sourceBinding =
+    overrides.sourceBinding ??
+    ({
+      version: "1" as const,
+      runId,
+      productionUrl,
+      designSystem: {
+        originalUrl: figmaLink,
+        fileKey: figmaFileKey,
+        ...(designSystemReference && "fileName" in designSystemReference && designSystemReference.fileName
+          ? { fileName: designSystemReference.fileName }
+          : {})
+      },
+      ...(destinationLink && destinationFileKey
+        ? {
+            destination: {
+              originalUrl: destinationLink,
+              fileKey: destinationFileKey,
+              ...(destinationReference &&
+              "fileName" in destinationReference &&
+              destinationReference.fileName
+                ? { fileName: destinationReference.fileName }
+                : {})
+            }
+          }
+        : {}),
+      source: sourceOrigin
+    });
 
   return {
     projectId:
@@ -3839,9 +4039,12 @@ const resolveRealAnalysisInput = (
       process.env.ANALYSIS_PRODUCT_ID ??
       "",
     productionUrl,
+    figmaLink,
     figmaFileKey,
     ...(destinationLink ? { destinationLink } : {}),
     ...(destinationFileKey ? { destinationFileKey } : {}),
+    sourceBinding,
+    sourceDefaultUsed,
     viewportWidth:
       overrides.viewportWidth ??
       parsePositiveInteger(
@@ -4245,6 +4448,41 @@ export const projectDashboardSnapshot = async (
     projectId: result.run.projectId,
     productId: result.run.productId,
     productionUrl: result.run.productionUrl,
+    ...(result.run.realSourceBinding
+      ? {
+          sourceBinding: {
+            runId: result.run.realSourceBinding.runId,
+            source: result.run.realSourceBinding.source,
+            productionUrl: result.run.realSourceBinding.productionUrl,
+            designSystem: {
+              originalUrl: result.run.realSourceBinding.designSystem.originalUrl,
+              fileKeyReference: createMaskedFileKeyReference(
+                result.run.realSourceBinding.designSystem.fileKey
+              ),
+              ...(result.designSystem?.source.fileName
+                ? { fileName: result.designSystem.source.fileName }
+                : result.run.realSourceBinding.designSystem.fileName
+                  ? { fileName: result.run.realSourceBinding.designSystem.fileName }
+                  : {})
+            },
+            ...(result.run.realSourceBinding.destination
+              ? {
+                  destination: {
+                    originalUrl: result.run.realSourceBinding.destination.originalUrl,
+                    fileKeyReference: createMaskedFileKeyReference(
+                      result.run.realSourceBinding.destination.fileKey
+                    ),
+                    ...(result.destinationReadiness?.destination.fileName
+                      ? { fileName: result.destinationReadiness.destination.fileName }
+                      : result.run.realSourceBinding.destination.fileName
+                        ? { fileName: result.run.realSourceBinding.destination.fileName }
+                        : {})
+                  }
+                }
+              : {})
+          }
+        }
+      : {}),
     ...(captureOverview ? { captureOverview } : {}),
     ...(pageStructure ? { pageStructure } : {}),
     ...(designSystem ? { designSystem } : {}),
@@ -4606,6 +4844,15 @@ const buildRealModePreflightReport = async (
         ? validatedFigmaFileKey.error
       : "WYNDROM_TEST_FIGMA_FILE_KEY is missing from the local environment."
   });
+
+  if (input.sourceDefaultUsed) {
+    checks.push({
+      name: "REAL_ANALYSIS_SOURCE_DEFAULT_USED",
+      status: "warning",
+      detail:
+        "Real analysis is using development default source values because no user-submitted source binding was provided."
+    });
+  }
 
   if (config.figma.accessToken && validatedFigmaFileKey.ok) {
     checks.push(

@@ -25,6 +25,7 @@ const resolveOverridesFromRequest = (
   const projectId = url.searchParams.get("projectId");
   const productId = url.searchParams.get("productId");
   const productionUrl = url.searchParams.get("productionUrl");
+  const figmaLink = url.searchParams.get("figmaLink");
   const figmaFileKey = url.searchParams.get("figmaFileKey");
   const destinationLink = url.searchParams.get("destinationLink");
   const destinationFileKey = url.searchParams.get("destinationFileKey");
@@ -37,6 +38,7 @@ const resolveOverridesFromRequest = (
     ...(projectId ? { projectId } : {}),
     ...(productId ? { productId } : {}),
     ...(productionUrl ? { productionUrl } : {}),
+    ...(figmaLink ? { figmaLink } : {}),
     ...(figmaFileKey ? { figmaFileKey } : {}),
     ...(destinationLink ? { destinationLink } : {}),
     ...(destinationFileKey ? { destinationFileKey } : {}),

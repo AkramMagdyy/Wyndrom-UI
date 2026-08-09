@@ -125,8 +125,24 @@ const humanize = (value: string): string =>
     .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`)
     .join(" ");
 
-const createDeveloperDetailsHref = (draft: RunSetupDraft | null): string =>
-  draft ? `/dev/analysis?action=${encodeURIComponent(draft.action)}&source=setup` : "/dev/analysis";
+const createDeveloperDetailsHref = (
+  draft: RunSetupDraft | null,
+  runId?: string | null
+): string => {
+  const params = new URLSearchParams();
+
+  if (draft) {
+    params.set("action", draft.action);
+    params.set("source", "setup");
+  }
+
+  if (runId) {
+    params.set("runId", runId);
+  }
+
+  const query = params.toString();
+  return query.length > 0 ? `/dev/analysis?${query}` : "/dev/analysis";
+};
 
 const createReviewItemViewModel = (
   item: ReviewQueueItemSnapshot
@@ -347,7 +363,10 @@ export const createAgentExperienceViewModel = (input: {
   const destinationReadiness = getDestinationReadinessSummary(input.snapshot);
   const generatedDesign = getGeneratedDesignSummary(input.snapshot);
   const screenshot = input.snapshot?.captureOverview?.screenshot;
-  const developerDetailsHref = createDeveloperDetailsHref(input.setupDraft);
+  const developerDetailsHref = createDeveloperDetailsHref(
+    input.setupDraft,
+    input.snapshot?.runId
+  );
   const summaryChips = createSummaryChips({
     snapshot: input.snapshot,
     reviewItems,

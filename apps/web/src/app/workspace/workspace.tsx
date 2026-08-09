@@ -26,6 +26,7 @@ import {
   type AgentReviewItemViewModel
 } from "../../lib/agent-experience";
 import {
+  createRunSetupSourceFingerprint,
   writeRunSetupDraft,
   readRunSetupDraft,
   type RunSetupDraft
@@ -47,6 +48,29 @@ interface StoredAnalysisSession {
   snapshot: DashboardSnapshot;
   savedAt: string;
 }
+
+const haveMatchingDraftSources = (
+  left: Pick<
+    RunSetupDraft,
+    "productionUrl" | "figmaLink" | "figmaFileKey" | "destinationLink" | "destinationFileKey"
+  >,
+  right: {
+    productionUrl: string;
+    figmaLink: string;
+    destinationLink?: string;
+  }
+): boolean => {
+  const leftFingerprint = createRunSetupSourceFingerprint(left);
+  const rightFingerprint = createRunSetupSourceFingerprint({
+    productionUrl: right.productionUrl,
+    figmaLink: right.figmaLink,
+    ...(right.destinationLink ? { destinationLink: right.destinationLink } : {}),
+    figmaFileKey: left.figmaFileKey,
+    ...(left.destinationFileKey ? { destinationFileKey: left.destinationFileKey } : {})
+  });
+
+  return JSON.stringify(leftFingerprint) === JSON.stringify(rightFingerprint);
+};
 
 const isStoredAnalysisSession = (value: unknown): value is StoredAnalysisSession => {
   if (!value || typeof value !== "object") {
@@ -484,6 +508,7 @@ export default function AgentWorkspace(props: {
       setupDraft
         ? {
             productionUrl: setupDraft.productionUrl,
+            figmaLink: setupDraft.figmaLink,
             figmaFileKey: setupDraft.figmaFileKey,
             ...(setupDraft.destinationLink
               ? { destinationLink: setupDraft.destinationLink }
@@ -531,7 +556,25 @@ export default function AgentWorkspace(props: {
     const currentSearchParams = new URLSearchParams(window.location.search);
     const runId = currentSearchParams.get("runId");
     const storedSession = readStoredAnalysisSession(window.sessionStorage);
-    if (runId && storedSession?.runId === runId) {
+    if (
+      runId &&
+      storedSession?.runId === runId &&
+      haveMatchingDraftSources(storedSession.draft, {
+        productionUrl:
+          storedSession.snapshot.sourceBinding?.productionUrl ??
+          storedSession.snapshot.productionUrl,
+        figmaLink:
+          storedSession.snapshot.sourceBinding?.designSystem.originalUrl ??
+          storedSession.draft.figmaLink,
+        ...(storedSession.snapshot.sourceBinding?.destination?.originalUrl
+          ? {
+              destinationLink: storedSession.snapshot.sourceBinding.destination.originalUrl
+            }
+          : storedSession.draft.destinationLink
+            ? { destinationLink: storedSession.draft.destinationLink }
+            : {})
+      })
+    ) {
       setSetupDraft(storedSession.draft);
       setSnapshot(storedSession.snapshot);
       setMode("real");
@@ -636,6 +679,7 @@ export default function AgentWorkspace(props: {
     const nextRuntimeOverrides = draft
       ? {
           productionUrl: draft.productionUrl,
+          figmaLink: draft.figmaLink,
           figmaFileKey: draft.figmaFileKey,
           ...(draft.destinationLink ? { destinationLink: draft.destinationLink } : {}),
           ...(draft.destinationFileKey ? { destinationFileKey: draft.destinationFileKey } : {})

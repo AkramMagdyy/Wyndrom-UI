@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -281,6 +281,7 @@ const createAnalysisRunFromRequest = (request: AnalysisRunRequest): AnalysisRun 
     authenticationReference: request.configuration.authenticationReference,
     figmaSource: request.configuration.figmaSource,
     destinationFigma: request.configuration.destinationFigma,
+    realSourceBinding: request.configuration.realSourceBinding,
     captureConfiguration: request.configuration.captureConfiguration,
     normalizationConfiguration: request.configuration.normalizationConfiguration,
     classificationConfiguration: request.configuration.classificationConfiguration,
@@ -390,6 +391,56 @@ ${report.executiveSummary.unknowns.map((item) => `- ${item}`).join("\n")}
 - Matching remains deterministic and may still require human review.
 - Cross-origin or inaccessible content may lead to partial capture or review-required outputs.
 `;
+};
+
+const validateRealSourceBinding = (
+  run: AnalysisRun
+): Result<true, DomainErrorType> => {
+  if (run.mode !== "REAL") {
+    return ok(true);
+  }
+
+  if (!run.realSourceBinding) {
+    return err(
+      new DomainError({
+        code: "REAL_ANALYSIS_SOURCE_BINDING_MISSING",
+        message: "Real analysis source binding is missing.",
+        details: {
+          category: "real_analysis_source_binding"
+        }
+      })
+    );
+  }
+
+  if (run.realSourceBinding.designSystem.fileKey !== run.figmaSource.fileKey) {
+    return err(
+      new DomainError({
+        code: "FIGMA_DESIGN_SYSTEM_SOURCE_MISMATCH",
+        message: "The Design System source binding does not match the current run configuration.",
+        details: {
+          category: "real_analysis_source_binding"
+        }
+      })
+    );
+  }
+
+  if (
+    run.realSourceBinding.destination &&
+    run.destinationFigma &&
+    run.realSourceBinding.destination.fileKey !== run.destinationFigma.fileKey
+  ) {
+    return err(
+      new DomainError({
+        code: "FIGMA_DESTINATION_SOURCE_MISMATCH",
+        message: "The destination Figma source binding does not match the current run configuration.",
+        details: {
+          category: "real_analysis_source_binding"
+        }
+      })
+    );
+  }
+
+  return ok(true);
 };
 
 const toConfidenceLevel = (
@@ -1340,6 +1391,7 @@ export class AnalysisWorkspaceService {
           viewport: run.viewport,
           figmaSource: run.figmaSource,
           destinationFigma: run.destinationFigma ?? null,
+          realSourceBinding: run.realSourceBinding ?? null,
           status: run.status,
           durationMs: report?.summary.durationMs ?? 0,
           reviewItemCount: report?.summary.reviewItemCount ?? 0,
@@ -1492,7 +1544,8 @@ export class AnalysisWorkspaceService {
         technicalDetails: {
           currentStage: run.currentStage ?? null,
           stages: run.stages,
-          exports: run.exports
+          exports: run.exports,
+          realSourceBinding: run.realSourceBinding ?? null
         }
       }
     });
@@ -2608,6 +2661,11 @@ export class AnalysisWorkspaceService {
       };
     }
 
+    const bindingValidation = validateRealSourceBinding(run);
+    if (!bindingValidation.ok) {
+      throw bindingValidation.error;
+    }
+
     return {
       schemaVersion: CURRENT_SCHEMA_VERSION,
       id: createStableId("scan", run.id.replace("analysis_", "")),
@@ -2657,6 +2715,11 @@ export class AnalysisWorkspaceService {
       DomainErrorType
     >
   > {
+    const bindingValidation = validateRealSourceBinding(run);
+    if (!bindingValidation.ok) {
+      return err(bindingValidation.error);
+    }
+
     if (!run.destinationFigma) {
       return err(
         new DomainError({
@@ -3012,7 +3075,24 @@ export const createRealAnalysisRunRequest = (
     projectId: string;
     productId: string;
     productionUrl: string;
+    figmaLink?: string;
     figmaFileKey: string;
+    sourceBinding?: {
+      version: "1";
+      runId: string;
+      productionUrl: string;
+      designSystem: {
+        originalUrl: string;
+        fileKey: string;
+        fileName?: string;
+      };
+      destination?: {
+        originalUrl: string;
+        fileKey: string;
+        fileName?: string;
+      };
+      source: "USER_SUBMITTED" | "DEVELOPMENT_DEFAULT";
+    };
     destinationFigma?: {
       normalizedUrl: string;
       fileKey: string;
@@ -3028,11 +3108,46 @@ export const createRealAnalysisRunRequest = (
     captureFixedDelayMs: number;
     captureReadySelector?: string;
   }
-): AnalysisRunRequest =>
-  AnalysisRunRequestSchema.parse({
+): AnalysisRunRequest => {
+  const analysisRunId = createStableId("analysis", randomUUID().replace(/-/g, ""));
+  const sourceBinding = {
+    version: "1" as const,
+    runId: analysisRunId,
+    productionUrl: input.productionUrl,
+    designSystem: {
+      originalUrl:
+        input.sourceBinding?.designSystem.originalUrl ??
+        input.figmaLink ??
+        `https://www.figma.com/design/${input.figmaFileKey}`,
+      fileKey: input.sourceBinding?.designSystem.fileKey ?? input.figmaFileKey,
+      ...(input.sourceBinding?.designSystem.fileName
+        ? { fileName: input.sourceBinding.designSystem.fileName }
+        : {})
+    },
+    ...(input.destinationFigma
+      ? {
+          destination: {
+            originalUrl:
+              input.sourceBinding?.destination?.originalUrl ??
+              input.destinationFigma.normalizedUrl,
+            fileKey:
+              input.sourceBinding?.destination?.fileKey ??
+              input.destinationFigma.fileKey,
+            ...(input.sourceBinding?.destination?.fileName
+              ? { fileName: input.sourceBinding.destination.fileName }
+              : input.destinationFigma.fileLabel
+                ? { fileName: input.destinationFigma.fileLabel }
+                : {})
+          }
+        }
+      : {}),
+    source: input.sourceBinding?.source ?? "DEVELOPMENT_DEFAULT"
+  };
+
+  return AnalysisRunRequestSchema.parse({
     schemaVersion: CURRENT_SCHEMA_VERSION,
-    id: createStableId("analysis", "requestreal"),
-    analysisRunId: createStableId("analysis", "real"),
+    id: createStableId("analysis"),
+    analysisRunId,
     configuration: {
       mode: "REAL",
       projectId: input.projectId,
@@ -3058,9 +3173,14 @@ export const createRealAnalysisRunRequest = (
       figmaSource: {
         sourceType: "file-key",
         fileKey: input.figmaFileKey,
+        originalUrl: sourceBinding.designSystem.originalUrl,
+        ...(sourceBinding.designSystem.fileName
+          ? { fileName: sourceBinding.designSystem.fileName }
+          : {}),
         allowCachedCatalog: config.figma.allowCachedCatalog,
         forceRefresh: false
       },
+      realSourceBinding: sourceBinding,
       ...(input.destinationFigma
         ? {
             destinationFigma: input.destinationFigma
@@ -3107,6 +3227,7 @@ export const createRealAnalysisRunRequest = (
     createdByReference: "real-operator",
     pipelineVersion: config.analysis.pipelineVersion
   });
+};
 
 export const createFixtureAnalysisWorkspace = (
   config: AppConfig = parseConfig(process.env),

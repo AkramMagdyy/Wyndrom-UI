@@ -269,6 +269,7 @@ export interface RealGenerationSessionFailure {
 
 export interface RealModeRuntimeOverrides {
   productionUrl: string;
+  figmaLink: string;
   figmaFileKey: string;
   destinationLink?: string;
   destinationFileKey?: string;
@@ -1589,6 +1590,7 @@ export const buildRealModeRequestPath = (
 
   const params = new URLSearchParams({
     productionUrl: runtimeOverrides.productionUrl,
+    figmaLink: runtimeOverrides.figmaLink,
     figmaFileKey: runtimeOverrides.figmaFileKey
   });
 

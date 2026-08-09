@@ -450,7 +450,18 @@ const runAnalysisRealWorkspace = async (): Promise<void> => {
     projectId,
     productId,
     productionUrl,
+    figmaLink: `https://www.figma.com/design/${figmaFileKey}`,
     figmaFileKey,
+    sourceBinding: {
+      version: "1",
+      runId: `analysis_${Date.now().toString(36)}`,
+      productionUrl,
+      designSystem: {
+        originalUrl: `https://www.figma.com/design/${figmaFileKey}`,
+        fileKey: figmaFileKey
+      },
+      source: "DEVELOPMENT_DEFAULT"
+    },
     viewportWidth,
     viewportHeight,
     captureWaitStrategy,

@@ -520,12 +520,21 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           clearTimeout(timeout);
           return err(
             new FigmaDomainError({
-              code: "AUTHENTICATION_REFERENCE_ERROR",
-              message: "Figma authentication failed.",
+              code:
+                response.status === 401
+                  ? "FIGMA_AUTHENTICATION_FAILED"
+                  : "FIGMA_AUTHORIZATION_FAILED",
+              message:
+                response.status === 401
+                  ? "Figma authentication failed."
+                  : "Figma authorization failed.",
               retryable: false,
               details: {
                 httpStatus: response.status,
-                category: "figma_authentication"
+                category:
+                  response.status === 401
+                    ? "figma_authentication"
+                    : "figma_authorization"
               }
             })
           );
@@ -535,8 +544,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           clearTimeout(timeout);
           return err(
             new FigmaDomainError({
-              code: "FIGMA_CATALOG_ERROR",
-              message: "The configured Figma file was not found.",
+              code: "FIGMA_DESIGN_SYSTEM_FILE_NOT_FOUND",
+              message: "The configured Figma Design System file was not found.",
               retryable: false,
               details: {
                 httpStatus: response.status,

@@ -3465,7 +3465,9 @@ export const FigmaSourceConfigurationSchema = z.object({
   fileKey: z.string().optional(),
   catalogId: StableIdSchema.optional(),
   allowCachedCatalog: z.boolean().default(true),
-  forceRefresh: z.boolean().default(false)
+  forceRefresh: z.boolean().default(false),
+  originalUrl: z.url().optional(),
+  fileName: z.string().min(1).optional()
 });
 
 export const DestinationFigmaSourceConfigurationSchema = z.object({
@@ -3474,6 +3476,21 @@ export const DestinationFigmaSourceConfigurationSchema = z.object({
   fileLabel: z.string().min(1).optional(),
   branchKey: z.string().min(1).optional(),
   nodeId: z.string().min(1).optional()
+});
+
+export const RealAnalysisSourceReferenceSchema = z.object({
+  originalUrl: z.url(),
+  fileKey: z.string().min(1),
+  fileName: z.string().min(1).optional()
+});
+
+export const RealAnalysisSourceBindingSchema = z.object({
+  version: z.literal("1"),
+  runId: StableIdSchema,
+  productionUrl: z.url(),
+  designSystem: RealAnalysisSourceReferenceSchema,
+  destination: RealAnalysisSourceReferenceSchema.optional(),
+  source: z.enum(["USER_SUBMITTED", "DEVELOPMENT_DEFAULT"])
 });
 
 export const AnalysisRunConfigurationSchema = z.object({
@@ -3485,6 +3502,7 @@ export const AnalysisRunConfigurationSchema = z.object({
   authenticationReference: CaptureAuthenticationReferenceSchema.optional(),
   figmaSource: FigmaSourceConfigurationSchema,
   destinationFigma: DestinationFigmaSourceConfigurationSchema.optional(),
+  realSourceBinding: RealAnalysisSourceBindingSchema.optional(),
   captureConfiguration: z.object({
     captureMode: CaptureModeSchema.default("VIEWPORT"),
     waitStrategy: z.enum(["load", "domcontentloaded", "networkidle"]).default(
@@ -3569,6 +3587,7 @@ export const AnalysisRunSummarySchema = z.object({
   productionUrl: z.url(),
   viewport: ViewportConfigurationSchema,
   figmaSource: FigmaSourceConfigurationSchema,
+  realSourceBinding: RealAnalysisSourceBindingSchema.optional(),
   captureCoverage: z.object({
     capturedElementCount: z.number().int().nonnegative().default(0),
     visibleElementCount: z.number().int().nonnegative().default(0),
@@ -3659,6 +3678,7 @@ export const AnalysisRunSchema = z.object({
   authenticationReference: CaptureAuthenticationReferenceSchema.optional(),
   figmaSource: FigmaSourceConfigurationSchema,
   destinationFigma: DestinationFigmaSourceConfigurationSchema.optional(),
+  realSourceBinding: RealAnalysisSourceBindingSchema.optional(),
   captureConfiguration: AnalysisRunConfigurationSchema.shape.captureConfiguration,
   normalizationConfiguration: AnalysisRunConfigurationSchema.shape.normalizationConfiguration,
   classificationConfiguration: AnalysisRunConfigurationSchema.shape.classificationConfiguration,
@@ -4507,6 +4527,12 @@ export type FigmaDesignSystemCatalog = z.infer<typeof FigmaDesignSystemCatalogSc
 export type FigmaCatalogWarning = z.infer<typeof FigmaCatalogWarningSchema>;
 export type ComponentMatchRequest = z.infer<typeof ComponentMatchRequestSchema>;
 export type ComponentMatch = z.infer<typeof ComponentMatchSchema>;
+export type RealAnalysisSourceReference = z.infer<
+  typeof RealAnalysisSourceReferenceSchema
+>;
+export type RealAnalysisSourceBinding = z.infer<
+  typeof RealAnalysisSourceBindingSchema
+>;
 export type DestinationFigmaSourceConfiguration = z.infer<
   typeof DestinationFigmaSourceConfigurationSchema
 >;

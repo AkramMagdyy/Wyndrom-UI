@@ -66,6 +66,7 @@ import {
   getStatusLabel,
   getSummaryMetricValue,
   getAnalysisSourceSummary,
+  isDashboardSnapshot,
   formatDuration,
   formatPercentage,
   stringifyRawResponse,
@@ -129,6 +130,45 @@ const RESULT_TABS: Array<{ id: ResultTab; label: string }> = [
 const REAL_RUN_TIMEOUT_MS = 210_000;
 const FIXTURE_RUN_TIMEOUT_MS = 60_000;
 const REAL_GENERATION_JOB_STORAGE_KEY = "wyndrom:real-generation-job-id";
+const REAL_ANALYSIS_SNAPSHOT_STORAGE_KEY = "wyndrom:real-analysis-snapshot";
+
+interface StoredAnalysisSession {
+  runId: string;
+  draft: RunSetupDraft;
+  snapshot: DashboardSnapshot;
+  savedAt: string;
+}
+
+const isStoredAnalysisSession = (value: unknown): value is StoredAnalysisSession => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const candidate = value as Partial<StoredAnalysisSession>;
+  return (
+    typeof candidate.runId === "string" &&
+    typeof candidate.savedAt === "string" &&
+    typeof candidate.draft === "object" &&
+    candidate.draft !== null &&
+    isDashboardSnapshot(candidate.snapshot)
+  );
+};
+
+const readStoredAnalysisSession = (
+  storage: Storage
+): StoredAnalysisSession | null => {
+  const raw = storage.getItem(REAL_ANALYSIS_SNAPSHOT_STORAGE_KEY);
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isStoredAnalysisSession(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
 
 const formatCapturedUiElementTypeLabel = (value: string): string =>
   value
@@ -541,6 +581,18 @@ export default function AnalysisWorkspace(props: {
     const searchParams = new URLSearchParams(window.location.search);
     const source = searchParams.get("source");
     const action = searchParams.get("action");
+    const runId = searchParams.get("runId");
+
+    if (runId) {
+      const storedSession = readStoredAnalysisSession(window.sessionStorage);
+      if (storedSession?.runId === runId) {
+        setSetupDraft(storedSession.draft);
+        setSnapshot(storedSession.snapshot);
+        setMode("real");
+        setSetupDraftMessage("Technical workspace restored from the current real analysis run.");
+        return;
+      }
+    }
 
     if (source !== "setup" || action !== "ANALYZE") {
       return;
@@ -577,6 +629,7 @@ export default function AnalysisWorkspace(props: {
   const runtimeOverrides = setupDraft
     ? {
         productionUrl: setupDraft.productionUrl,
+        figmaLink: setupDraft.figmaLink,
         figmaFileKey: setupDraft.figmaFileKey,
         ...(setupDraft.destinationLink
           ? { destinationLink: setupDraft.destinationLink }
@@ -1612,6 +1665,32 @@ export default function AnalysisWorkspace(props: {
                 <span className={styles.definitionLabel}>Figma source</span>
                 <p className={styles.definitionValue}>{sourceSummary.figmaSourceLabel}</p>
               </div>
+              {snapshot?.sourceBinding ? (
+                <>
+                  <div className={styles.definitionItem}>
+                    <span className={styles.definitionLabel}>Source origin</span>
+                    <p className={styles.definitionValue}>
+                      {snapshot.sourceBinding.source === "USER_SUBMITTED"
+                        ? "User submitted"
+                        : "Development default"}
+                    </p>
+                  </div>
+                  <div className={styles.definitionItem}>
+                    <span className={styles.definitionLabel}>Design System file key</span>
+                    <p className={styles.definitionValue}>
+                      {snapshot.sourceBinding.designSystem.fileKeyReference}
+                    </p>
+                  </div>
+                  {snapshot.sourceBinding.destination ? (
+                    <div className={styles.definitionItem}>
+                      <span className={styles.definitionLabel}>Destination file key</span>
+                      <p className={styles.definitionValue}>
+                        {snapshot.sourceBinding.destination.fileKeyReference}
+                      </p>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
             </div>
             {setupDraftMessage ? (
               <p className={styles.helpText}>{setupDraftMessage}</p>
