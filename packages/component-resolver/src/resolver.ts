@@ -21,7 +21,10 @@ import {
   type UnresolvedStructureRecord
 } from "@wyndrom/shared-types";
 
-import { retrieveCandidates } from "./candidate-retrieval.js";
+import {
+  retrieveCandidates,
+  type RetrievedCandidate
+} from "./candidate-retrieval.js";
 import { createDiagnostic } from "./diagnostics.js";
 import { createEvidence } from "./evidence.js";
 import { resolveComponentProperties } from "./property-resolution.js";
@@ -403,6 +406,7 @@ export const resolveComponents = (
 
   const records: ComponentResolutionRecord[] = [];
   const unresolved: UnresolvedStructureRecord[] = [];
+  const repeatedPatternCandidateCache = new Map<string, RetrievedCandidate[]>();
   const orderedElements = input.semanticInterface.elements
     .filter((element) => element.semanticElementId !== input.semanticInterface.rootSemanticElementId)
     .slice(0, options.maxStructureNodes);
@@ -429,11 +433,22 @@ export const resolveComponents = (
       )
       .filter((child): child is SemanticInterfaceElement => Boolean(child))
       .map((child) => toPseudoNode(child, structuresById.get(child.primarySourceNodeId)));
-    const retrieved = retrieveCandidates({
-      node,
-      designSystem: input.designSystem,
-      options
-    });
+    const repeatedPatternCacheKey = element.repeatedPatternId
+      ? `${element.repeatedPatternId}:${element.role}`
+      : null;
+    const retrieved =
+      (repeatedPatternCacheKey
+        ? repeatedPatternCandidateCache.get(repeatedPatternCacheKey)
+        : undefined) ??
+      retrieveCandidates({
+        node,
+        designSystem: input.designSystem,
+        options
+      });
+
+    if (repeatedPatternCacheKey && !repeatedPatternCandidateCache.has(repeatedPatternCacheKey)) {
+      repeatedPatternCandidateCache.set(repeatedPatternCacheKey, retrieved);
+    }
 
     if (retrieved.length === 0) {
       if (element.reviewPolicy === "NO_REVIEW") {
@@ -615,6 +630,20 @@ export const resolveComponents = (
       });
     }
   }
+
+  diagnostics.push(
+    createDiagnostic({
+      code: "COMPONENT_RESOLUTION_COMPLETED",
+      severity: "INFO",
+      stage: "NORMALIZATION",
+      message: "Semantic component resolution completed.",
+      safeContext: {
+        resolved: records.filter((record) => record.status === "RESOLVED").length,
+        reviewRequired: records.filter((record) => record.status === "REVIEW_REQUIRED").length,
+        unresolved: records.filter((record) => record.status === "UNRESOLVED").length
+      }
+    })
+  );
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,

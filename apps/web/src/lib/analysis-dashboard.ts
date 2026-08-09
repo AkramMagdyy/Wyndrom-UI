@@ -407,6 +407,16 @@ export interface DesignSystemSnapshot {
     totalComponentProperties: number;
     totalVariables: number;
     totalStyles: number;
+    indexedComponents?: number;
+    demandedSemanticRoles?: number;
+    prefilteredCandidates?: number;
+    hydratedCandidates?: number;
+    eligibleCandidates?: number;
+    componentSetsHydrated?: number;
+    skippedUnrelatedComponents?: number;
+    candidateBudgetReached?: boolean;
+    cacheHits?: number;
+    cacheMisses?: number;
     truncated: boolean;
   };
   pages: DesignSystemPageSnapshot[];
@@ -4273,6 +4283,36 @@ const projectDesignSystemSnapshot = (
     totalComponentProperties: artifact.summary.totalComponentProperties,
     totalVariables: artifact.summary.totalVariables,
     totalStyles: artifact.summary.totalStyles,
+    ...(typeof artifact.summary.indexedComponents === "number"
+      ? { indexedComponents: artifact.summary.indexedComponents }
+      : {}),
+    ...(typeof artifact.summary.demandedSemanticRoles === "number"
+      ? { demandedSemanticRoles: artifact.summary.demandedSemanticRoles }
+      : {}),
+    ...(typeof artifact.summary.prefilteredCandidates === "number"
+      ? { prefilteredCandidates: artifact.summary.prefilteredCandidates }
+      : {}),
+    ...(typeof artifact.summary.hydratedCandidates === "number"
+      ? { hydratedCandidates: artifact.summary.hydratedCandidates }
+      : {}),
+    ...(typeof artifact.summary.eligibleCandidates === "number"
+      ? { eligibleCandidates: artifact.summary.eligibleCandidates }
+      : {}),
+    ...(typeof artifact.summary.componentSetsHydrated === "number"
+      ? { componentSetsHydrated: artifact.summary.componentSetsHydrated }
+      : {}),
+    ...(typeof artifact.summary.skippedUnrelatedComponents === "number"
+      ? { skippedUnrelatedComponents: artifact.summary.skippedUnrelatedComponents }
+      : {}),
+    ...(typeof artifact.summary.candidateBudgetReached === "boolean"
+      ? { candidateBudgetReached: artifact.summary.candidateBudgetReached }
+      : {}),
+    ...(typeof artifact.summary.cacheHits === "number"
+      ? { cacheHits: artifact.summary.cacheHits }
+      : {}),
+    ...(typeof artifact.summary.cacheMisses === "number"
+      ? { cacheMisses: artifact.summary.cacheMisses }
+      : {}),
     truncated: artifact.summary.truncated
   },
   pages: artifact.pages.map((page) => ({

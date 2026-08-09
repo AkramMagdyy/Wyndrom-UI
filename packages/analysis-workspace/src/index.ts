@@ -89,7 +89,14 @@ import {
 import type { UIClassificationService } from "@wyndrom/ui-classifier";
 
 import { DeterministicFigmaDesignGenerator, FixtureFigmaExecutionAdapter, UnavailableRealFigmaExecutionAdapter } from "../../figma-design-generator/src/index.js";
-import { FixtureFigmaApiClient, FigmaCatalogScannerService, HttpFigmaApiClient, buildDesignSystemDiscoveryArtifact, createFixtureScanRequest } from "@wyndrom/figma-catalog";
+import {
+  FixtureFigmaApiClient,
+  FigmaCatalogScannerService,
+  HttpFigmaApiClient,
+  buildDesignSystemDiscoveryArtifact,
+  createFixtureScanRequest,
+  type SemanticComponentDemandProfile
+} from "@wyndrom/figma-catalog";
 import { PlaywrightBrowserCaptureService, LocalArtifactStorage, FixtureBrowserCaptureService, DEFAULT_NETWORK_POLICY } from "@wyndrom/browser-capture";
 import { DeterministicComponentResolverService } from "../../component-resolver/src/index.js";
 import { DeterministicDestinationReadinessService } from "../../destination-readiness/src/index.js";
@@ -178,6 +185,71 @@ interface AnalysisWorkspaceDependencies {
   figmaDesignGenerator: FigmaDesignGeneratorService;
   matchingService: ComponentMatchingService;
 }
+
+const buildSemanticComponentDemandProfile = (
+  artifact: SemanticInterfaceArtifact | undefined
+): SemanticComponentDemandProfile | undefined => {
+  if (!artifact) {
+    return undefined;
+  }
+
+  const roles = new Map<
+    string,
+    {
+      count: number;
+      labels: Set<string>;
+      interactionHints: Set<string>;
+    }
+  >();
+
+  for (const element of artifact.elements) {
+    if (element.semanticElementId === artifact.rootSemanticElementId) {
+      continue;
+    }
+
+    const existing = roles.get(element.role) ?? {
+      count: 0,
+      labels: new Set<string>(),
+      interactionHints: new Set<string>()
+    };
+    existing.count += 1;
+    if (element.label) {
+      existing.labels.add(element.label);
+    }
+    if (element.textSummary) {
+      existing.labels.add(element.textSummary);
+    }
+    if (element.interaction.actionType) {
+      existing.interactionHints.add(element.interaction.actionType);
+    }
+    if (element.interaction.interactive) {
+      existing.interactionHints.add("interactive");
+    }
+    roles.set(element.role, existing);
+  }
+
+  const requiredFamilies = [...roles.keys()].sort();
+  const optionalFamilies = artifact.repeatedPatterns
+    .map((pattern) => pattern.role)
+    .filter((role) => !requiredFamilies.includes(role))
+    .sort();
+
+  return {
+    roles: [...roles.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([role, data]) => ({
+        role,
+        count: data.count,
+        labels: [...data.labels].sort().slice(0, 12),
+        interactionHints: [...data.interactionHints].sort().slice(0, 12)
+      })),
+    requiredFamilies,
+    optionalFamilies,
+    repeatedPatterns: artifact.repeatedPatterns
+      .map((pattern) => pattern.role)
+      .sort()
+  };
+};
 
 interface StageArtifacts {
   capture?: ProductionPageCapture;
@@ -1937,7 +2009,12 @@ export class AnalysisWorkspaceService {
     artifacts: StageArtifacts
   ): Promise<Result<{ status: AnalysisRunStage["status"]; outputReferences: string[]; warnings: string[]; retryable: boolean }, DomainErrorType>> {
     const scanRequest = this.createScanRequest(run);
-    const result = await this.dependencies.figmaScanner.scan(scanRequest);
+    const demandProfile = buildSemanticComponentDemandProfile(
+      artifacts.semanticInterface
+    );
+    const result = await this.dependencies.figmaScanner.scan(scanRequest, {
+      ...(demandProfile ? { demandProfile } : {})
+    });
 
     if (!result.ok) {
       return result;

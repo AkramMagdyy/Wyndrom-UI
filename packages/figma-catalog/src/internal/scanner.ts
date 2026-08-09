@@ -32,6 +32,7 @@ import { type FigmaApiClient } from "./client.js";
 import { createFixtureFigmaSourceBundle } from "./fixture-data.js";
 import { createStructuralFingerprint, createVisualSignature } from "./fingerprints.js";
 import { generateAuditSummary } from "./audit.js";
+import type { SemanticComponentDemandProfile } from "./demand.js";
 import type {
   RawFigmaNode,
   RawFigmaSourceBundle,
@@ -748,7 +749,7 @@ const normalizeCatalog = (
         schemaVersion: CURRENT_SCHEMA_VERSION,
         capturedAt: now,
         sourceFingerprint,
-        scannerVersion: "1.0.0",
+        scannerVersion: "2.0.0",
         fileVersion: bundle.fileVersion,
         lastModified: bundle.lastModified,
         incomplete: (bundle.partialFailures?.length ?? 0) > 0
@@ -760,7 +761,10 @@ const normalizeCatalog = (
 
 export interface FigmaScannerService {
   scan(
-    request: FigmaCatalogScanRequest
+    request: FigmaCatalogScanRequest,
+    options?: {
+      demandProfile?: SemanticComponentDemandProfile;
+    }
   ): Promise<
     Result<
       {
@@ -800,7 +804,10 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
   ) {}
 
   public async scan(
-    request: FigmaCatalogScanRequest
+    request: FigmaCatalogScanRequest,
+    options?: {
+      demandProfile?: SemanticComponentDemandProfile;
+    }
   ): Promise<
     Result<
       {
@@ -836,7 +843,10 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
 
     await this.repositories.scans.saveRequest(parsedRequest.data);
     const startedAt = new Date().toISOString();
-    const sourceBundleResult = await this.apiClient.getSourceBundle(parsedRequest.data.fileKey);
+    const sourceBundleResult = await this.apiClient.getSourceBundle(
+      parsedRequest.data.fileKey,
+      options
+    );
 
     if (!sourceBundleResult.ok) {
       const failed = FigmaCatalogScanResultSchema.parse({
@@ -879,9 +889,11 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
 
     if (
       latest &&
+      !options?.demandProfile &&
       parsedRequest.data.allowCached &&
       !parsedRequest.data.forceRefresh &&
-      latest.fileReference.fileVersion === sourceBundleResult.value.fileVersion
+      latest.fileReference.fileVersion === sourceBundleResult.value.fileVersion &&
+      latest.catalogVersion.scannerVersion === "2.0.0"
     ) {
       const audit = await this.repositories.audits.getById(
         createStableId("audit", latest.id.replace("catalog_", ""))
@@ -897,6 +909,9 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
         fromCache: true,
         failedStages: [],
         endpointResults: [],
+        ...(sourceBundleResult.value.loadingMetrics
+          ? { loadingMetrics: sourceBundleResult.value.loadingMetrics }
+          : {}),
         startedAt,
         completedAt: new Date().toISOString()
       });
@@ -933,6 +948,9 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
         fromCache: false,
         failedStages: sourceBundleResult.value.partialFailures ?? [],
         endpointResults: sourceBundleResult.value.endpointResults ?? [],
+        ...(sourceBundleResult.value.loadingMetrics
+          ? { loadingMetrics: sourceBundleResult.value.loadingMetrics }
+          : {}),
         startedAt,
         completedAt: new Date().toISOString()
       });

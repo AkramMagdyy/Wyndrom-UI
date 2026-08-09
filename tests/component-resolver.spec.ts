@@ -5,7 +5,8 @@ import {
   CURRENT_SCHEMA_VERSION,
   createStableId,
   type DesignSystemDiscoveryArtifact,
-  type PageStructureArtifact
+  type PageStructureArtifact,
+  type SemanticInterfaceArtifact
 } from "@wyndrom/shared-types";
 
 const createStructure = (): PageStructureArtifact => ({
@@ -393,6 +394,155 @@ const createDesignSystem = (): DesignSystemDiscoveryArtifact => ({
   sourceCatalogId: createStableId("catalog", "resolverfixture")
 });
 
+const createSemanticInterface = (): SemanticInterfaceArtifact => ({
+  schemaVersion: CURRENT_SCHEMA_VERSION,
+  id: createStableId("semantic_interface", "resolverfixture"),
+  version: "1",
+  runId: createStableId("analysis", "resolverfixture"),
+  createdAt: "2026-07-29T09:00:00.000Z",
+  source: {
+    captureArtifactId: createStableId("capture", "resolverfixture"),
+    pageStructureArtifactId: createStableId("page_structure", "resolverfixture"),
+    classificationArtifactId: createStableId("classification_result", "resolverfixture")
+  },
+  compatibilityMode: false,
+  rootSemanticElementId: createStableId("semantic_element", "root"),
+  elements: [
+    {
+      semanticElementId: createStableId("semantic_element", "root"),
+      runId: createStableId("analysis", "resolverfixture"),
+      role: "PAGE",
+      primarySourceNodeId: createStableId("structure_node", "root"),
+      sourceNodeIds: [],
+      childSemanticElementIds: [
+        createStableId("semantic_element", "button"),
+        createStableId("semantic_element", "fieldgroup"),
+        createStableId("semantic_element", "text")
+      ],
+      interaction: { interactive: false },
+      evidence: [],
+      confidence: 1,
+      generationPolicy: "GENERATE_FRAME",
+      reviewPolicy: "NO_REVIEW"
+    },
+    {
+      semanticElementId: createStableId("semantic_element", "button"),
+      runId: createStableId("analysis", "resolverfixture"),
+      role: "BUTTON",
+      primarySourceNodeId: createStableId("structure_node", "primarybutton"),
+      sourceNodeIds: [createStableId("element", "button")],
+      label: "Save",
+      childSemanticElementIds: [],
+      interaction: { interactive: true, actionType: "submit" },
+      evidence: [],
+      confidence: 0.94,
+      generationPolicy: "MATCH_COMPONENT",
+      reviewPolicy: "REVIEW_IF_UNCERTAIN"
+    },
+    {
+      semanticElementId: createStableId("semantic_element", "fieldgroup"),
+      runId: createStableId("analysis", "resolverfixture"),
+      role: "FORM_GROUP",
+      primarySourceNodeId: createStableId("structure_node", "fieldgroup"),
+      sourceNodeIds: [createStableId("element", "fieldgroup")],
+      label: "Email address",
+      childSemanticElementIds: [
+        createStableId("semantic_element", "fieldlabel"),
+        createStableId("semantic_element", "fieldinput"),
+        createStableId("semantic_element", "fieldhelper")
+      ],
+      interaction: { interactive: true, actionType: "input" },
+      evidence: [],
+      confidence: 0.9,
+      generationPolicy: "MATCH_COMPONENT",
+      reviewPolicy: "REVIEW_IF_UNCERTAIN"
+    },
+    {
+      semanticElementId: createStableId("semantic_element", "fieldlabel"),
+      runId: createStableId("analysis", "resolverfixture"),
+      role: "TEXT",
+      primarySourceNodeId: createStableId("structure_node", "fieldlabel"),
+      sourceNodeIds: [createStableId("element", "fieldlabel")],
+      textSummary: "Email address",
+      childSemanticElementIds: [],
+      interaction: { interactive: false },
+      evidence: [],
+      confidence: 0.9,
+      generationPolicy: "COVERED_BY_PARENT",
+      reviewPolicy: "NO_REVIEW"
+    },
+    {
+      semanticElementId: createStableId("semantic_element", "fieldinput"),
+      runId: createStableId("analysis", "resolverfixture"),
+      role: "TEXT_FIELD",
+      primarySourceNodeId: createStableId("structure_node", "fieldinput"),
+      sourceNodeIds: [createStableId("element", "fieldinput")],
+      label: "Email",
+      childSemanticElementIds: [],
+      interaction: { interactive: true, actionType: "input" },
+      evidence: [],
+      confidence: 0.9,
+      generationPolicy: "MATCH_COMPONENT",
+      reviewPolicy: "REVIEW_IF_UNCERTAIN"
+    },
+    {
+      semanticElementId: createStableId("semantic_element", "fieldhelper"),
+      runId: createStableId("analysis", "resolverfixture"),
+      role: "TEXT",
+      primarySourceNodeId: createStableId("structure_node", "fieldhelper"),
+      sourceNodeIds: [createStableId("element", "fieldhelper")],
+      textSummary: "We will never share your email.",
+      childSemanticElementIds: [],
+      interaction: { interactive: false },
+      evidence: [],
+      confidence: 0.84,
+      generationPolicy: "COVERED_BY_PARENT",
+      reviewPolicy: "NO_REVIEW"
+    },
+    {
+      semanticElementId: createStableId("semantic_element", "text"),
+      runId: createStableId("analysis", "resolverfixture"),
+      role: "TEXT",
+      primarySourceNodeId: createStableId("structure_node", "textnode"),
+      sourceNodeIds: [createStableId("element", "text")],
+      textSummary: "Decorative caption",
+      childSemanticElementIds: [],
+      interaction: { interactive: false },
+      evidence: [],
+      confidence: 0.8,
+      generationPolicy: "IGNORE_NON_VISUAL",
+      reviewPolicy: "NO_REVIEW"
+    }
+  ],
+  repeatedPatterns: [],
+  coverage: [
+    {
+      parentSemanticElementId: createStableId("semantic_element", "fieldgroup"),
+      coveredSourceNodeIds: [
+        createStableId("structure_node", "fieldlabel"),
+        createStableId("structure_node", "fieldhelper")
+      ],
+      coveredSemanticElementIds: [
+        createStableId("semantic_element", "fieldlabel"),
+        createStableId("semantic_element", "fieldhelper")
+      ],
+      coverageType: "TEXT_PROPERTY"
+    }
+  ],
+  metrics: {
+    rawCapturedNodes: 7,
+    classifiedNodes: 6,
+    semanticElements: 7,
+    suppressedRawNodes: 0,
+    coveredChildNodes: 2,
+    repeatedPatterns: 0,
+    meaningfulInteractiveElements: 3,
+    structuralElements: 3,
+    ignoredNonVisualNodes: 1
+  },
+  diagnostics: []
+});
+
 describe("component instance resolver", () => {
   it("builds a deterministic artifact with resolved, covered, and not-applicable records", () => {
     const structure = createStructure();
@@ -400,11 +550,13 @@ describe("component instance resolver", () => {
     const first = resolveComponents({
       runId: structure.runId,
       pageStructure: structure,
+      semanticInterface: createSemanticInterface(),
       designSystem
     });
     const second = resolveComponents({
       runId: structure.runId,
       pageStructure: structure,
+      semanticInterface: createSemanticInterface(),
       designSystem
     });
 
@@ -427,6 +579,7 @@ describe("component instance resolver", () => {
     const result = resolveComponents({
       runId: createStructure().runId,
       pageStructure: createStructure(),
+      semanticInterface: createSemanticInterface(),
       designSystem: createDesignSystem()
     });
     const button = result.resolutions.find(
@@ -453,6 +606,7 @@ describe("component instance resolver", () => {
     const result = resolveComponents({
       runId: createStructure().runId,
       pageStructure: createStructure(),
+      semanticInterface: createSemanticInterface(),
       designSystem: createDesignSystem(),
       options: {
         maxAlternatives: 2

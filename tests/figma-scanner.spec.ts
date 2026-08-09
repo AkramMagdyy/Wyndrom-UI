@@ -16,6 +16,7 @@ import {
 import {
   CURRENT_SCHEMA_VERSION,
   DomainError as SharedDomainError,
+  createStableId,
   type DomainError,
   type Result
 } from "@wyndrom/shared-types";
@@ -113,6 +114,74 @@ describe("FigmaCatalogScannerService", () => {
 
     expect(forced.value.scanResult.fromCache).toBe(false);
     expect(forced.value.catalog.id).not.toBe(first.value.catalog.id);
+  });
+
+  it("does not reuse a demand-scoped final catalog from cache", async () => {
+    let sourceBundleCalls = 0;
+    const countingClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        sourceBundleCalls += 1;
+        return {
+          ok: true,
+          value: createFixtureFigmaSourceBundle()
+        };
+      }
+    };
+    const scanner = new FigmaCatalogScannerService(countingClient, {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: new InMemoryFigmaCatalogScanRepository(),
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    });
+    const first = await scanner.scan(createFixtureScanRequest(), {
+      demandProfile: {
+        roles: [
+          {
+            role: "BUTTON",
+            count: 2,
+            labels: ["Save"],
+            interactionHints: ["interactive"]
+          }
+        ],
+        requiredFamilies: ["BUTTON"],
+        optionalFamilies: [],
+        repeatedPatterns: []
+      }
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) {
+      return;
+    }
+
+    const second = await scanner.scan(
+      {
+        ...createFixtureScanRequest(),
+        id: createStableId("scan", "demandscopedsecond")
+      },
+      {
+        demandProfile: {
+          roles: [
+            {
+              role: "SEARCH_FIELD",
+              count: 1,
+              labels: ["Search"],
+              interactionHints: ["interactive"]
+            }
+          ],
+          requiredFamilies: ["SEARCH_FIELD"],
+          optionalFamilies: [],
+          repeatedPatterns: []
+        }
+      }
+    );
+    expect(second.ok).toBe(true);
+    if (!second.ok) {
+      return;
+    }
+
+    expect(second.value.scanResult.fromCache).toBe(false);
+    expect(sourceBundleCalls).toBe(2);
   });
 
   it("surfaces invalid input as a structured validation error", async () => {

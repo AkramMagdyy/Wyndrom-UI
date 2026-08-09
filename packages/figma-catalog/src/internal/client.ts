@@ -8,6 +8,10 @@ import {
 
 import { createFixtureFigmaSourceBundle } from "./fixture-data.js";
 import type {
+  FigmaCatalogLoadingMetrics,
+  SemanticComponentDemandProfile
+} from "./demand.js";
+import type {
   RawFigmaEndpointResult,
   RawFigmaNode,
   RawFigmaSourceBundle,
@@ -15,7 +19,12 @@ import type {
 } from "./raw-types.js";
 
 export interface FigmaApiClient {
-  getSourceBundle(fileKey: string): Promise<Result<RawFigmaSourceBundle, DomainError>>;
+  getSourceBundle(
+    fileKey: string,
+    options?: {
+      demandProfile?: SemanticComponentDemandProfile;
+    }
+  ): Promise<Result<RawFigmaSourceBundle, DomainError>>;
   validateFileAccess(
     fileKey: string
   ): Promise<Result<{ fileKey: string; httpStatus: number }, DomainError>>;
@@ -25,6 +34,10 @@ const FIGMA_FILE_KEY_PATTERN = /^[A-Za-z0-9_-]+$/;
 const DEFAULT_SCOPED_FILE_DEPTH = 2;
 const DEFAULT_NODE_BATCH_SIZE = 25;
 const DEFAULT_MAX_RESPONSE_BYTES = 8_000_000;
+const DEFAULT_MAX_COMPONENT_FAMILIES_PER_ROLE = 50;
+const DEFAULT_MAX_DETAILED_CANDIDATES_PER_ROLE = 20;
+const DEFAULT_MAX_TOTAL_DETAILED_COMPONENTS = 200;
+const DEFAULT_MAX_NODE_BATCH_CONCURRENCY = 4;
 
 interface RawFigmaFrameReference {
   containingStateGroup?: {
@@ -98,10 +111,86 @@ interface RawFigmaStyleIndexResponse {
   styles?: RawFigmaScopedFileResponse["styles"];
 }
 
+interface IndexedFigmaComponentRecord {
+  componentKey: string;
+  nodeId?: string;
+  name: string;
+  description?: string;
+  componentSetKey?: string;
+  componentSetName?: string;
+  componentSetNodeId?: string;
+  pageName?: string;
+  normalizedNameTokens: string[];
+  semanticHints: string[];
+  variantPropertyNames: string[];
+  published: boolean;
+  deprecated: boolean;
+  remote: boolean;
+  fileKey: string;
+}
+
+interface CachedLightweightIndex {
+  fileKey: string;
+  fileVersion: string;
+  componentRecords: IndexedFigmaComponentRecord[];
+  componentSummaries: Record<string, RawFigmaComponentSummary>;
+  componentSetSummaries: Record<string, RawFigmaComponentSetSummary>;
+}
+
+type NodeHydrationOutcome = {
+  nodes: RawFigmaNode[];
+  partialFailures: NonNullable<RawFigmaSourceBundle["partialFailures"]>;
+  endpointResults: Array<RawFigmaEndpointResult<unknown>>;
+  cacheHits: number;
+  cacheMisses: number;
+};
+
 type FigmaPageReference = {
   pageId?: string;
   pageName?: string;
 };
+
+const lightweightIndexCache = new Map<string, CachedLightweightIndex>();
+const nodeDetailCache = new Map<string, RawFigmaNode>();
+
+export const resetFigmaClientCachesForTests = (): void => {
+  lightweightIndexCache.clear();
+  nodeDetailCache.clear();
+};
+
+const ROLE_HINTS: Record<string, string[]> = {
+  BUTTON: ["button", "action", "cta"],
+  ICON_BUTTON: ["icon", "icon button", "ghost", "toolbar"],
+  SEARCH_FIELD: ["search", "input", "field", "text field", "form field"],
+  TEXT_FIELD: ["input", "field", "text field", "form field"],
+  TEXTAREA: ["textarea", "multiline", "comment", "description"],
+  SELECT: ["select", "dropdown", "picker", "combo"],
+  CHECKBOX: ["checkbox", "check", "toggle"],
+  RADIO: ["radio", "choice", "option"],
+  SWITCH: ["switch", "toggle"],
+  DATA_TABLE: ["table", "data table", "grid", "data grid", "list table"],
+  NAVIGATION: ["navigation", "nav", "sidebar", "menu"],
+  NAVIGATION_ITEM: ["nav item", "menu item", "sidebar item", "navigation item"],
+  MENU_ITEM: ["menu item", "dropdown item", "action item"],
+  PAGINATION: ["pagination", "pager", "page item"],
+  AVATAR: ["avatar", "profile", "user image"],
+  BADGE: ["badge", "status", "label", "pill"],
+  CHIP: ["chip", "tag", "token", "pill"],
+  CARD: ["card", "panel", "tile"],
+  FORM: ["form", "dialog form"],
+  FORM_GROUP: ["field group", "form row", "form section"]
+};
+
+const tokenizeText = (value: string): string[] =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .map((token) => token.trim())
+    .filter(Boolean);
+
+const stableSortByText = <T>(values: T[], getText: (value: T) => string): T[] =>
+  [...values].sort((left, right) => getText(left).localeCompare(getText(right)));
 
 export const normalizeFigmaFileKey = (
   fileKey: string
@@ -212,6 +301,210 @@ const normalizeStyleIndex = (
   data: RawFigmaStyleIndexResponse
 ): RawFigmaScopedFileResponse["styles"] => data.meta?.styles ?? data.styles ?? {};
 
+const buildLightweightIndexCacheKey = (input: {
+  fileKey: string;
+  fileVersion: string;
+}): string => `${input.fileKey}:${input.fileVersion}:lightweight-index:v2`;
+
+const buildNodeCacheKey = (input: {
+  fileKey: string;
+  fileVersion: string;
+  nodeId: string;
+}): string => `${input.fileKey}:${input.fileVersion}:${input.nodeId}:detail:v2`;
+
+const buildSemanticHints = (input: {
+  roleTerms: string[];
+  searchableText: string;
+}): string[] => {
+  const searchableText = input.searchableText.toLowerCase();
+  return input.roleTerms.filter((term) => searchableText.includes(term.toLowerCase()));
+};
+
+const buildIndexedComponentRecords = (input: {
+  fileKey: string;
+  componentSummaries: Record<string, RawFigmaComponentSummary>;
+  componentSetSummaries: Record<string, RawFigmaComponentSetSummary>;
+}): IndexedFigmaComponentRecord[] =>
+  stableSortByText(
+    Object.entries(input.componentSummaries).map(([componentKey, summary]) => {
+      const componentSet = summary.componentSetId
+        ? Object.values(input.componentSetSummaries).find(
+            (candidate) => candidate.node_id === summary.componentSetId
+          )
+        : undefined;
+      const searchableText = [
+        summary.name,
+        summary.description ?? "",
+        componentSet?.name ?? "",
+        componentSet?.description ?? "",
+        summary.containing_frame?.containingStateGroup?.name ?? "",
+        summary.containing_frame?.pageName ?? ""
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const normalizedNameTokens = tokenizeText(searchableText);
+      const semanticHints = unique(
+        Object.values(ROLE_HINTS).flatMap((roleTerms) =>
+          buildSemanticHints({
+            roleTerms,
+            searchableText
+          })
+        )
+      );
+
+      return {
+        componentKey,
+        ...(summary.node_id ? { nodeId: summary.node_id } : {}),
+        name: summary.name,
+        ...(summary.description ? { description: summary.description } : {}),
+        ...(componentSet?.key ? { componentSetKey: componentSet.key } : {}),
+        ...(componentSet?.name ? { componentSetName: componentSet.name } : {}),
+        ...(componentSet?.node_id ? { componentSetNodeId: componentSet.node_id } : {}),
+        ...(summary.containing_frame?.pageName
+          ? { pageName: summary.containing_frame.pageName }
+          : {}),
+        normalizedNameTokens,
+        semanticHints,
+        variantPropertyNames: [],
+        published: true,
+        deprecated: normalizedNameTokens.includes("deprecated"),
+        remote: false,
+        fileKey: input.fileKey
+      };
+    }),
+    (record) => `${record.componentSetName ?? ""}:${record.name}:${record.componentKey}`
+  );
+
+const rankIndexedCandidates = (input: {
+  demandProfile?: SemanticComponentDemandProfile;
+  componentRecords: IndexedFigmaComponentRecord[];
+  maxComponentFamiliesPerRole: number;
+  maxDetailedCandidatesPerRole: number;
+  maxTotalDetailedComponents: number;
+}): {
+  selectedComponentKeys: string[];
+  selectedComponentSetNodeIds: string[];
+  metrics: FigmaCatalogLoadingMetrics;
+} => {
+  const profile = input.demandProfile;
+  const baseMetrics: FigmaCatalogLoadingMetrics = {
+    publishedComponents: input.componentRecords.length,
+    indexedComponents: input.componentRecords.length,
+    demandedSemanticRoles: profile?.roles.length ?? 0,
+    prefilteredCandidates: 0,
+    hydratedCandidates: 0,
+    eligibleCandidates: 0,
+    componentSetsHydrated: 0,
+    skippedUnrelatedComponents: 0,
+    candidateBudgetReached: false,
+    cacheHits: 0,
+    cacheMisses: 0
+  };
+
+  if (!profile || profile.roles.length === 0) {
+    const fallbackSelected = input.componentRecords
+      .slice(0, input.maxTotalDetailedComponents)
+      .map((record) => record.componentKey);
+    return {
+      selectedComponentKeys: fallbackSelected,
+      selectedComponentSetNodeIds: unique(
+        input.componentRecords
+          .slice(0, input.maxTotalDetailedComponents)
+          .map((record) => record.componentSetNodeId)
+          .filter((value): value is string => Boolean(value))
+      ),
+      metrics: {
+        ...baseMetrics,
+        prefilteredCandidates: input.componentRecords.length,
+        hydratedCandidates: fallbackSelected.length,
+        eligibleCandidates: fallbackSelected.length,
+        skippedUnrelatedComponents: Math.max(
+          0,
+          input.componentRecords.length - fallbackSelected.length
+        ),
+        candidateBudgetReached:
+          fallbackSelected.length < input.componentRecords.length
+      }
+    };
+  }
+
+  const selectedByRole = new Map<
+    string,
+    Array<{ key: string; componentSetNodeId?: string; score: number }>
+  >();
+
+  for (const role of stableSortByText(profile.roles, (item) => item.role)) {
+    const roleTerms = unique([
+      ...(ROLE_HINTS[role.role] ?? []),
+      ...role.labels.flatMap(tokenizeText),
+      ...role.interactionHints.flatMap(tokenizeText)
+    ]);
+    const ranked = input.componentRecords
+      .map((record) => {
+        const tokenHits = roleTerms.filter((term) =>
+          record.normalizedNameTokens.includes(term)
+        ).length;
+        const hintHits = roleTerms.filter((term) =>
+          record.semanticHints.includes(term)
+        ).length;
+        const score = tokenHits * 3 + hintHits * 2;
+        return {
+          key: record.componentKey,
+          ...(record.componentSetNodeId
+            ? { componentSetNodeId: record.componentSetNodeId }
+            : {}),
+          score,
+          sortKey: `${record.componentSetName ?? ""}:${record.name}:${record.componentKey}`
+        };
+      })
+      .filter((candidate) => candidate.score > 0)
+      .sort((left, right) => {
+        if (right.score !== left.score) {
+          return right.score - left.score;
+        }
+        return left.sortKey.localeCompare(right.sortKey);
+      })
+      .slice(0, input.maxComponentFamiliesPerRole)
+      .slice(0, input.maxDetailedCandidatesPerRole);
+
+    selectedByRole.set(role.role, ranked);
+  }
+
+  const combined = unique(
+    [...selectedByRole.values()].flat().map((candidate) => candidate.key)
+  );
+  const selectedComponentKeys = combined.slice(0, input.maxTotalDetailedComponents);
+  const selectedComponentSetNodeIds = unique(
+    [...selectedByRole.values()]
+      .flat()
+      .filter((candidate) => selectedComponentKeys.includes(candidate.key))
+      .map((candidate) => candidate.componentSetNodeId)
+      .filter((value): value is string => Boolean(value))
+  );
+
+  const prefilteredCandidates = [...selectedByRole.values()].reduce(
+    (total, candidates) => total + candidates.length,
+    0
+  );
+
+  return {
+    selectedComponentKeys,
+    selectedComponentSetNodeIds,
+    metrics: {
+      ...baseMetrics,
+      prefilteredCandidates,
+      hydratedCandidates: selectedComponentKeys.length,
+      eligibleCandidates: selectedComponentKeys.length,
+      componentSetsHydrated: selectedComponentSetNodeIds.length,
+      skippedUnrelatedComponents: Math.max(
+        0,
+        input.componentRecords.length - selectedComponentKeys.length
+      ),
+      candidateBudgetReached: selectedComponentKeys.length < combined.length
+    }
+  };
+};
+
 const toEndpointCategory = (
   category: string | undefined
 ): NonNullable<RawFigmaEndpointResult<unknown>["error"]>["category"] => {
@@ -240,7 +533,13 @@ const toEndpointCategory = (
 };
 
 const toEndpointFailure = (
-  endpoint: RawFigmaEndpointResult<unknown>["endpoint"],
+  endpoint:
+    | "FILE"
+    | "COMPONENTS"
+    | "COMPONENT_SETS"
+    | "DETAILS"
+    | "STYLES"
+    | "VARIABLES",
   error: DomainError
 ): RawFigmaEndpointResult<never> => ({
   endpoint,
@@ -310,7 +609,10 @@ const buildScopedDocument = (
 
 export class FixtureFigmaApiClient implements FigmaApiClient {
   public async getSourceBundle(
-    fileKey: string
+    fileKey: string,
+    _options?: {
+      demandProfile?: SemanticComponentDemandProfile;
+    }
   ): Promise<Result<RawFigmaSourceBundle, DomainError>> {
     const fixture = createFixtureFigmaSourceBundle();
 
@@ -366,11 +668,15 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       maxRetries: number;
       maxResponseBytes?: number;
       nodeBatchSize?: number;
+      nodeBatchConcurrency?: number;
     }
   ) {}
 
   public async getSourceBundle(
-    fileKey: string
+    fileKey: string,
+    options?: {
+      demandProfile?: SemanticComponentDemandProfile;
+    }
   ): Promise<Result<RawFigmaSourceBundle, DomainError>> {
     const normalizedFileKey = normalizeFigmaFileKey(fileKey);
 
@@ -396,27 +702,46 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       return fileResult;
     }
 
-    const componentsResult = await this.fetchJsonWithRetry<RawFigmaComponentIndexResponse>(
-      `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/components`,
-      headers.value,
-      {
-        endpoint: "COMPONENTS",
-        category: "figma_components"
-      }
-    );
+    const indexCacheKey = buildLightweightIndexCacheKey({
+      fileKey: normalizedFileKey.value,
+      fileVersion: fileResult.value.data.version
+    });
+    const cachedIndex = lightweightIndexCache.get(indexCacheKey);
+    const componentsResult = cachedIndex
+      ? ok({
+          status: 200,
+          data: {
+            components: cachedIndex.componentSummaries
+          } as RawFigmaComponentIndexResponse
+        })
+      : await this.fetchJsonWithRetry<RawFigmaComponentIndexResponse>(
+          `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/components`,
+          headers.value,
+          {
+            endpoint: "COMPONENTS",
+            category: "figma_components"
+          }
+        );
 
     if (!componentsResult.ok) {
       return componentsResult;
     }
 
-    const componentSetsResult = await this.fetchJsonWithRetry<RawFigmaComponentSetIndexResponse>(
-      `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/component_sets`,
-      headers.value,
-      {
-        endpoint: "COMPONENT_SETS",
-        category: "figma_component_sets"
-      }
-    );
+    const componentSetsResult = cachedIndex
+      ? ok({
+          status: 200,
+          data: {
+            component_sets: cachedIndex.componentSetSummaries
+          } as RawFigmaComponentSetIndexResponse
+        })
+      : await this.fetchJsonWithRetry<RawFigmaComponentSetIndexResponse>(
+          `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/component_sets`,
+          headers.value,
+          {
+            endpoint: "COMPONENT_SETS",
+            category: "figma_component_sets"
+          }
+        );
 
     if (!componentSetsResult.ok) {
       return componentSetsResult;
@@ -432,33 +757,51 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       }
     );
 
-    const componentSummaries = normalizeComponentIndex(componentsResult.value.data);
-    const componentSetSummaries = normalizeComponentSetIndex(
-      componentSetsResult.value.data
+    const componentSummaries = cachedIndex?.componentSummaries ??
+      normalizeComponentIndex(componentsResult.value.data);
+    const componentSetSummaries = cachedIndex?.componentSetSummaries ??
+      normalizeComponentSetIndex(componentSetsResult.value.data);
+    const componentRecords =
+      cachedIndex?.componentRecords ??
+      buildIndexedComponentRecords({
+        fileKey: normalizedFileKey.value,
+        componentSummaries,
+        componentSetSummaries
+      });
+    if (!cachedIndex) {
+      lightweightIndexCache.set(indexCacheKey, {
+        fileKey: normalizedFileKey.value,
+        fileVersion: fileResult.value.data.version,
+        componentRecords,
+        componentSummaries,
+        componentSetSummaries
+      });
+    }
+
+    const selectedCandidates = rankIndexedCandidates({
+      ...(options?.demandProfile ? { demandProfile: options.demandProfile } : {}),
+      componentRecords,
+      maxComponentFamiliesPerRole: DEFAULT_MAX_COMPONENT_FAMILIES_PER_ROLE,
+      maxDetailedCandidatesPerRole: DEFAULT_MAX_DETAILED_CANDIDATES_PER_ROLE,
+      maxTotalDetailedComponents: DEFAULT_MAX_TOTAL_DETAILED_COMPONENTS
+    });
+    const selectedComponentKeySet = new Set(selectedCandidates.selectedComponentKeys);
+    const selectedComponentSummaries = Object.fromEntries(
+      Object.entries(componentSummaries).filter(([key]) =>
+        selectedComponentKeySet.has(key)
+      )
     );
-    const componentSetNodeIds = new Set(
-      Object.values(componentSetSummaries)
-        .map((item) => item.node_id)
+    const targetedNodeIds = unique(
+      componentRecords
+        .filter((record) => selectedComponentKeySet.has(record.componentKey))
+        .flatMap((record) => [
+          record.componentSetNodeId,
+          record.nodeId
+        ])
         .filter((value): value is string => Boolean(value))
     );
-    const standaloneComponentNodeIds = Object.values(componentSummaries)
-      .filter(
-        (item): item is RawFigmaComponentSummary & { node_id: string } =>
-          Boolean(item.node_id)
-      )
-      .filter(
-        (item) =>
-          !item.componentSetId || !componentSetNodeIds.has(item.componentSetId)
-      )
-      .map((item) => item.node_id);
-    const targetedNodeIds = unique(
-      [
-        ...componentSetNodeIds,
-        ...standaloneComponentNodeIds
-      ]
-    );
     const pageReferences = new Map<string, FigmaPageReference>([
-      ...Object.values(componentSummaries)
+      ...Object.values(selectedComponentSummaries)
         .filter((item): item is RawFigmaComponentSummary & { node_id: string } =>
           Boolean(item.node_id)
         )
@@ -475,6 +818,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     ]);
     const detailedNodesResult = await this.fetchNodesByBatch(
       normalizedFileKey.value,
+      fileResult.value.data.version,
       targetedNodeIds,
       headers.value
     );
@@ -513,7 +857,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         endpoint: "COMPONENT_SETS",
         status: "SUCCESS",
         httpStatus: componentSetsResult.value.status
-      }
+      },
+      ...detailedNodesResult.value.endpointResults
     ];
     const partialFailures = [];
     let variableCollections: RawFigmaSourceBundle["variableCollections"] = [];
@@ -579,14 +924,29 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       editorType: fileResult.value.data.editorType ?? "figma",
       document: buildScopedDocument(
         fileResult.value.data.document,
-        detailedNodesResult.value,
+        detailedNodesResult.value.nodes,
         pageReferences
       ),
       variableCollections,
       variables,
       styles,
-      partialFailures,
-      endpointResults
+      partialFailures: [
+        ...partialFailures,
+        ...detailedNodesResult.value.partialFailures
+      ],
+      endpointResults,
+      loadingMetrics: {
+        ...selectedCandidates.metrics,
+        publishedComponents: componentRecords.length,
+        indexedComponents: componentRecords.length,
+        hydratedCandidates: selectedCandidates.selectedComponentKeys.length,
+        eligibleCandidates: selectedCandidates.selectedComponentKeys.length,
+        componentSetsHydrated: selectedCandidates.selectedComponentSetNodeIds.length,
+        cacheHits:
+          selectedCandidates.metrics.cacheHits + detailedNodesResult.value.cacheHits,
+        cacheMisses:
+          selectedCandidates.metrics.cacheMisses + detailedNodesResult.value.cacheMisses
+      }
     });
   }
 
@@ -649,61 +1009,152 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     return this.options.nodeBatchSize ?? DEFAULT_NODE_BATCH_SIZE;
   }
 
+  private getNodeBatchConcurrency(): number {
+    return this.options.nodeBatchConcurrency ?? DEFAULT_MAX_NODE_BATCH_CONCURRENCY;
+  }
+
   private async fetchNodesByBatch(
     fileKey: string,
+    fileVersion: string,
     nodeIds: string[],
     headers: Record<string, string>
-  ): Promise<Result<RawFigmaNode[], DomainError>> {
+  ): Promise<Result<NodeHydrationOutcome, DomainError>> {
     if (nodeIds.length === 0) {
-      return ok([]);
+      return ok({
+        nodes: [],
+        partialFailures: [],
+        endpointResults: [],
+        cacheHits: 0,
+        cacheMisses: 0
+      });
     }
 
-    const batches = chunkValues(nodeIds, this.getNodeBatchSize());
-    const nodes: RawFigmaNode[] = [];
+    const orderedNodeIds = stableSortByText(unique(nodeIds), (value) => value);
+    const cachedNodes: RawFigmaNode[] = [];
+    const uncachedNodeIds: string[] = [];
 
-    for (const batch of batches) {
-      const params = new URLSearchParams({
-        ids: batch.join(",")
-      });
-      const batchResult = await this.fetchJsonWithRetry<RawFigmaNodesResponse>(
-        `${this.options.apiBaseUrl}/v1/files/${fileKey}/nodes?${params.toString()}`,
-        headers,
-        {
-          endpoint: "FILE",
-          category: "figma_targeted_nodes"
-        }
+    for (const nodeId of orderedNodeIds) {
+      const cachedNode = nodeDetailCache.get(
+        buildNodeCacheKey({
+          fileKey,
+          fileVersion,
+          nodeId
+        })
       );
-
-      if (!batchResult.ok) {
-        return batchResult;
+      if (cachedNode) {
+        cachedNodes.push(cachedNode);
+      } else {
+        uncachedNodeIds.push(nodeId);
       }
+    }
 
-      const returnedNodes = batch.map((nodeId) => batchResult.value.data.nodes?.[nodeId]?.document);
+    const batches = chunkValues(uncachedNodeIds, this.getNodeBatchSize());
+    const nodes: RawFigmaNode[] = [];
+    const partialFailures: NonNullable<RawFigmaSourceBundle["partialFailures"]> = [];
+    const endpointResults: Array<RawFigmaEndpointResult<unknown>> = [];
 
-      if (returnedNodes.some((node) => !node)) {
-        return err(
-          new FigmaDomainError({
-            code: "FIGMA_CATALOG_ERROR",
-            message: "Figma targeted node request returned incomplete data.",
-            retryable: false,
-            details: {
+    for (let index = 0; index < batches.length; index += this.getNodeBatchConcurrency()) {
+      const concurrentBatches = batches.slice(index, index + this.getNodeBatchConcurrency());
+      const batchResults = await Promise.all(
+        concurrentBatches.map(async (batch) => {
+          const params = new URLSearchParams({
+            ids: batch.join(",")
+          });
+          const batchResult = await this.fetchJsonWithRetry<RawFigmaNodesResponse>(
+            `${this.options.apiBaseUrl}/v1/files/${fileKey}/nodes?${params.toString()}`,
+            headers,
+            {
+              endpoint: "DETAILS",
+              optionalStage: true,
               category: "figma_targeted_nodes"
             }
-          })
-        );
-      }
+          );
 
-      nodes.push(...(returnedNodes as RawFigmaNode[]));
+          return {
+            batch,
+            batchResult
+          };
+        })
+      );
+
+      for (const { batch, batchResult } of batchResults) {
+        if (!batchResult.ok) {
+          const endpointFailure = toEndpointFailure("DETAILS", batchResult.error);
+          endpointResults.push({
+            ...endpointFailure,
+            status: "WARNING"
+          });
+          partialFailures.push(
+            toStageFailure(
+              {
+                ...endpointFailure,
+                status: "WARNING"
+              },
+              "details",
+              true
+            )
+          );
+          continue;
+        }
+
+        endpointResults.push({
+          endpoint: "DETAILS",
+          status: "SUCCESS",
+          httpStatus: batchResult.value.status
+        });
+
+        const returnedNodes = batch
+          .map((nodeId) => batchResult.value.data.nodes?.[nodeId]?.document)
+          .filter((node): node is RawFigmaNode => Boolean(node));
+
+        for (const node of returnedNodes) {
+          nodeDetailCache.set(
+            buildNodeCacheKey({
+              fileKey,
+              fileVersion,
+              nodeId: node.id
+            }),
+            node
+          );
+        }
+
+        nodes.push(...returnedNodes);
+      }
     }
 
-    return ok(nodes);
+    if (nodes.length === 0 && partialFailures.length > 0) {
+      return err(
+        new FigmaDomainError({
+          code: "FIGMA_CATALOG_ERROR",
+          message: partialFailures[0]?.message ?? "Figma candidate detail hydration failed.",
+          retryable: partialFailures.some((failure) => failure.retryable),
+          details: {
+            category: "figma_targeted_nodes"
+          }
+        })
+      );
+    }
+
+    return ok({
+      nodes: [...cachedNodes, ...nodes],
+      partialFailures,
+      endpointResults,
+      cacheHits: cachedNodes.length,
+      cacheMisses: uncachedNodeIds.length
+    });
   }
 
   private async fetchJsonWithRetry<T>(
     url: string,
     headers: Record<string, string>,
     options: {
-      endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "STYLES" | "VARIABLES";
+      endpoint:
+        | "FILE"
+        | "COMPONENTS"
+        | "COMPONENT_SETS"
+        | "DETAILS"
+        | "STYLES"
+        | "VARIABLES";
       optionalStage?: boolean;
       category: string;
     }

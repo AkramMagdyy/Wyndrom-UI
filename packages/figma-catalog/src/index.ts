@@ -3,6 +3,11 @@ export {
   HttpFigmaApiClient,
   type FigmaApiClient
 } from "./internal/client.js";
+export type {
+  FigmaCatalogLoadingMetrics,
+  SemanticComponentDemandProfile,
+  SemanticComponentDemandRole
+} from "./internal/demand.js";
 export {
   FigmaCatalogScannerService,
   FixtureFigmaCatalogService,

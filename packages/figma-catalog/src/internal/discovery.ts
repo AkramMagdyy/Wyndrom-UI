@@ -120,6 +120,74 @@ const createDiagnostics = (input: {
     }
   ];
 
+  if (input.scanResult.loadingMetrics) {
+    diagnostics.push({
+      code: "FIGMA_CATALOG_INDEX_LOADED",
+      severity: "INFO",
+      stage: "COMPONENTS",
+      message: "A lightweight Design System component index was loaded.",
+      retryable: false,
+      safeContext: {
+        indexedComponents: input.scanResult.loadingMetrics.indexedComponents,
+        publishedComponents: input.scanResult.loadingMetrics.publishedComponents
+      }
+    });
+
+    diagnostics.push({
+      code: "FIGMA_CATALOG_PREFILTER_COMPLETED",
+      severity: "INFO",
+      stage: "COMPONENTS",
+      message: "Wyndrom identified relevant Design System component families for this interface.",
+      retryable: false,
+      safeContext: {
+        demandedSemanticRoles: input.scanResult.loadingMetrics.demandedSemanticRoles,
+        prefilteredCandidates: input.scanResult.loadingMetrics.prefilteredCandidates,
+        skippedUnrelatedComponents:
+          input.scanResult.loadingMetrics.skippedUnrelatedComponents
+      }
+    });
+
+    diagnostics.push({
+      code:
+        input.scanResult.loadingMetrics.hydratedCandidates <
+        input.scanResult.loadingMetrics.eligibleCandidates
+          ? "FIGMA_CANDIDATE_HYDRATION_PARTIAL"
+          : "FIGMA_CANDIDATE_HYDRATION_COMPLETED",
+      severity:
+        input.scanResult.loadingMetrics.hydratedCandidates <
+        input.scanResult.loadingMetrics.eligibleCandidates
+          ? "WARNING"
+          : "INFO",
+      stage: "DETAILS",
+      message:
+        input.scanResult.loadingMetrics.hydratedCandidates <
+        input.scanResult.loadingMetrics.eligibleCandidates
+          ? "Some candidate component details could not be loaded, but Wyndrom kept the successful subset."
+          : "Wyndrom hydrated the bounded candidate details needed for matching.",
+      retryable: false,
+      safeContext: {
+        hydratedCandidates: input.scanResult.loadingMetrics.hydratedCandidates,
+        eligibleCandidates: input.scanResult.loadingMetrics.eligibleCandidates,
+        componentSetsHydrated: input.scanResult.loadingMetrics.componentSetsHydrated
+      }
+    });
+
+    if (input.scanResult.loadingMetrics.candidateBudgetReached) {
+      diagnostics.push({
+        code: "FIGMA_CANDIDATE_BUDGET_REACHED",
+        severity: "WARNING",
+        stage: "DETAILS",
+        message:
+          "The Design System candidate hydration budget was reached, so Wyndrom kept the highest-priority candidates only.",
+        retryable: false,
+        safeContext: {
+          prefilteredCandidates: input.scanResult.loadingMetrics.prefilteredCandidates,
+          hydratedCandidates: input.scanResult.loadingMetrics.hydratedCandidates
+        }
+      });
+    }
+  }
+
   for (const endpointResult of input.scanResult.endpointResults ?? []) {
     if (endpointResult.status === "SUCCESS") {
       diagnostics.push({
@@ -740,7 +808,8 @@ export const buildDesignSystemDiscoveryArtifact = (input: {
     styles,
     summary: {
       pages: pages.length,
-      totalComponents: components.length,
+      totalComponents:
+        input.scanResult.loadingMetrics?.indexedComponents ?? components.length,
       publishedComponents: library.publishedComponents,
       localOnlyComponents: library.localOnlyComponents,
       totalComponentSets: componentSets.length,
@@ -755,6 +824,27 @@ export const buildDesignSystemDiscoveryArtifact = (input: {
       componentsWithNestedInstances: components.filter((component) => component.nestedInstances.length > 0).length,
       duplicateKeysRemoved: Math.max(0, duplicateKeysRemoved),
       malformedVariants,
+      ...(input.scanResult.loadingMetrics
+        ? {
+            indexedComponents: input.scanResult.loadingMetrics.indexedComponents,
+            demandedSemanticRoles:
+              input.scanResult.loadingMetrics.demandedSemanticRoles,
+            prefilteredCandidates:
+              input.scanResult.loadingMetrics.prefilteredCandidates,
+            hydratedCandidates:
+              input.scanResult.loadingMetrics.hydratedCandidates,
+            eligibleCandidates:
+              input.scanResult.loadingMetrics.eligibleCandidates,
+            componentSetsHydrated:
+              input.scanResult.loadingMetrics.componentSetsHydrated,
+            skippedUnrelatedComponents:
+              input.scanResult.loadingMetrics.skippedUnrelatedComponents,
+            candidateBudgetReached:
+              input.scanResult.loadingMetrics.candidateBudgetReached,
+            cacheHits: input.scanResult.loadingMetrics.cacheHits,
+            cacheMisses: input.scanResult.loadingMetrics.cacheMisses
+          }
+        : {}),
       truncated: input.catalog.catalogVersion.incomplete
     },
     diagnostics,

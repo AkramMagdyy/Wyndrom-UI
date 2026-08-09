@@ -115,7 +115,13 @@ export interface RawFigmaStageFailure {
   stage: string;
   retryable: boolean;
   message: string;
-  endpoint?: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "STYLES" | "VARIABLES";
+  endpoint?:
+    | "FILE"
+    | "COMPONENTS"
+    | "COMPONENT_SETS"
+    | "DETAILS"
+    | "STYLES"
+    | "VARIABLES";
   code?: string;
   category?:
     | "AUTHENTICATION"
@@ -148,7 +154,13 @@ export interface RawFigmaEndpointError {
 }
 
 export interface RawFigmaEndpointResult<T> {
-  endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "STYLES" | "VARIABLES";
+  endpoint:
+    | "FILE"
+    | "COMPONENTS"
+    | "COMPONENT_SETS"
+    | "DETAILS"
+    | "STYLES"
+    | "VARIABLES";
   status: "SUCCESS" | "WARNING" | "FAILED";
   httpStatus?: number;
   data?: T;
@@ -167,4 +179,17 @@ export interface RawFigmaSourceBundle {
   styles: RawFigmaStyle[];
   partialFailures?: RawFigmaStageFailure[];
   endpointResults?: Array<RawFigmaEndpointResult<unknown>>;
+  loadingMetrics?: {
+    publishedComponents: number;
+    indexedComponents: number;
+    demandedSemanticRoles: number;
+    prefilteredCandidates: number;
+    hydratedCandidates: number;
+    eligibleCandidates: number;
+    componentSetsHydrated: number;
+    skippedUnrelatedComponents: number;
+    candidateBudgetReached: boolean;
+    cacheHits: number;
+    cacheMisses: number;
+  };
 }

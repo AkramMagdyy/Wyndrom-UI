@@ -2226,7 +2226,14 @@ export const FigmaCatalogStageFailureSchema = z.object({
   retryable: z.boolean(),
   message: z.string().min(1),
   endpoint: z
-    .enum(["FILE", "COMPONENTS", "COMPONENT_SETS", "STYLES", "VARIABLES"])
+    .enum([
+      "FILE",
+      "COMPONENTS",
+      "COMPONENT_SETS",
+      "DETAILS",
+      "STYLES",
+      "VARIABLES"
+    ])
     .optional(),
   code: z.string().min(1).optional(),
   category: z
@@ -2264,10 +2271,31 @@ export const FigmaCatalogEndpointErrorSchema = z.object({
 });
 
 export const FigmaCatalogEndpointResultSchema = z.object({
-  endpoint: z.enum(["FILE", "COMPONENTS", "COMPONENT_SETS", "STYLES", "VARIABLES"]),
+  endpoint: z.enum([
+    "FILE",
+    "COMPONENTS",
+    "COMPONENT_SETS",
+    "DETAILS",
+    "STYLES",
+    "VARIABLES"
+  ]),
   status: z.enum(["SUCCESS", "WARNING", "FAILED"]),
   httpStatus: z.number().int().positive().optional(),
   error: FigmaCatalogEndpointErrorSchema.optional()
+});
+
+export const FigmaCatalogLoadingMetricsSchema = z.object({
+  publishedComponents: z.number().int().nonnegative(),
+  indexedComponents: z.number().int().nonnegative(),
+  demandedSemanticRoles: z.number().int().nonnegative(),
+  prefilteredCandidates: z.number().int().nonnegative(),
+  hydratedCandidates: z.number().int().nonnegative(),
+  eligibleCandidates: z.number().int().nonnegative(),
+  componentSetsHydrated: z.number().int().nonnegative(),
+  skippedUnrelatedComponents: z.number().int().nonnegative(),
+  candidateBudgetReached: z.boolean().default(false),
+  cacheHits: z.number().int().nonnegative().default(0),
+  cacheMisses: z.number().int().nonnegative().default(0)
 });
 
 export const FigmaCatalogAuditSummarySchema = z.object({
@@ -2299,6 +2327,7 @@ export const FigmaCatalogScanResultSchema = z.object({
   fromCache: z.boolean().default(false),
   failedStages: z.array(FigmaCatalogStageFailureSchema).default([]),
   endpointResults: z.array(FigmaCatalogEndpointResultSchema).default([]),
+  loadingMetrics: FigmaCatalogLoadingMetricsSchema.optional(),
   startedAt: z.string().datetime(),
   completedAt: z.string().datetime().optional()
 });
@@ -2471,6 +2500,16 @@ export const DesignSystemDiscoverySummarySchema = z.object({
   componentsWithNestedInstances: z.number().int().nonnegative(),
   duplicateKeysRemoved: z.number().int().nonnegative(),
   malformedVariants: z.number().int().nonnegative(),
+  indexedComponents: z.number().int().nonnegative().optional(),
+  demandedSemanticRoles: z.number().int().nonnegative().optional(),
+  prefilteredCandidates: z.number().int().nonnegative().optional(),
+  hydratedCandidates: z.number().int().nonnegative().optional(),
+  eligibleCandidates: z.number().int().nonnegative().optional(),
+  componentSetsHydrated: z.number().int().nonnegative().optional(),
+  skippedUnrelatedComponents: z.number().int().nonnegative().optional(),
+  candidateBudgetReached: z.boolean().optional(),
+  cacheHits: z.number().int().nonnegative().optional(),
+  cacheMisses: z.number().int().nonnegative().optional(),
   truncated: z.boolean().default(false)
 });
 
