@@ -2744,12 +2744,20 @@ const projectDesignSystemMatchReadiness = (input: {
         retryable: false
       }))
   ];
+  const hasOptionalStyleWarning = input.designSystem.diagnostics.some(
+    (item) =>
+      item.code === "FIGMA_CATALOG_PARTIAL_SUCCESS" ||
+      item.code === "FIGMA_CATALOG_OPTIONAL_DATA_UNAVAILABLE" ||
+      item.code === "FIGMA_STYLES_LOAD_FAILED"
+  );
   const message =
     eligibleComponents === 0
       ? input.designSystem.library.status === "NO_REUSABLE_COMPONENTS"
         ? "No eligible published Design System components are currently available for matching."
         : "The Design System was read, but its components are not enabled for matching yet."
-      : `${eligibleComponents} reusable Design System components are available.`;
+      : hasOptionalStyleWarning
+        ? `${eligibleComponents} reusable Design System components are available. Some optional Design System style metadata could not be loaded.`
+        : `${eligibleComponents} reusable Design System components are available.`;
 
   return {
     discoveredComponents: input.designSystem.summary.totalComponents,

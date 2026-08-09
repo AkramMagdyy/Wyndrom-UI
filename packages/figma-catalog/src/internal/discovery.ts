@@ -120,17 +120,151 @@ const createDiagnostics = (input: {
     }
   ];
 
-  for (const failedStage of input.scanResult.failedStages) {
+  for (const endpointResult of input.scanResult.endpointResults ?? []) {
+    if (endpointResult.status === "SUCCESS") {
+      diagnostics.push({
+        code:
+          endpointResult.endpoint === "COMPONENTS"
+            ? "FIGMA_COMPONENTS_LOAD_SUCCEEDED"
+            : endpointResult.endpoint === "COMPONENT_SETS"
+              ? "FIGMA_COMPONENT_SETS_LOAD_SUCCEEDED"
+              : endpointResult.endpoint === "STYLES"
+                ? "FIGMA_STYLES_LOAD_SUCCEEDED"
+                : "DESIGN_SYSTEM_DISCOVERY_STARTED",
+        severity: "INFO",
+        stage:
+          endpointResult.endpoint === "COMPONENTS"
+            ? "COMPONENTS"
+            : endpointResult.endpoint === "COMPONENT_SETS"
+              ? "COMPONENTS"
+              : endpointResult.endpoint === "STYLES"
+                ? "STYLES"
+                : "FILE_METADATA",
+        message:
+          endpointResult.endpoint === "COMPONENTS"
+            ? "Figma components loaded successfully."
+            : endpointResult.endpoint === "COMPONENT_SETS"
+              ? "Figma component sets loaded successfully."
+              : endpointResult.endpoint === "STYLES"
+                ? "Figma styles loaded successfully."
+                : "Figma endpoint completed successfully.",
+        retryable: false,
+        safeContext: {
+          ...(typeof endpointResult.httpStatus === "number"
+            ? { httpStatus: endpointResult.httpStatus }
+            : {})
+        }
+      });
+      continue;
+    }
+
+    const classifiedCode =
+      endpointResult.error?.code === "FIGMA_BAD_REQUEST"
+        ? "FIGMA_BAD_REQUEST"
+        : endpointResult.error?.code === "FIGMA_AUTHENTICATION_FAILED"
+          ? "FIGMA_AUTHENTICATION_FAILED"
+          : endpointResult.error?.code === "FIGMA_AUTHORIZATION_FAILED"
+            ? "FIGMA_AUTHORIZATION_FAILED"
+            : endpointResult.error?.code === "FIGMA_RESOURCE_NOT_FOUND"
+              ? "FIGMA_RESOURCE_NOT_FOUND"
+              : endpointResult.error?.code === "FIGMA_RATE_LIMITED"
+                ? "FIGMA_RATE_LIMITED"
+                : endpointResult.error?.code === "FIGMA_REMOTE_SERVICE_FAILED"
+                  ? "FIGMA_REMOTE_SERVICE_FAILED"
+                  : "DESIGN_SYSTEM_METADATA_FAILED";
+
     diagnostics.push({
-      code: "DESIGN_SYSTEM_METADATA_FAILED",
-      severity: "ERROR",
-      stage: "FILE_METADATA",
+      code: classifiedCode,
+      severity: endpointResult.status === "WARNING" ? "WARNING" : "ERROR",
+      stage:
+        endpointResult.endpoint === "STYLES"
+          ? "STYLES"
+          : endpointResult.endpoint === "COMPONENTS" ||
+              endpointResult.endpoint === "COMPONENT_SETS"
+            ? "COMPONENTS"
+            : "FILE_METADATA",
+      message:
+        endpointResult.endpoint === "STYLES"
+          ? "Some optional Design System style metadata could not be loaded."
+          : endpointResult.error?.message ?? "Figma endpoint failed.",
+      retryable: endpointResult.error?.retryable ?? false,
+      safeContext: {
+        endpoint: endpointResult.endpoint,
+        ...(typeof endpointResult.httpStatus === "number"
+          ? { httpStatus: endpointResult.httpStatus }
+          : {})
+      }
+    });
+
+    if (endpointResult.endpoint === "STYLES") {
+      diagnostics.push({
+        code: "FIGMA_STYLES_LOAD_FAILED",
+        severity: endpointResult.status === "WARNING" ? "WARNING" : "ERROR",
+        stage: "STYLES",
+        message: "Some optional Design System style metadata could not be loaded.",
+        retryable: endpointResult.error?.retryable ?? false,
+        safeContext: {
+          endpoint: endpointResult.endpoint,
+          ...(typeof endpointResult.httpStatus === "number"
+            ? { httpStatus: endpointResult.httpStatus }
+            : {})
+        }
+      });
+    }
+  }
+
+  for (const failedStage of input.scanResult.failedStages) {
+    const classifiedCode =
+      failedStage.code === "FIGMA_BAD_REQUEST"
+        ? "FIGMA_BAD_REQUEST"
+        : failedStage.code === "FIGMA_AUTHENTICATION_FAILED"
+          ? "FIGMA_AUTHENTICATION_FAILED"
+          : failedStage.code === "FIGMA_AUTHORIZATION_FAILED"
+            ? "FIGMA_AUTHORIZATION_FAILED"
+            : failedStage.code === "FIGMA_RESOURCE_NOT_FOUND"
+              ? "FIGMA_RESOURCE_NOT_FOUND"
+              : failedStage.code === "FIGMA_RATE_LIMITED"
+                ? "FIGMA_RATE_LIMITED"
+                : failedStage.code === "FIGMA_REMOTE_SERVICE_FAILED"
+                  ? "FIGMA_REMOTE_SERVICE_FAILED"
+                  : "DESIGN_SYSTEM_METADATA_FAILED";
+
+    diagnostics.push({
+      code: classifiedCode,
+      severity: failedStage.optional ? "WARNING" : "ERROR",
+      stage:
+        failedStage.stage === "styles"
+          ? "STYLES"
+          : failedStage.stage === "variables"
+            ? "VARIABLES"
+            : "FILE_METADATA",
       message: failedStage.message,
       retryable: failedStage.retryable,
       safeContext: {
-        failedStage: failedStage.stage
+        failedStage: failedStage.stage,
+        ...(failedStage.endpoint ? { endpoint: failedStage.endpoint } : {}),
+        ...(typeof failedStage.httpStatus === "number"
+          ? { httpStatus: failedStage.httpStatus }
+          : {})
       }
     });
+
+    if (failedStage.stage === "styles") {
+      diagnostics.push({
+        code: "FIGMA_STYLES_LOAD_FAILED",
+        severity: failedStage.optional ? "WARNING" : "ERROR",
+        stage: "STYLES",
+        message: "Some optional Design System style metadata could not be loaded.",
+        retryable: failedStage.retryable,
+        safeContext: {
+          failedStage: failedStage.stage,
+          ...(failedStage.endpoint ? { endpoint: failedStage.endpoint } : {}),
+          ...(typeof failedStage.httpStatus === "number"
+            ? { httpStatus: failedStage.httpStatus }
+            : {})
+        }
+      });
+    }
   }
 
   for (const limitation of input.audit.limitations) {
@@ -192,6 +326,52 @@ const createDiagnostics = (input: {
       severity: "WARNING",
       stage: "NORMALIZATION",
       message: "The discovery result is partial because one or more bounded source requests were incomplete.",
+      retryable: false,
+      safeContext: {}
+    });
+  }
+
+  if (
+    input.scanResult.status === "PARTIALLY_COMPLETED" &&
+    input.catalog.components.length > 0
+  ) {
+    diagnostics.push({
+      code: "FIGMA_CATALOG_PARTIAL_SUCCESS",
+      severity: "WARNING",
+      stage: "NORMALIZATION",
+      message:
+        "Wyndrom found reusable Design System components. Some optional style metadata could not be loaded.",
+      retryable: false,
+      safeContext: {
+        components: input.catalog.components.length,
+        componentSets: input.catalog.componentSets.length
+      }
+    });
+  }
+
+  if (
+    input.catalog.components.length > 0 &&
+    input.libraryStatus !== "NO_REUSABLE_COMPONENTS" &&
+    input.libraryStatus !== "LOCAL_ONLY"
+  ) {
+    diagnostics.push({
+      code: "FIGMA_CATALOG_REQUIRED_DATA_READY",
+      severity: "INFO",
+      stage: "COMPONENTS",
+      message:
+        "Required Design System component data is ready for matching.",
+      retryable: false,
+      safeContext: {}
+    });
+  }
+
+  if ((input.scanResult.failedStages ?? []).some((stage) => stage.optional)) {
+    diagnostics.push({
+      code: "FIGMA_CATALOG_OPTIONAL_DATA_UNAVAILABLE",
+      severity: "WARNING",
+      stage: "NORMALIZATION",
+      message:
+        "Some optional Design System metadata is unavailable, but required component data remains usable.",
       retryable: false,
       safeContext: {}
     });

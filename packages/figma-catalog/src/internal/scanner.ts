@@ -47,6 +47,53 @@ const supportedModes = new Set<FigmaCatalogScanRequest["scanMode"]>([
   "INCREMENTAL"
 ]);
 
+const normalizeEndpointCategory = (
+  category: unknown
+):
+  | "AUTHENTICATION"
+  | "AUTHORIZATION"
+  | "BAD_REQUEST"
+  | "NOT_FOUND"
+  | "RATE_LIMIT"
+  | "REMOTE_SERVICE"
+  | "NETWORK"
+  | "PARSE"
+  | "UNKNOWN"
+  | undefined => {
+  switch (category) {
+    case "AUTHENTICATION":
+    case "AUTHORIZATION":
+    case "BAD_REQUEST":
+    case "NOT_FOUND":
+    case "RATE_LIMIT":
+    case "REMOTE_SERVICE":
+    case "NETWORK":
+    case "PARSE":
+    case "UNKNOWN":
+      return category;
+    case "figma_authentication":
+      return "AUTHENTICATION";
+    case "figma_authorization":
+      return "AUTHORIZATION";
+    case "figma_bad_request":
+      return "BAD_REQUEST";
+    case "figma_not_found":
+    case "figma_source_access":
+      return "NOT_FOUND";
+    case "figma_rate_limit":
+      return "RATE_LIMIT";
+    case "figma_remote_service":
+      return "REMOTE_SERVICE";
+    case "figma_timeout":
+    case "figma_network":
+      return "NETWORK";
+    case "figma_invalid_json":
+      return "PARSE";
+    default:
+      return undefined;
+  }
+};
+
 const normalizeValue = (value: string): string =>
   value.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -802,9 +849,23 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
           {
             stage: "load-source",
             retryable: sourceBundleResult.error.retryable,
-            message: sourceBundleResult.error.message
+            message: sourceBundleResult.error.message,
+            ...(sourceBundleResult.error.code
+              ? { code: sourceBundleResult.error.code }
+              : {}),
+            ...(normalizeEndpointCategory(sourceBundleResult.error.details?.category)
+              ? {
+                  category: normalizeEndpointCategory(
+                    sourceBundleResult.error.details?.category
+                  )
+                }
+              : {}),
+            ...(typeof sourceBundleResult.error.details?.httpStatus === "number"
+              ? { httpStatus: sourceBundleResult.error.details.httpStatus }
+              : {})
           }
         ],
+        endpointResults: [],
         startedAt,
         completedAt: new Date().toISOString()
       });
@@ -835,6 +896,7 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
         status: "COMPLETED",
         fromCache: true,
         failedStages: [],
+        endpointResults: [],
         startedAt,
         completedAt: new Date().toISOString()
       });
@@ -870,6 +932,7 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
             : "COMPLETED",
         fromCache: false,
         failedStages: sourceBundleResult.value.partialFailures ?? [],
+        endpointResults: sourceBundleResult.value.endpointResults ?? [],
         startedAt,
         completedAt: new Date().toISOString()
       });
@@ -894,6 +957,7 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
             message: "Figma catalog normalization failed."
           }
         ],
+        endpointResults: sourceBundleResult.value.endpointResults ?? [],
         startedAt,
         completedAt: new Date().toISOString()
       });

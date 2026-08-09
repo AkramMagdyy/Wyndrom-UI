@@ -34,6 +34,21 @@ describe("design system explorer", () => {
     expect(snapshot.designSystem?.source.fileName).toContain("Design System");
   });
 
+  it("keeps match readiness usable when optional styles metadata is unavailable", async () => {
+    const snapshot = await getFixtureSnapshot();
+
+    expect(snapshot.designSystemMatchReadiness).toBeDefined();
+    expect(snapshot.designSystemMatchReadiness?.eligibleComponents).toBeGreaterThan(0);
+    expect(snapshot.designSystemMatchReadiness?.message).toContain(
+      "Some optional Design System style metadata could not be loaded."
+    );
+    expect(
+      snapshot.designSystemMatchReadiness?.warnings.some(
+        (item) => item.code === "FIGMA_CATALOG_OPTIONAL_DATA_UNAVAILABLE"
+      )
+    ).toBe(true);
+  });
+
   it("filters discovered components by published variant-backed text properties", async () => {
     const snapshot = await getFixtureSnapshot();
     const filtered = filterDesignSystemComponents(

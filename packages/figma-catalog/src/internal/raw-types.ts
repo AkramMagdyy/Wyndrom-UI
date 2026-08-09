@@ -115,6 +115,44 @@ export interface RawFigmaStageFailure {
   stage: string;
   retryable: boolean;
   message: string;
+  endpoint?: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "STYLES" | "VARIABLES";
+  code?: string;
+  category?:
+    | "AUTHENTICATION"
+    | "AUTHORIZATION"
+    | "BAD_REQUEST"
+    | "NOT_FOUND"
+    | "RATE_LIMIT"
+    | "REMOTE_SERVICE"
+    | "NETWORK"
+    | "PARSE"
+    | "UNKNOWN";
+  httpStatus?: number;
+  optional?: boolean;
+}
+
+export interface RawFigmaEndpointError {
+  code: string;
+  category:
+    | "AUTHENTICATION"
+    | "AUTHORIZATION"
+    | "BAD_REQUEST"
+    | "NOT_FOUND"
+    | "RATE_LIMIT"
+    | "REMOTE_SERVICE"
+    | "NETWORK"
+    | "PARSE"
+    | "UNKNOWN";
+  message: string;
+  retryable: boolean;
+}
+
+export interface RawFigmaEndpointResult<T> {
+  endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "STYLES" | "VARIABLES";
+  status: "SUCCESS" | "WARNING" | "FAILED";
+  httpStatus?: number;
+  data?: T;
+  error?: RawFigmaEndpointError;
 }
 
 export interface RawFigmaSourceBundle {
@@ -128,4 +166,5 @@ export interface RawFigmaSourceBundle {
   variables: RawFigmaVariable[];
   styles: RawFigmaStyle[];
   partialFailures?: RawFigmaStageFailure[];
+  endpointResults?: Array<RawFigmaEndpointResult<unknown>>;
 }

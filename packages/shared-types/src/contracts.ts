@@ -2224,7 +2224,50 @@ export const FigmaCatalogScanRequestSchema = z.object({
 export const FigmaCatalogStageFailureSchema = z.object({
   stage: z.string().min(1),
   retryable: z.boolean(),
-  message: z.string().min(1)
+  message: z.string().min(1),
+  endpoint: z
+    .enum(["FILE", "COMPONENTS", "COMPONENT_SETS", "STYLES", "VARIABLES"])
+    .optional(),
+  code: z.string().min(1).optional(),
+  category: z
+    .enum([
+      "AUTHENTICATION",
+      "AUTHORIZATION",
+      "BAD_REQUEST",
+      "NOT_FOUND",
+      "RATE_LIMIT",
+      "REMOTE_SERVICE",
+      "NETWORK",
+      "PARSE",
+      "UNKNOWN"
+    ])
+    .optional(),
+  httpStatus: z.number().int().positive().optional(),
+  optional: z.boolean().optional()
+});
+
+export const FigmaCatalogEndpointErrorSchema = z.object({
+  code: z.string().min(1),
+  category: z.enum([
+    "AUTHENTICATION",
+    "AUTHORIZATION",
+    "BAD_REQUEST",
+    "NOT_FOUND",
+    "RATE_LIMIT",
+    "REMOTE_SERVICE",
+    "NETWORK",
+    "PARSE",
+    "UNKNOWN"
+  ]),
+  message: z.string().min(1),
+  retryable: z.boolean()
+});
+
+export const FigmaCatalogEndpointResultSchema = z.object({
+  endpoint: z.enum(["FILE", "COMPONENTS", "COMPONENT_SETS", "STYLES", "VARIABLES"]),
+  status: z.enum(["SUCCESS", "WARNING", "FAILED"]),
+  httpStatus: z.number().int().positive().optional(),
+  error: FigmaCatalogEndpointErrorSchema.optional()
 });
 
 export const FigmaCatalogAuditSummarySchema = z.object({
@@ -2255,6 +2298,7 @@ export const FigmaCatalogScanResultSchema = z.object({
   status: FigmaScanStatusSchema,
   fromCache: z.boolean().default(false),
   failedStages: z.array(FigmaCatalogStageFailureSchema).default([]),
+  endpointResults: z.array(FigmaCatalogEndpointResultSchema).default([]),
   startedAt: z.string().datetime(),
   completedAt: z.string().datetime().optional()
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildDesignSystemDiscoveryArtifact,
   FixtureFigmaApiClient,
   FigmaCatalogScannerService,
   createFixtureFigmaSourceBundle,
@@ -231,10 +232,126 @@ describe("FigmaCatalogScannerService", () => {
       {
         stage: "load-source",
         retryable: true,
-        message: "Figma request timed out."
+        message: "Figma request timed out.",
+        code: "FIGMA_CATALOG_ERROR",
+        category: "NETWORK"
       }
     ]);
     expect(savedResult?.completedAt).toBeDefined();
+  });
+
+  it("keeps scans partially completed when optional styles metadata fails", async () => {
+    const partialClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        const fixture = createFixtureFigmaSourceBundle();
+        return {
+          ok: true,
+          value: {
+            ...fixture,
+            styles: [],
+            partialFailures: [
+              {
+                stage: "styles",
+                retryable: false,
+                message: "Figma request was rejected as a bad request.",
+                endpoint: "STYLES",
+                code: "FIGMA_BAD_REQUEST",
+                category: "BAD_REQUEST",
+                httpStatus: 400,
+                optional: true
+              }
+            ],
+            endpointResults: [
+              {
+                endpoint: "FILE",
+                status: "SUCCESS",
+                httpStatus: 200
+              },
+              {
+                endpoint: "COMPONENTS",
+                status: "SUCCESS",
+                httpStatus: 200
+              },
+              {
+                endpoint: "COMPONENT_SETS",
+                status: "SUCCESS",
+                httpStatus: 200
+              },
+              {
+                endpoint: "STYLES",
+                status: "WARNING",
+                httpStatus: 400,
+                error: {
+                  code: "FIGMA_BAD_REQUEST",
+                  category: "BAD_REQUEST",
+                  message: "Figma request was rejected as a bad request.",
+                  retryable: false
+                }
+              }
+            ]
+          }
+        };
+      }
+    };
+    const repositories = {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: new InMemoryFigmaCatalogScanRepository(),
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    };
+    const scanner = new FigmaCatalogScannerService(partialClient, repositories);
+
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      id: "scan_stylespartial"
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.scanResult.status).toBe("PARTIALLY_COMPLETED");
+    expect(result.value.catalog.components.length).toBeGreaterThan(0);
+    expect(result.value.scanResult.endpointResults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          endpoint: "COMPONENTS",
+          status: "SUCCESS"
+        }),
+        expect.objectContaining({
+          endpoint: "COMPONENT_SETS",
+          status: "SUCCESS"
+        }),
+        expect.objectContaining({
+          endpoint: "STYLES",
+          status: "WARNING"
+        })
+      ])
+    );
+
+    const discovery = buildDesignSystemDiscoveryArtifact({
+      runId: "analysis_fixture",
+      catalog: result.value.catalog,
+      audit: result.value.audit,
+      scanResult: result.value.scanResult
+    });
+
+    expect(
+      discovery.diagnostics.some(
+        (item) =>
+          item.code === "FIGMA_CATALOG_PARTIAL_SUCCESS" &&
+          item.message ===
+            "Wyndrom found reusable Design System components. Some optional style metadata could not be loaded."
+      )
+    ).toBe(true);
+    expect(
+      discovery.diagnostics.some((item) => item.code === "FIGMA_CATALOG_REQUIRED_DATA_READY")
+    ).toBe(true);
+    expect(
+      discovery.diagnostics.some((item) => item.code === "FIGMA_STYLES_LOAD_FAILED")
+    ).toBe(true);
   });
 });
 

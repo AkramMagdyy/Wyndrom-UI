@@ -10,7 +10,42 @@ export const createFixtureFigmaSourceBundle = (): RawFigmaSourceBundle => ({
     {
       stage: "remote-library-enrichment",
       retryable: true,
-      message: "Remote library metadata unavailable for one nested instance."
+      message: "Remote library metadata unavailable for one nested instance.",
+      category: "UNKNOWN",
+      optional: true
+    }
+  ],
+  endpointResults: [
+    {
+      endpoint: "FILE",
+      status: "SUCCESS",
+      httpStatus: 200
+    },
+    {
+      endpoint: "COMPONENTS",
+      status: "SUCCESS",
+      httpStatus: 200
+    },
+    {
+      endpoint: "COMPONENT_SETS",
+      status: "SUCCESS",
+      httpStatus: 200
+    },
+    {
+      endpoint: "STYLES",
+      status: "SUCCESS",
+      httpStatus: 200
+    },
+    {
+      endpoint: "VARIABLES",
+      status: "WARNING",
+      httpStatus: 429,
+      error: {
+        code: "FIGMA_RATE_LIMITED",
+        category: "RATE_LIMIT",
+        message: "Figma rate limit exceeded.",
+        retryable: true
+      }
     }
   ],
   document: {

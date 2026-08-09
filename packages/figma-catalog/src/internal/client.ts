@@ -7,7 +7,12 @@ import {
 } from "@wyndrom/shared-types";
 
 import { createFixtureFigmaSourceBundle } from "./fixture-data.js";
-import type { RawFigmaNode, RawFigmaSourceBundle, RawFigmaStyle } from "./raw-types.js";
+import type {
+  RawFigmaEndpointResult,
+  RawFigmaNode,
+  RawFigmaSourceBundle,
+  RawFigmaStyle
+} from "./raw-types.js";
 
 export interface FigmaApiClient {
   getSourceBundle(fileKey: string): Promise<Result<RawFigmaSourceBundle, DomainError>>;
@@ -68,6 +73,29 @@ interface RawFigmaScopedFileResponse {
 
 interface RawFigmaNodesResponse {
   nodes?: Record<string, { document?: RawFigmaNode }>;
+}
+
+interface RawFigmaComponentIndexResponse {
+  meta?: {
+    components?: Record<string, RawFigmaComponentSummary>;
+  };
+  components?: Record<string, RawFigmaComponentSummary>;
+}
+
+interface RawFigmaComponentSetIndexResponse {
+  meta?: {
+    component_sets?: Record<string, RawFigmaComponentSetSummary>;
+    componentSets?: Record<string, RawFigmaComponentSetSummary>;
+  };
+  component_sets?: Record<string, RawFigmaComponentSetSummary>;
+  componentSets?: Record<string, RawFigmaComponentSetSummary>;
+}
+
+interface RawFigmaStyleIndexResponse {
+  meta?: {
+    styles?: RawFigmaScopedFileResponse["styles"];
+  };
+  styles?: RawFigmaScopedFileResponse["styles"];
 }
 
 type FigmaPageReference = {
@@ -165,6 +193,84 @@ const createPageReference = (
   ...(entry?.containing_frame?.pageName
     ? { pageName: entry.containing_frame.pageName }
     : {})
+});
+
+const normalizeComponentIndex = (
+  data: RawFigmaComponentIndexResponse
+): Record<string, RawFigmaComponentSummary> => data.meta?.components ?? data.components ?? {};
+
+const normalizeComponentSetIndex = (
+  data: RawFigmaComponentSetIndexResponse
+): Record<string, RawFigmaComponentSetSummary> =>
+  data.meta?.component_sets ??
+  data.meta?.componentSets ??
+  data.component_sets ??
+  data.componentSets ??
+  {};
+
+const normalizeStyleIndex = (
+  data: RawFigmaStyleIndexResponse
+): RawFigmaScopedFileResponse["styles"] => data.meta?.styles ?? data.styles ?? {};
+
+const toEndpointCategory = (
+  category: string | undefined
+): NonNullable<RawFigmaEndpointResult<unknown>["error"]>["category"] => {
+  switch (category) {
+    case "figma_authentication":
+      return "AUTHENTICATION";
+    case "figma_authorization":
+      return "AUTHORIZATION";
+    case "figma_bad_request":
+      return "BAD_REQUEST";
+    case "figma_not_found":
+    case "figma_source_access":
+      return "NOT_FOUND";
+    case "figma_rate_limit":
+      return "RATE_LIMIT";
+    case "figma_remote_service":
+      return "REMOTE_SERVICE";
+    case "figma_timeout":
+    case "figma_network":
+      return "NETWORK";
+    case "figma_invalid_json":
+      return "PARSE";
+    default:
+      return "UNKNOWN";
+  }
+};
+
+const toEndpointFailure = (
+  endpoint: RawFigmaEndpointResult<unknown>["endpoint"],
+  error: DomainError
+): RawFigmaEndpointResult<never> => ({
+  endpoint,
+  status: "FAILED",
+  ...(typeof error.details?.httpStatus === "number"
+    ? { httpStatus: error.details.httpStatus }
+    : {}),
+  error: {
+    code: error.code,
+    category: toEndpointCategory(
+      typeof error.details?.category === "string" ? error.details.category : undefined
+    ),
+    message: error.message,
+    retryable: error.retryable
+  }
+});
+
+const toStageFailure = (
+  result: RawFigmaEndpointResult<unknown>,
+  stage: string,
+  optional: boolean
+): NonNullable<RawFigmaSourceBundle["partialFailures"]>[number] => ({
+  stage,
+  retryable: result.error?.retryable ?? false,
+  message: result.error?.message ?? "Figma endpoint failed.",
+  endpoint: result.endpoint,
+  ...(result.error?.code ? { code: result.error.code } : {}),
+  ...(result.error?.category ? { category: result.error.category } : {}),
+  ...(typeof result.httpStatus === "number" ? { httpStatus: result.httpStatus } : {}),
+  optional
 });
 
 const buildScopedDocument = (
@@ -281,6 +387,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}?depth=${DEFAULT_SCOPED_FILE_DEPTH}`,
       headers.value,
       {
+        endpoint: "FILE",
         category: "figma_source_access"
       }
     );
@@ -289,8 +396,46 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       return fileResult;
     }
 
-    const componentSummaries = fileResult.value.data.components ?? {};
-    const componentSetSummaries = fileResult.value.data.componentSets ?? {};
+    const componentsResult = await this.fetchJsonWithRetry<RawFigmaComponentIndexResponse>(
+      `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/components`,
+      headers.value,
+      {
+        endpoint: "COMPONENTS",
+        category: "figma_components"
+      }
+    );
+
+    if (!componentsResult.ok) {
+      return componentsResult;
+    }
+
+    const componentSetsResult = await this.fetchJsonWithRetry<RawFigmaComponentSetIndexResponse>(
+      `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/component_sets`,
+      headers.value,
+      {
+        endpoint: "COMPONENT_SETS",
+        category: "figma_component_sets"
+      }
+    );
+
+    if (!componentSetsResult.ok) {
+      return componentSetsResult;
+    }
+
+    const stylesResult = await this.fetchJsonWithRetry<RawFigmaStyleIndexResponse>(
+      `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/styles`,
+      headers.value,
+      {
+        endpoint: "STYLES",
+        optionalStage: true,
+        category: "figma_styles"
+      }
+    );
+
+    const componentSummaries = normalizeComponentIndex(componentsResult.value.data);
+    const componentSetSummaries = normalizeComponentSetIndex(
+      componentSetsResult.value.data
+    );
     const componentSetNodeIds = new Set(
       Object.values(componentSetSummaries)
         .map((item) => item.node_id)
@@ -347,24 +492,83 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/variables/local`,
       headers.value,
       {
+        endpoint: "VARIABLES",
         optionalStage: true,
         category: "figma_variables"
       }
     );
 
+    const endpointResults: Array<RawFigmaEndpointResult<unknown>> = [
+      {
+        endpoint: "FILE",
+        status: "SUCCESS",
+        httpStatus: fileResult.value.status
+      },
+      {
+        endpoint: "COMPONENTS",
+        status: "SUCCESS",
+        httpStatus: componentsResult.value.status
+      },
+      {
+        endpoint: "COMPONENT_SETS",
+        status: "SUCCESS",
+        httpStatus: componentSetsResult.value.status
+      }
+    ];
     const partialFailures = [];
     let variableCollections: RawFigmaSourceBundle["variableCollections"] = [];
     let variables: RawFigmaSourceBundle["variables"] = [];
+    let styles: RawFigmaSourceBundle["styles"] = [];
+
+    if (stylesResult.ok) {
+      styles = normalizeStyles(normalizeStyleIndex(stylesResult.value.data));
+      endpointResults.push({
+        endpoint: "STYLES",
+        status: "SUCCESS",
+        httpStatus: stylesResult.value.status
+      });
+    } else {
+      const endpointFailure = toEndpointFailure("STYLES", stylesResult.error);
+      endpointResults.push({
+        ...endpointFailure,
+        status: "WARNING"
+      });
+      partialFailures.push(
+        toStageFailure(
+          {
+            ...endpointFailure,
+            status: "WARNING"
+          },
+          "styles",
+          true
+        )
+      );
+    }
 
     if (variablesResult.ok) {
       variableCollections = variablesResult.value.data.meta?.variableCollections ?? [];
       variables = variablesResult.value.data.meta?.variables ?? [];
-    } else {
-      partialFailures.push({
-        stage: "variables",
-        retryable: variablesResult.error.retryable,
-        message: variablesResult.error.message
+      endpointResults.push({
+        endpoint: "VARIABLES",
+        status: "SUCCESS",
+        httpStatus: variablesResult.value.status
       });
+    } else {
+      const endpointFailure = toEndpointFailure("VARIABLES", variablesResult.error);
+      endpointResults.push({
+        ...endpointFailure,
+        status: "WARNING"
+      });
+      partialFailures.push(
+        toStageFailure(
+          {
+            ...endpointFailure,
+            status: "WARNING"
+          },
+          "variables",
+          true
+        )
+      );
     }
 
     return ok({
@@ -380,8 +584,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       ),
       variableCollections,
       variables,
-      styles: normalizeStyles(fileResult.value.data.styles),
-      partialFailures
+      styles,
+      partialFailures,
+      endpointResults
     });
   }
 
@@ -403,6 +608,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}?depth=1`,
       headers.value,
       {
+        endpoint: "FILE",
         category: "figma_source_access"
       }
     );
@@ -463,6 +669,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         `${this.options.apiBaseUrl}/v1/files/${fileKey}/nodes?${params.toString()}`,
         headers,
         {
+          endpoint: "FILE",
           category: "figma_targeted_nodes"
         }
       );
@@ -496,6 +703,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     url: string,
     headers: Record<string, string>,
     options: {
+      endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "STYLES" | "VARIABLES";
       optionalStage?: boolean;
       category: string;
     }
@@ -540,16 +748,31 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           );
         }
 
+        if (response.status === 400) {
+          clearTimeout(timeout);
+          return err(
+            new FigmaDomainError({
+              code: "FIGMA_BAD_REQUEST",
+              message: "Figma request was rejected as a bad request.",
+              retryable: false,
+              details: {
+                httpStatus: response.status,
+                category: "figma_bad_request"
+              }
+            })
+          );
+        }
+
         if (response.status === 404) {
           clearTimeout(timeout);
           return err(
             new FigmaDomainError({
-              code: "FIGMA_DESIGN_SYSTEM_FILE_NOT_FOUND",
-              message: "The configured Figma Design System file was not found.",
+              code: "FIGMA_RESOURCE_NOT_FOUND",
+              message: "The configured Figma resource was not found.",
               retryable: false,
               details: {
                 httpStatus: response.status,
-                category: "figma_source_access"
+                category: "figma_not_found"
               }
             })
           );
@@ -564,7 +787,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
           return err(
             new FigmaDomainError({
-              code: "FIGMA_CATALOG_ERROR",
+              code: "FIGMA_RATE_LIMITED",
               message: "Figma rate limit exceeded.",
               retryable: true,
               details: {
@@ -584,12 +807,12 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
           return err(
             new FigmaDomainError({
-              code: "FIGMA_CATALOG_ERROR",
-              message: `Figma request failed with status ${response.status}.`,
+              code: "FIGMA_REMOTE_SERVICE_FAILED",
+              message: "Figma remote service failed.",
               retryable: true,
               details: {
                 httpStatus: response.status,
-                category: options.category
+                category: "figma_remote_service"
               }
             })
           );
@@ -660,7 +883,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
                 : "Figma request failed.",
             retryable: true,
             details: {
-              category: isAbortError ? "figma_timeout" : options.category
+              category: isAbortError ? "figma_timeout" : "figma_network"
             }
           })
         );

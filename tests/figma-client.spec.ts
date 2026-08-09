@@ -99,6 +99,26 @@ const createScopedFileResponse = (options?: {
   }
 });
 
+const createComponentsResponse = (options?: {
+  extraStandaloneComponentIds?: string[];
+}) => ({
+  meta: {
+    components: createScopedFileResponse(options).components
+  }
+});
+
+const createComponentSetsResponse = () => ({
+  meta: {
+    component_sets: createScopedFileResponse().componentSets
+  }
+});
+
+const createStylesResponse = () => ({
+  meta: {
+    styles: createScopedFileResponse().styles
+  }
+});
+
 const createNodesResponse = (ids: string[]) => ({
   nodes: Object.fromEntries(
     ids.map((id) => [
@@ -224,6 +244,18 @@ describe("HttpFigmaApiClient", () => {
 
   it("uses a bounded main file depth and targeted node requests by default", async () => {
     const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
       if (url.includes("/nodes?")) {
         return createJsonResponse(200, createNodesResponse(["2:1", "2:20"]));
       }
@@ -266,11 +298,26 @@ describe("HttpFigmaApiClient", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A1%2C2%3A20",
+      "https://api.figma.com/v1/files/AbC123xyz/components",
       expect.any(Object)
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
+      "https://api.figma.com/v1/files/AbC123xyz/component_sets",
+      expect.any(Object)
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "https://api.figma.com/v1/files/AbC123xyz/styles",
+      expect.any(Object)
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A1%2C2%3A20",
+      expect.any(Object)
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
       "https://api.figma.com/v1/files/AbC123xyz/variables/local",
       expect.any(Object)
     );
@@ -287,6 +334,20 @@ describe("HttpFigmaApiClient", () => {
       extraStandaloneComponentIds: ["2:21", "2:22", "2:23"]
     });
     const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse({
+          extraStandaloneComponentIds: ["2:21", "2:22", "2:23"]
+        }));
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
       if (url.includes("/nodes?ids=2%3A1%2C2%3A20")) {
         return createJsonResponse(200, createNodesResponse(["2:1", "2:20"]));
       }
@@ -323,10 +384,10 @@ describe("HttpFigmaApiClient", () => {
     const result = await client.getSourceBundle("AbC123xyz");
 
     expect(result.ok).toBe(true);
-    expect(fetchMock.mock.calls[1]?.[0]).toContain("/nodes?ids=2%3A1%2C2%3A20");
-    expect(fetchMock.mock.calls[2]?.[0]).toContain("/nodes?ids=2%3A21%2C2%3A22");
-    expect(fetchMock.mock.calls[3]?.[0]).toContain("/nodes?ids=2%3A23");
-    expect(fetchMock.mock.calls[4]?.[0]).toContain("/variables/local");
+    expect(fetchMock.mock.calls[4]?.[0]).toContain("/nodes?ids=2%3A1%2C2%3A20");
+    expect(fetchMock.mock.calls[5]?.[0]).toContain("/nodes?ids=2%3A21%2C2%3A22");
+    expect(fetchMock.mock.calls[6]?.[0]).toContain("/nodes?ids=2%3A23");
+    expect(fetchMock.mock.calls[7]?.[0]).toContain("/variables/local");
   });
 
   it("keeps the timeout active during body consumption", async () => {
@@ -457,6 +518,9 @@ describe("HttpFigmaApiClient", () => {
       .fn()
       .mockResolvedValueOnce(createJsonResponse(429, { retry: true }))
       .mockResolvedValueOnce(createJsonResponse(200, createScopedFileResponse()))
+      .mockResolvedValueOnce(createJsonResponse(200, createComponentsResponse()))
+      .mockResolvedValueOnce(createJsonResponse(200, createComponentSetsResponse()))
+      .mockResolvedValueOnce(createJsonResponse(200, createStylesResponse()))
       .mockResolvedValueOnce(createJsonResponse(200, createNodesResponse(["2:1", "2:20"])))
       .mockResolvedValueOnce(
         createJsonResponse(200, {
@@ -478,7 +542,7 @@ describe("HttpFigmaApiClient", () => {
     const result = await client.getSourceBundle("AbC123xyz");
 
     expect(result.ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
   });
 
   it("does not retry non-retryable failures", async () => {
@@ -500,6 +564,18 @@ describe("HttpFigmaApiClient", () => {
 
   it("keeps the variables request bounded and safe as a partial failure", async () => {
     const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
       if (url.endsWith("/variables/local")) {
         return createJsonResponse(429, { hidden: true });
       }
@@ -530,10 +606,226 @@ describe("HttpFigmaApiClient", () => {
       {
         stage: "variables",
         retryable: true,
-        message: "Figma rate limit exceeded."
+        message: "Figma rate limit exceeded.",
+        endpoint: "VARIABLES",
+        code: "FIGMA_RATE_LIMITED",
+        category: "RATE_LIMIT",
+        httpStatus: 429,
+        optional: true
       }
     ]);
   });
+
+  it("keeps required component data usable when styles fail with HTTP 400", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(400, { error: true });
+      }
+
+      if (url.includes("/nodes?")) {
+        return createJsonResponse(200, createNodesResponse(["2:1", "2:20"]));
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(200, {
+          meta: {
+            variableCollections: [],
+            variables: []
+          }
+        });
+      }
+
+      return createJsonResponse(200, createScopedFileResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.styles).toEqual([]);
+    expect(result.value.partialFailures).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stage: "styles",
+          endpoint: "STYLES",
+          code: "FIGMA_BAD_REQUEST",
+          category: "BAD_REQUEST",
+          httpStatus: 400,
+          optional: true,
+          message: "Figma request was rejected as a bad request."
+        })
+      ])
+    );
+    expect(result.value.endpointResults).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          endpoint: "COMPONENTS",
+          status: "SUCCESS",
+          httpStatus: 200
+        }),
+        expect.objectContaining({
+          endpoint: "COMPONENT_SETS",
+          status: "SUCCESS",
+          httpStatus: 200
+        }),
+        expect.objectContaining({
+          endpoint: "STYLES",
+          status: "WARNING",
+          httpStatus: 400,
+          error: expect.objectContaining({
+            code: "FIGMA_BAD_REQUEST",
+            category: "BAD_REQUEST",
+            retryable: false
+          })
+        })
+      ])
+    );
+    expect(JSON.stringify(result.value)).not.toContain("top-secret-token");
+  });
+
+  it.each([
+    [403, "FIGMA_AUTHORIZATION_FAILED", "AUTHORIZATION", false],
+    [429, "FIGMA_RATE_LIMITED", "RATE_LIMIT", true]
+  ])(
+    "keeps component matching data usable when styles fail with HTTP %i",
+    async (status, code, category, retryable) => {
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith("/components")) {
+          return createJsonResponse(200, createComponentsResponse());
+        }
+
+        if (url.endsWith("/component_sets")) {
+          return createJsonResponse(200, createComponentSetsResponse());
+        }
+
+        if (url.endsWith("/styles")) {
+          return createJsonResponse(status, { hidden: true });
+        }
+
+        if (url.includes("/nodes?")) {
+          return createJsonResponse(200, createNodesResponse(["2:1", "2:20"]));
+        }
+
+        if (url.endsWith("/variables/local")) {
+          return createJsonResponse(200, {
+            meta: {
+              variableCollections: [],
+              variables: []
+            }
+          });
+        }
+
+        return createJsonResponse(200, createScopedFileResponse());
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new HttpFigmaApiClient({
+        apiBaseUrl: "https://api.figma.com",
+        accessToken: "top-secret-token",
+        requestTimeoutMs: 1000,
+        maxRetries: 0
+      });
+
+      const result = await client.getSourceBundle("AbC123xyz");
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) {
+        return;
+      }
+
+      expect(result.value.partialFailures).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            stage: "styles",
+            endpoint: "STYLES",
+            code,
+            category,
+            httpStatus: status,
+            optional: true,
+            retryable
+          })
+        ])
+      );
+      expect(result.value.endpointResults).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            endpoint: "STYLES",
+            status: "WARNING",
+            httpStatus: status,
+            error: expect.objectContaining({
+              code,
+              category,
+              retryable
+            })
+          })
+        ])
+      );
+    }
+  );
+
+  it.each([
+    [401, "FIGMA_AUTHENTICATION_FAILED", "AUTHENTICATION", false],
+    [403, "FIGMA_AUTHORIZATION_FAILED", "AUTHORIZATION", false],
+    [404, "FIGMA_RESOURCE_NOT_FOUND", "NOT_FOUND", false],
+    [429, "FIGMA_RATE_LIMITED", "RATE_LIMIT", true]
+  ])(
+    "classifies component endpoint failures safely for HTTP %i",
+    async (status, code, category, retryable) => {
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith("/components")) {
+          return createJsonResponse(status, { hidden: true });
+        }
+
+        return createJsonResponse(200, createScopedFileResponse());
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const client = new HttpFigmaApiClient({
+        apiBaseUrl: "https://api.figma.com",
+        accessToken: "top-secret-token",
+        requestTimeoutMs: 1000,
+        maxRetries: 0
+      });
+
+      const result = await client.getSourceBundle("AbC123xyz");
+
+      expect(result.ok).toBe(false);
+      if (result.ok) {
+        return;
+      }
+
+      expect(result.error.code).toBe(code);
+      expect(result.error.retryable).toBe(retryable);
+      expect(result.error.details).toMatchObject({
+        httpStatus: status
+      });
+      expect(JSON.stringify(result.error.toJSON())).not.toContain("top-secret-token");
+      expect(JSON.stringify(result.error.toJSON())).not.toContain("X-Figma-Token");
+      if (status === 401 || status === 403) {
+        expect(result.error.message).toContain("Figma");
+      }
+      expect(category).toBeTruthy();
+    }
+  );
 
   it("rejects malformed file keys before making a request", async () => {
     const fetchMock = vi.fn();
