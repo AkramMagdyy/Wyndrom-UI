@@ -775,7 +775,8 @@ export default function AgentWorkspace(props: {
 
       const result = await manager.startRealGenerationJob({
         timeoutMs: REAL_RUN_TIMEOUT_MS,
-        runtimeOverrides
+        runtimeOverrides,
+        analysisRunId: snapshot?.runId ?? null
       });
 
       if (result.ok) {

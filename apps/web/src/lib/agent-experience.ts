@@ -324,7 +324,10 @@ const createSummaryChips = (input: {
     chips.push(`Figma job: ${humanize(input.generationJob.status)}`);
   }
 
-  if (input.preflight?.checks.some((check) => check.name === "Generation job storage")) {
+  if (
+    input.generationJob &&
+    input.preflight?.checks.some((check) => check.name === "Generation job storage")
+  ) {
     const storageCheck = input.preflight.checks.find(
       (check) => check.name === "Generation job storage"
     );
@@ -434,6 +437,31 @@ export const createAgentExperienceViewModel = (input: {
       summaryChips,
       warnings,
       blockers,
+      reviewItems,
+      selectedReviewItem,
+      milestones,
+      ...(screenshot?.dataUrl ? { screenshotDataUrl: screenshot.dataUrl } : {}),
+      ...(screenshot?.message ? { screenshotMessage: screenshot.message } : {}),
+      developerDetailsHref
+    };
+  }
+
+  if (input.error && input.snapshot && input.snapshot.status !== "FAILED") {
+    return {
+      state: "ACTION_REQUIRED",
+      title: "Wyndrom could not start the Figma connection",
+      description:
+        input.error.message ??
+        "The completed analysis is still available, but the Figma connection could not be prepared.",
+      statusPill: "Connection failed",
+      primaryActionLabel: "Retry connection",
+      secondaryActionLabel: "Developer details",
+      productionUrlLabel,
+      destinationLabel,
+      currentActivity,
+      summaryChips,
+      warnings,
+      blockers: [input.error.message],
       reviewItems,
       selectedReviewItem,
       milestones,

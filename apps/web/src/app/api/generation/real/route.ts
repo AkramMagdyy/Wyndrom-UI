@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 
 import {
   createRealGenerationSessionSnapshot,
+  getGenerationConnectionReadinessReport,
   prepareRealModeExecution,
   type RealAnalysisInput
 } from "../../../../lib/analysis-dashboard";
-import { getGenerationStorageHealth } from "../../../../lib/figma-generation-jobs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -48,6 +48,10 @@ const resolveOverridesFromRequest = (
 };
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const body = (await request.json().catch(() => ({}))) as {
+    dryRun?: boolean;
+    analysisRunId?: string;
+  };
   const preparation = await prepareRealModeExecution(
     resolveOverridesFromRequest(request)
   );
@@ -64,40 +68,35 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   try {
     const origin = new URL(request.url).origin;
-    const storageHealth = await getGenerationStorageHealth();
-    const localLikeEnvironment =
-      storageHealth.environment === "LOCAL" || storageHealth.environment === "TEST";
-    if (
-      !storageHealth.readable ||
-      !storageHealth.writable ||
-      (!storageHealth.durable && !localLikeEnvironment)
-    ) {
+    const readiness = await getGenerationConnectionReadinessReport({
+      realInput: preparation.input,
+      ...(body.analysisRunId ? { analysisRunId: body.analysisRunId } : {})
+    });
+
+    if (!readiness.ready) {
       return NextResponse.json(
         {
-          error: "FIGMA_GENERATION_JOB_STORAGE_UNAVAILABLE"
+          error: "Wyndrom could not prepare the Figma generation session.",
+          checks: readiness.checks
         },
-        { status: 503 }
+        { status: 412 }
       );
     }
-
-    const body = (await request.json().catch(() => ({}))) as {
-      dryRun?: boolean;
-    };
     const session = await createRealGenerationSessionSnapshot(
       preparation.input,
       {
         ...(typeof body.dryRun === "boolean"
           ? { dryRun: body.dryRun }
           : {}),
-        bridgeOrigin: origin
+        bridgeOrigin: origin,
+        ...(body.analysisRunId ? { analysisRunId: body.analysisRunId } : {})
       }
     );
     return NextResponse.json(session);
   } catch {
     return NextResponse.json(
       {
-        error:
-          "Real Figma generation failed before a safe dashboard snapshot could be returned."
+        error: "Wyndrom could not start the Figma connection."
       },
       { status: 500 }
     );

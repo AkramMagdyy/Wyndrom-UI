@@ -75,9 +75,9 @@ describe("web preflight Figma access", () => {
 
     expect(check.name).toBe("Figma source access");
     expect(check.status).toBe("fail");
-    expect(check.detail).toContain("The configured Figma file was not found.");
+    expect(check.detail).toContain("The configured Figma resource was not found.");
     expect(check.detail).toContain("HTTP 404");
-    expect(check.detail).toContain("category: figma_source_access");
+    expect(check.detail).toContain("category: figma_not_found");
     expect(check.detail).toContain("retryable: no");
     expect(check.detail).not.toContain("top-secret-token");
   });
@@ -200,7 +200,7 @@ describe("web preflight Figma access", () => {
     expect(report.resolvedInput.figmaFileKey).toBe("RuntimeFileKey123");
   });
 
-  it("fails real-mode readiness in preview when durable generation storage is unavailable", async () => {
+  it("keeps analysis preflight ready in preview when durable generation storage is unavailable", async () => {
     process.env.NODE_ENV = "production";
     process.env.VERCEL_ENV = "preview";
     process.env.WYNDROM_TEST_PROJECT_ID = "project_preview";
@@ -231,12 +231,12 @@ describe("web preflight Figma access", () => {
 
     const report = await getRealModePreflightReport();
 
-    expect(report.ready).toBe(false);
+    expect(report.ready).toBe(true);
     expect(
       report.checks.find((check) => check.name === "Generation job storage")
     ).toEqual({
       name: "Generation job storage",
-      status: "fail",
+      status: "warning",
       detail: "Figma generation storage is not configured for this deployment."
     });
   });

@@ -188,6 +188,39 @@ describe("agent experience view model", () => {
     expect(viewModel.pairingCode).toBe("ABCD1234");
   });
 
+  it("keeps a completed analysis available when the Figma connection cannot start", () => {
+    const viewModel = createAgentExperienceViewModel({
+      mode: "real",
+      setupDraft: createDraft(),
+      snapshot: createSnapshot({
+        reviewQueueItems: [],
+        summary: {
+          capturedElements: 24,
+          classifiedElements: 21,
+          reviewItems: 0,
+          blockingIssues: 0,
+          exactMatchRate: 0.5,
+          structuralMatchRate: 0.25,
+          designSystemGapCount: 1,
+          durationMs: 4200
+        }
+      }),
+      preflight: null,
+      generationJob: null,
+      running: false,
+      elapsedMs: 0,
+      error: {
+        title: "Connection failed.",
+        message: "The completed analysis is still available, but the Figma connection could not be prepared."
+      }
+    });
+
+    expect(viewModel.state).toBe("ACTION_REQUIRED");
+    expect(viewModel.title).toBe("Wyndrom could not start the Figma connection");
+    expect(viewModel.primaryActionLabel).toBe("Retry connection");
+    expect(viewModel.description).toContain("completed analysis is still available");
+  });
+
   it("switches to analyzing immediately when a real draft is running", () => {
     const viewModel = createAgentExperienceViewModel({
       mode: "real",

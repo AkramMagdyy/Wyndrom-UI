@@ -1802,13 +1802,15 @@ export class AnalysisRequestManager {
     timeoutMs: number;
     runtimeOverrides?: RealModeRuntimeOverrides | null;
     dryRun?: boolean;
+    analysisRunId?: string | null;
   }): Promise<RealGenerationSessionResult> {
     return this.executeSessionRequest({
       path: buildGenerationJobsPath(input.runtimeOverrides),
       method: "POST",
       timeoutMs: input.timeoutMs,
       body: JSON.stringify({
-        dryRun: Boolean(input.dryRun)
+        dryRun: Boolean(input.dryRun),
+        ...(input.analysisRunId ? { analysisRunId: input.analysisRunId } : {})
       })
     });
   }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../apps/web/src/lib/analysis-dashboard", () => ({
   getFixtureGenerationDashboardSnapshot: vi.fn(),
   createRealGenerationSessionSnapshot: vi.fn(),
+  getGenerationConnectionReadinessReport: vi.fn(),
   prepareRealModeExecution: vi.fn()
 }));
 
@@ -125,10 +126,13 @@ describe("generation routes", () => {
 
   it("creates a real generation job session when preflight is ready", async () => {
     const { POST } = await import("../apps/web/src/app/api/generation/real/route");
-    const { prepareRealModeExecution, createRealGenerationSessionSnapshot } =
+    const {
+      prepareRealModeExecution,
+      createRealGenerationSessionSnapshot,
+      getGenerationConnectionReadinessReport
+    } =
       await import("../apps/web/src/lib/analysis-dashboard");
-
-    vi.mocked(prepareRealModeExecution).mockResolvedValue({
+    const preparation = {
       input: {
         projectId: "project_real",
         productId: "product_real",
@@ -138,7 +142,7 @@ describe("generation routes", () => {
         destinationFileKey: "destination",
         viewportWidth: 1440,
         viewportHeight: 900,
-        captureWaitStrategy: "domcontentloaded",
+        captureWaitStrategy: "domcontentloaded" as const,
         captureTimeoutMs: 45000,
         captureFixedDelayMs: 2000
       },
@@ -154,12 +158,25 @@ describe("generation routes", () => {
           destinationFileKey: "destination",
           viewportWidth: 1440,
           viewportHeight: 900,
-          captureWaitStrategy: "domcontentloaded",
+          captureWaitStrategy: "domcontentloaded" as const,
           captureTimeoutMs: 45000,
           captureFixedDelayMs: 2000,
           authenticationReferenceConfigured: false
         }
       }
+    };
+
+    vi.mocked(prepareRealModeExecution).mockResolvedValue(preparation);
+
+    vi.mocked(getGenerationConnectionReadinessReport).mockResolvedValue({
+      ready: true,
+      checks: [
+        {
+          name: "Completed analysis session",
+          status: "pass",
+          detail: "The completed analysis session is available for Figma connection."
+        }
+      ]
     });
 
     vi.mocked(createRealGenerationSessionSnapshot).mockResolvedValue({
@@ -199,7 +216,9 @@ describe("generation routes", () => {
     const response = await POST(
       new Request("http://localhost/api/generation/real", {
         method: "POST",
-        body: JSON.stringify({})
+        body: JSON.stringify({
+          analysisRunId: "analysis_real"
+        })
       })
     );
     const body = await response.json();
@@ -207,5 +226,83 @@ describe("generation routes", () => {
     expect(response.status).toBe(200);
     expect(body.job.status).toBe("PENDING_PAIRING");
     expect(body.job.pairingCode).toBe("ABCD1234");
+    expect(getGenerationConnectionReadinessReport).toHaveBeenCalledWith({
+      realInput: preparation.input,
+      analysisRunId: "analysis_real"
+    });
+    expect(createRealGenerationSessionSnapshot).toHaveBeenCalledWith(
+      preparation.input,
+      expect.objectContaining({
+        bridgeOrigin: "http://localhost",
+        analysisRunId: "analysis_real"
+      })
+    );
+  });
+
+  it("returns a connection-specific readiness failure after analysis succeeds", async () => {
+    const { POST } = await import("../apps/web/src/app/api/generation/real/route");
+    const { prepareRealModeExecution, getGenerationConnectionReadinessReport } =
+      await import("../apps/web/src/lib/analysis-dashboard");
+
+    vi.mocked(prepareRealModeExecution).mockResolvedValue({
+      input: {
+        projectId: "project_real",
+        productId: "product_real",
+        productionUrl: "https://example.com",
+        figmaFileKey: "fixturefigma",
+        viewportWidth: 1440,
+        viewportHeight: 900,
+        captureWaitStrategy: "domcontentloaded",
+        captureTimeoutMs: 45000,
+        captureFixedDelayMs: 2000
+      },
+      preflight: {
+        ready: true,
+        checks: [],
+        resolvedInput: {
+          projectId: "project_real",
+          productId: "product_real",
+          productionUrl: "https://example.com",
+          figmaFileKey: "fixturefigma",
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          captureWaitStrategy: "domcontentloaded",
+          captureTimeoutMs: 45000,
+          captureFixedDelayMs: 2000,
+          authenticationReferenceConfigured: false
+        }
+      }
+    });
+
+    vi.mocked(getGenerationConnectionReadinessReport).mockResolvedValue({
+      ready: false,
+      checks: [
+        {
+          name: "Completed analysis session",
+          status: "fail",
+          detail: "The completed analysis session is not available in this server session yet."
+        }
+      ]
+    });
+
+    const response = await POST(
+      new Request("http://localhost/api/generation/real", {
+        method: "POST",
+        body: JSON.stringify({
+          analysisRunId: "analysis_real"
+        })
+      })
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(412);
+    expect(body.error).toBe("Wyndrom could not prepare the Figma generation session.");
+    expect(body.checks).toEqual([
+      {
+        name: "Completed analysis session",
+        status: "fail",
+        detail: "The completed analysis session is not available in this server session yet."
+      }
+    ]);
   });
 });

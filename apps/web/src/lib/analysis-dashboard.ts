@@ -80,6 +80,75 @@ export const resolveWebAnalysisEnvironment = (
 
 const createConfig = () => resolveWebAnalysisEnvironment(process.env);
 
+interface CachedRealAnalysisSession {
+  input: RealAnalysisInput;
+  analyzed: AnalysisWorkspaceRunResult;
+  snapshot: DashboardSnapshot;
+  cachedAt: string;
+}
+
+const completedRealAnalysisSessions = new Map<string, CachedRealAnalysisSession>();
+
+const createRealAnalysisCacheKey = (input: {
+  productionUrl: string;
+  figmaFileKey: string;
+  destinationFileKey?: string;
+}): string =>
+  JSON.stringify({
+    productionUrl: input.productionUrl,
+    figmaFileKey: input.figmaFileKey,
+    destinationFileKey: input.destinationFileKey ?? null
+  });
+
+const rememberCompletedRealAnalysisSession = (
+  input: RealAnalysisInput,
+  analyzed: AnalysisWorkspaceRunResult,
+  snapshot: DashboardSnapshot
+): void => {
+  const cached: CachedRealAnalysisSession = {
+    input,
+    analyzed,
+    snapshot,
+    cachedAt: new Date().toISOString()
+  };
+
+  completedRealAnalysisSessions.set(snapshot.runId, cached);
+  completedRealAnalysisSessions.set(
+    createRealAnalysisCacheKey({
+      productionUrl: input.productionUrl,
+      figmaFileKey: input.figmaFileKey,
+      ...(input.destinationFileKey
+        ? { destinationFileKey: input.destinationFileKey }
+        : {})
+    }),
+    cached
+  );
+};
+
+const getCachedRealAnalysisSession = (input: {
+  analysisRunId?: string;
+  realInput: RealAnalysisInput;
+}): CachedRealAnalysisSession | null => {
+  if (input.analysisRunId) {
+    const byRunId = completedRealAnalysisSessions.get(input.analysisRunId);
+    if (byRunId) {
+      return byRunId;
+    }
+  }
+
+  return (
+    completedRealAnalysisSessions.get(
+      createRealAnalysisCacheKey({
+        productionUrl: input.realInput.productionUrl,
+        figmaFileKey: input.realInput.figmaFileKey,
+        ...(input.realInput.destinationFileKey
+          ? { destinationFileKey: input.realInput.destinationFileKey }
+          : {})
+      })
+    ) ?? null
+  );
+};
+
 export interface DashboardSnapshot {
   runId: string;
   status: string;
@@ -859,6 +928,11 @@ export interface RealModePreflightReport {
 export interface RealModeExecutionPreparation {
   input: RealAnalysisInput;
   preflight: RealModePreflightReport;
+}
+
+interface GenerationConnectionReadinessReport {
+  ready: boolean;
+  checks: PreflightCheck[];
 }
 
 const DEFAULT_REAL_VIEWPORT = {
@@ -4558,7 +4632,9 @@ export const getRealDashboardSnapshot = async (
     mode: "real",
     realInput: input
   });
-  return projectDashboardSnapshot(analyzed.value);
+  const snapshot = await projectDashboardSnapshot(analyzed.value);
+  rememberCompletedRealAnalysisSession(input, analyzed.value, snapshot);
+  return snapshot;
 };
 
 const runGenerationSnapshot = async (input: {
@@ -4591,20 +4667,28 @@ export const createRealGenerationSessionSnapshot = async (
   options?: {
     dryRun?: boolean;
     bridgeOrigin?: string;
+    analysisRunId?: string;
   }
 ): Promise<RealGenerationSessionSnapshot> => {
   const [{ FigmaDesignGenerationOptionsSchema }] = await Promise.all([
     import("../../../../dist/packages/shared-types/src/index.js")
   ]);
-  const { analyzed } = await runAnalysisWorkspace({
-    mode: "real",
+  const cachedSession = getCachedRealAnalysisSession({
+    ...(options?.analysisRunId ? { analysisRunId: options.analysisRunId } : {}),
     realInput: input
   });
-  const snapshot = await projectDashboardSnapshot(analyzed.value);
 
-  if (!analyzed.value.destinationReadiness || !analyzed.value.reconstructionManifest) {
+  if (!cachedSession) {
     throw new Error(
-      "Real generation requires persisted destination readiness and reconstruction manifest artifacts."
+      "The completed analysis is not available in this server session. Re-run analysis before connecting Figma."
+    );
+  }
+
+  const { analyzed, snapshot } = cachedSession;
+
+  if (!analyzed.destinationReadiness || !analyzed.reconstructionManifest) {
+    throw new Error(
+      "The completed analysis is missing destination readiness or reconstruction manifest artifacts."
     );
   }
 
@@ -4613,11 +4697,11 @@ export const createRealGenerationSessionSnapshot = async (
     dryRun: Boolean(options?.dryRun)
   });
   const created = await service.createJob({
-    runId: analyzed.value.run.id,
+    runId: analyzed.run.id,
     bridgeOrigin: options?.bridgeOrigin ?? "http://localhost:3000",
     baseSnapshot: snapshot as unknown as { runId: string; [key: string]: unknown },
-    reconstructionManifest: analyzed.value.reconstructionManifest,
-    destinationReadiness: analyzed.value.destinationReadiness,
+    reconstructionManifest: analyzed.reconstructionManifest,
+    destinationReadiness: analyzed.destinationReadiness,
     options: parsedOptions
   });
 
@@ -4703,6 +4787,99 @@ const createGenerationStorageCheck = (
         "Real Figma generation cannot persist pairing, progress, or completion results for this deployment."
     }
   ];
+};
+
+const createAnalysisGenerationStorageChecks = (
+  health: GenerationStorageHealth
+): PreflightCheck[] =>
+  createGenerationStorageCheck(health).map((check) => ({
+    ...check,
+    status:
+      check.status === "fail"
+        ? "warning"
+        : check.status
+  }));
+
+const buildGenerationConnectionReadinessReport = async (input: {
+  realInput: RealAnalysisInput;
+  analysisRunId?: string;
+}): Promise<GenerationConnectionReadinessReport> => {
+  const checks: PreflightCheck[] = [];
+  const cachedSession = getCachedRealAnalysisSession(input);
+  const storageHealth = await getGenerationStorageHealth();
+  const localLikeEnvironment =
+    storageHealth.environment === "LOCAL" || storageHealth.environment === "TEST";
+
+  checks.push({
+    name: "Completed analysis session",
+    status: cachedSession ? "pass" : "fail",
+    detail: cachedSession
+      ? "The completed analysis session is available for Figma connection."
+      : "The completed analysis session is not available in this server session yet."
+  });
+
+  const snapshot = cachedSession?.snapshot ?? null;
+  const destinationReadiness = cachedSession?.analyzed.destinationReadiness;
+  const reconstructionManifest = cachedSession?.analyzed.reconstructionManifest;
+  const destinationBlocked =
+    snapshot?.destinationReadinessSummary?.overallStatus === "BLOCKED";
+  const manifestBlocked =
+    reconstructionManifest?.summary.status === "BLOCKED";
+
+  checks.push({
+    name: "Destination readiness",
+    status:
+      destinationReadiness && !destinationBlocked
+        ? "pass"
+        : destinationReadiness
+          ? "fail"
+          : "fail",
+    detail:
+      destinationReadiness && !destinationBlocked
+        ? "Destination readiness is available for Figma generation."
+        : destinationReadiness
+          ? "Destination readiness contains blocking conditions that must be resolved before generation."
+          : "Destination readiness has not been produced yet."
+  });
+
+  checks.push({
+    name: "Reconstruction manifest",
+    status:
+      reconstructionManifest && !manifestBlocked
+        ? "pass"
+        : reconstructionManifest
+          ? "fail"
+          : "fail",
+    detail:
+      reconstructionManifest && !manifestBlocked
+        ? "The reconstruction manifest is ready to attach to a generation session."
+        : reconstructionManifest
+          ? "The reconstruction manifest contains blocking conditions that must be resolved before generation."
+          : "The reconstruction manifest has not been produced yet."
+  });
+
+  checks.push(...createGenerationStorageCheck(storageHealth));
+
+  checks.push({
+    name: "Companion transport",
+    status:
+      storageHealth.readable &&
+      storageHealth.writable &&
+      (storageHealth.durable || localLikeEnvironment)
+        ? "pass"
+        : "warning",
+    detail:
+      storageHealth.readable &&
+      storageHealth.writable &&
+      (storageHealth.durable || localLikeEnvironment)
+        ? "Companion-plugin job transport can be prepared."
+        : "Companion-plugin connection is not fully configured for this deployment."
+  });
+
+  return {
+    ready: checks.every((check) => check.status !== "fail"),
+    checks
+  };
 };
 
 export const getFixtureGenerationDashboardSnapshot = async (options?: {
@@ -4936,7 +5113,9 @@ const buildRealModePreflightReport = async (
       "The current integration uses read-only Figma file and variable fetches; no write operations are performed."
   });
 
-  checks.push(...createGenerationStorageCheck(await getGenerationStorageHealth()));
+  checks.push(
+    ...createAnalysisGenerationStorageChecks(await getGenerationStorageHealth())
+  );
 
   checks.push({
     name: "Pipeline modules",
@@ -5001,6 +5180,12 @@ export const getRealModePreflightReport = async (
   overrides: Partial<RealAnalysisInput> = {}
 ): Promise<RealModePreflightReport> =>
   (await prepareRealModeExecution(overrides)).preflight;
+
+export const getGenerationConnectionReadinessReport = async (input: {
+  realInput: RealAnalysisInput;
+  analysisRunId?: string;
+}): Promise<GenerationConnectionReadinessReport> =>
+  buildGenerationConnectionReadinessReport(input);
 
 export const resolveRealInputFromEnvironment = (
   overrides: Partial<RealAnalysisInput> = {}

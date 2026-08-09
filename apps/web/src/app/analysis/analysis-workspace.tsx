@@ -830,7 +830,8 @@ export default function AnalysisWorkspace(props: {
         const result = await manager.startRealGenerationJob({
           timeoutMs: REAL_RUN_TIMEOUT_MS,
           runtimeOverrides,
-          dryRun: generationDryRun
+          dryRun: generationDryRun,
+          analysisRunId: snapshot?.runId ?? null
         });
 
         setElapsedMs(result.durationMs);

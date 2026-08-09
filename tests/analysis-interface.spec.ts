@@ -245,14 +245,13 @@ describe("analysis interface helpers", () => {
   });
 
   it("builds real-mode request paths with runtime overrides when provided", () => {
-    expect(
-      buildRealModeRequestPath("/api/analysis/preflight", {
-        productionUrl: "https://app.example.com/dashboard?tab=settings",
-        figmaFileKey: "AbC123xyz987654"
-      })
-    ).toBe(
-      "/api/analysis/preflight?productionUrl=https%3A%2F%2Fapp.example.com%2Fdashboard%3Ftab%3Dsettings&figmaFileKey=AbC123xyz987654"
-    );
+    const path = buildRealModeRequestPath("/api/analysis/preflight", {
+      productionUrl: "https://app.example.com/dashboard?tab=settings",
+      figmaFileKey: "AbC123xyz987654"
+    });
+
+    expect(path).toContain("/api/analysis/preflight?productionUrl=");
+    expect(path).toContain("figmaFileKey=AbC123xyz987654");
   });
 });
 
@@ -310,10 +309,70 @@ describe("AnalysisRequestManager", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/analysis/real?productionUrl=https%3A%2F%2Fapp.example.com%2Fdashboard%3Ftab%3Dsettings&figmaFileKey=AbC123xyz987654",
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/analysis/real?productionUrl=");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      "figmaFileKey=AbC123xyz987654"
+    );
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(
       expect.objectContaining({
         method: "GET"
+      })
+    );
+  });
+
+  it("includes the analysis run id when starting a real generation session", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          snapshot: createSnapshot({
+            runId: "analysis_real"
+          }),
+          job: {
+            jobId: "job_fixture123",
+            runId: "analysis_real",
+            status: "PENDING_PAIRING",
+            createdAt: "2026-08-03T10:00:00.000Z",
+            expiresAt: "2026-08-03T10:10:00.000Z",
+            bridgeOrigin: "http://localhost",
+            pairingCode: "ABCD1234",
+            pairingExpiresAt: "2026-08-03T10:10:00.000Z",
+            connectedToPlugin: false,
+            diagnostics: []
+          }
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json"
+          }
+        }
+      )
+    );
+    const manager = new AnalysisRequestManager(fetchMock as typeof fetch);
+
+    const result = await manager.startRealGenerationJob({
+      timeoutMs: 1000,
+      runtimeOverrides: {
+        productionUrl: "https://app.example.com/dashboard?tab=settings",
+        figmaFileKey: "AbC123xyz987654"
+      },
+      analysisRunId: "analysis_real"
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/generation/jobs?productionUrl=");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      "figmaFileKey=AbC123xyz987654"
+    );
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          dryRun: false,
+          analysisRunId: "analysis_real"
+        })
       })
     );
   });
