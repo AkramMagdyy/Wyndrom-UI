@@ -516,6 +516,9 @@ const rankIndexedCandidates = (input: {
   const baseMetrics: FigmaCatalogLoadingMetrics = {
     publishedComponents: input.componentRecords.length,
     indexedComponents: input.componentRecords.length,
+    rawIndexRecords: input.componentRecords.length,
+    normalizedRecords: input.componentRecords.length,
+    partiallyNormalizedRecords: 0,
     demandedSemanticRoles: profile?.roles.length ?? 0,
     prefilteredCandidates: 0,
     hydratedCandidates: 0,
@@ -523,6 +526,9 @@ const rankIndexedCandidates = (input: {
     componentSetsHydrated: 0,
     skippedUnrelatedComponents: 0,
     malformedRecordsSkipped: 0,
+    normalizationWarnings: 0,
+    publicationEvidenceRetained: 0,
+    hydrationMergeFallbacks: 0,
     hydrationRequests: 0,
     largestHydrationBatch: 0,
     largestResponseBytes: 0,
@@ -761,7 +767,11 @@ const buildScopedDocument = (
   publicationRecords: IndexedFigmaComponentRecord[],
   componentSetSummaries: Record<string, RawFigmaComponentSetSummary>,
   fileKey: string
-): RawFigmaNode => {
+): {
+  document: RawFigmaNode;
+  publicationEvidenceRetained: number;
+  hydrationMergeFallbacks: number;
+} => {
   const pages = (document.children ?? [])
     .filter((child) => child.type === "CANVAS")
     .map((page) => ({
@@ -783,6 +793,8 @@ const buildScopedDocument = (
       )
       .map((summary) => [summary.node_id, summary] as const)
   );
+  let publicationEvidenceRetained = 0;
+  let hydrationMergeFallbacks = 0;
 
   for (const node of detailedNodes) {
     const publicationRecord = publicationByNodeId.get(node.id);
@@ -832,14 +844,17 @@ const buildScopedDocument = (
         ? {
             ...node,
             ...(publicationRecord?.componentKey && !node.key
-              ? { key: publicationRecord.componentKey }
+              ? (hydrationMergeFallbacks += 1, { key: publicationRecord.componentKey })
               : {}),
             ...(typeof publicationRecord?.remote === "boolean" && node.remote === undefined
-              ? { remote: publicationRecord.remote }
+              ? (hydrationMergeFallbacks += 1, { remote: publicationRecord.remote })
               : {}),
             ...(publicationEvidence ? { publicationEvidence } : {})
           }
         : node;
+    if (publicationEvidence) {
+      publicationEvidenceRetained += 1;
+    }
     const pageReference = pageReferences.get(node.id);
     const targetPage =
       (pageReference?.pageId ? pagesById.get(pageReference.pageId) : undefined) ??
@@ -854,8 +869,12 @@ const buildScopedDocument = (
   }
 
   return {
-    ...document,
-    children: unmatched.length > 0 ? [...pages, ...unmatched] : pages
+    document: {
+      ...document,
+      children: unmatched.length > 0 ? [...pages, ...unmatched] : pages
+    },
+    publicationEvidenceRetained,
+    hydrationMergeFallbacks
   };
 };
 
@@ -1269,20 +1288,22 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       );
     }
 
+    const scopedDocument = buildScopedDocument(
+      fileResult.value.data.document,
+      detailedNodesResult.value.nodes,
+      pageReferences,
+      selectedComponentRecords,
+      componentSetSummaries,
+      normalizedFileKey.value
+    );
+
     return ok({
       fileKey: normalizedFileKey.value,
       fileName: fileResult.value.data.name,
       fileVersion: fileResult.value.data.version,
       lastModified: fileResult.value.data.lastModified,
       editorType: fileResult.value.data.editorType ?? "figma",
-      document: buildScopedDocument(
-        fileResult.value.data.document,
-        detailedNodesResult.value.nodes,
-        pageReferences,
-        selectedComponentRecords,
-        componentSetSummaries,
-        normalizedFileKey.value
-      ),
+      document: scopedDocument.document,
       variableCollections,
       variables,
       styles,
@@ -1295,9 +1316,13 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         ...selectedCandidates.metrics,
         publishedComponents: Object.keys(componentSummaries).length,
         indexedComponents: componentRecords.length,
+        rawIndexRecords: componentRecords.length,
+        normalizedRecords: detailedNodesResult.value.nodes.length,
         hydratedCandidates: selectedCandidates.selectedComponentKeys.length,
         eligibleCandidates: selectedCandidates.selectedComponentKeys.length,
         componentSetsHydrated: selectedCandidates.selectedComponentSetNodeIds.length,
+        publicationEvidenceRetained: scopedDocument.publicationEvidenceRetained,
+        hydrationMergeFallbacks: scopedDocument.hydrationMergeFallbacks,
         hydrationRequests: detailedNodesResult.value.requestCount,
         largestHydrationBatch: detailedNodesResult.value.largestBatch,
         largestResponseBytes: Math.max(

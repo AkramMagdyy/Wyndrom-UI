@@ -420,16 +420,26 @@ const createDiagnostics = (input: {
     input.scanResult.status === "PARTIALLY_COMPLETED" &&
     input.catalog.components.length > 0
   ) {
+    const malformedRecordsSkipped =
+      input.scanResult.loadingMetrics?.malformedRecordsSkipped ?? 0;
+    const partiallyNormalizedRecords =
+      input.scanResult.loadingMetrics?.partiallyNormalizedRecords ?? 0;
     diagnostics.push({
       code: "FIGMA_CATALOG_PARTIAL_SUCCESS",
       severity: "WARNING",
       stage: "NORMALIZATION",
       message:
-        "Wyndrom found reusable Design System components. Some optional style metadata could not be loaded.",
+        "Wyndrom found reusable Design System components. Some Design System metadata could not be interpreted, but Wyndrom continued with the usable components.",
       retryable: false,
       safeContext: {
         components: input.catalog.components.length,
-        componentSets: input.catalog.componentSets.length
+        componentSets: input.catalog.componentSets.length,
+        ...(malformedRecordsSkipped > 0
+          ? { skippedRecords: malformedRecordsSkipped }
+          : {}),
+        ...(partiallyNormalizedRecords > 0
+          ? { partiallyNormalizedRecords }
+          : {})
       }
     });
   }
@@ -866,6 +876,10 @@ export const buildDesignSystemDiscoveryArtifact = (input: {
       ...(input.scanResult.loadingMetrics
         ? {
             indexedComponents: input.scanResult.loadingMetrics.indexedComponents,
+            rawIndexRecords: input.scanResult.loadingMetrics.rawIndexRecords,
+            normalizedRecords: input.scanResult.loadingMetrics.normalizedRecords,
+            partiallyNormalizedRecords:
+              input.scanResult.loadingMetrics.partiallyNormalizedRecords,
             demandedSemanticRoles:
               input.scanResult.loadingMetrics.demandedSemanticRoles,
             prefilteredCandidates:
@@ -880,6 +894,12 @@ export const buildDesignSystemDiscoveryArtifact = (input: {
               input.scanResult.loadingMetrics.skippedUnrelatedComponents,
             malformedRecordsSkipped:
               input.scanResult.loadingMetrics.malformedRecordsSkipped,
+            normalizationWarnings:
+              input.scanResult.loadingMetrics.normalizationWarnings,
+            publicationEvidenceRetained:
+              input.scanResult.loadingMetrics.publicationEvidenceRetained,
+            hydrationMergeFallbacks:
+              input.scanResult.loadingMetrics.hydrationMergeFallbacks,
             hydrationRequests:
               input.scanResult.loadingMetrics.hydrationRequests,
             largestHydrationBatch:

@@ -790,6 +790,10 @@ describe("HttpFigmaApiClient", () => {
       "comp_standalone"
     );
     expect(standaloneComponent?.publicationEvidence?.usableComponentKey).toBe(true);
+    expect(result.value.loadingMetrics).toMatchObject({
+      publicationEvidenceRetained: 2
+    });
+    expect(result.value.loadingMetrics?.hydrationMergeFallbacks).toBeGreaterThan(0);
   });
 
   it("returns a safe failure for invalid JSON", async () => {

@@ -412,7 +412,7 @@ describe("FigmaCatalogScannerService", () => {
         (item) =>
           item.code === "FIGMA_CATALOG_PARTIAL_SUCCESS" &&
           item.message ===
-            "Wyndrom found reusable Design System components. Some optional style metadata could not be loaded."
+            "Wyndrom found reusable Design System components. Some Design System metadata could not be interpreted, but Wyndrom continued with the usable components."
       )
     ).toBe(true);
     expect(
@@ -505,6 +505,205 @@ describe("FigmaCatalogScannerService", () => {
     expect(component?.documentationLinks).toEqual([
       "https://example.com/component-docs"
     ]);
+    expect(result.value.scanResult.status).toBe("PARTIALLY_COMPLETED");
+    expect(result.value.scanResult.loadingMetrics).toMatchObject({
+      partiallyNormalizedRecords: 1,
+      malformedRecordsSkipped: 0,
+      normalizationWarnings: expect.any(Number)
+    });
+    expect(
+      result.value.catalog.warnings.some(
+        (warning) => warning.entityType === "FIGMA_OPTIONAL_BINDING_INVALID"
+      )
+    ).toBe(true);
+  });
+
+  it("retains valid records when one component has malformed variant and property metadata", async () => {
+    const malformedMetadataClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        const fixture = createFixtureFigmaSourceBundle();
+
+        return {
+          ok: true,
+          value: {
+            ...fixture,
+            document: {
+              ...fixture.document,
+              children: fixture.document.children?.map((page, pageIndex) =>
+                pageIndex !== 1
+                  ? page
+                  : {
+                      ...page,
+                      children: page.children?.map((section, sectionIndex) =>
+                        sectionIndex !== 0
+                          ? section
+                          : {
+                              ...section,
+                              children: section.children?.map((node, nodeIndex) =>
+                                nodeIndex !== 0 || node.type !== "COMPONENT"
+                                  ? node
+                                  : {
+                                      ...node,
+                                      variantProperties: null as never,
+                                      componentPropertyDefinitions: {
+                                        intent: {
+                                          type: "VARIANT",
+                                          defaultValue: "primary"
+                                        },
+                                        malformed: [] as never
+                                      }
+                                    }
+                              )
+                            }
+                      )
+                    }
+              )
+            }
+          }
+        };
+      }
+    };
+
+    const scanner = new FigmaCatalogScannerService(malformedMetadataClient, {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: new InMemoryFigmaCatalogScanRepository(),
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    });
+
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      id: "scan_malformedvariantmetadata"
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    const component = result.value.catalog.components[0];
+    expect(component?.name).toContain("Type=Primary");
+    expect(component?.variants.length).toBeGreaterThan(0);
+    expect(component?.properties.some((property) => property.name === "intent")).toBe(true);
+    expect(result.value.scanResult.status).toBe("PARTIALLY_COMPLETED");
+    expect(result.value.scanResult.loadingMetrics).toMatchObject({
+      partiallyNormalizedRecords: 1,
+      malformedRecordsSkipped: 0
+    });
+    expect(
+      result.value.catalog.warnings.some(
+        (warning) => warning.entityType === "FIGMA_VARIANT_METADATA_INVALID"
+      )
+    ).toBe(true);
+    expect(
+      result.value.catalog.warnings.some(
+        (warning) => warning.entityType === "FIGMA_COMPONENT_PROPERTIES_INVALID"
+      )
+    ).toBe(true);
+  });
+
+  it("skips only the broken record in a large catalog and preserves usable records", async () => {
+    const largeCatalogClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        const components = Array.from({ length: 4000 }, (_, index) => ({
+          id: `9:${index + 1}`,
+          type: "COMPONENT" as const,
+          name: `Synthetic Component ${index + 1}`,
+          key: `synthetic_component_${index + 1}`,
+          children: [],
+          ...(index === 137
+            ? {
+                documentationLinks: 17 as never
+              }
+            : {})
+        }));
+
+        return {
+          ok: true,
+          value: {
+            ...createFixtureFigmaSourceBundle(),
+            fileKey: "fixture-large-normalization",
+            fileVersion: "v-large-normalization",
+            partialFailures: [],
+            document: {
+              id: "0:0",
+              type: "DOCUMENT",
+              name: "Large DS",
+              children: [
+                {
+                  id: "1:1",
+                  type: "CANVAS",
+                  name: "Core",
+                  children: [
+                    {
+                      id: "1:2",
+                      type: "FRAME",
+                      name: "Components",
+                      children: components
+                    }
+                  ]
+                }
+              ]
+            },
+            variableCollections: [],
+            variables: [],
+            styles: [],
+            loadingMetrics: {
+              publishedComponents: 4000,
+              indexedComponents: 4000,
+              rawIndexRecords: 4000,
+              normalizedRecords: 4000,
+              partiallyNormalizedRecords: 0,
+              demandedSemanticRoles: 0,
+              prefilteredCandidates: 4000,
+              hydratedCandidates: 4000,
+              eligibleCandidates: 4000,
+              componentSetsHydrated: 0,
+              skippedUnrelatedComponents: 0,
+              malformedRecordsSkipped: 0,
+              normalizationWarnings: 0,
+              publicationEvidenceRetained: 0,
+              hydrationMergeFallbacks: 0,
+              hydrationRequests: 1,
+              largestHydrationBatch: 4000,
+              largestResponseBytes: 1024,
+              sizeGuardTriggers: 0,
+              candidateBudgetReached: false,
+              cacheHits: 0,
+              cacheMisses: 1
+            }
+          }
+        };
+      }
+    };
+
+    const scanner = new FigmaCatalogScannerService(largeCatalogClient, {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: new InMemoryFigmaCatalogScanRepository(),
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    });
+
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      id: "scan_largecatalognormalization"
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.catalog.components).toHaveLength(4000);
+    expect(result.value.scanResult.status).toBe("PARTIALLY_COMPLETED");
+    expect(result.value.scanResult.loadingMetrics).toMatchObject({
+      rawIndexRecords: 4000,
+      normalizedRecords: 4000,
+      partiallyNormalizedRecords: 1,
+      malformedRecordsSkipped: 0
+    });
   });
 });
 

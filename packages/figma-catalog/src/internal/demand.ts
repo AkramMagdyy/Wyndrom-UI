@@ -15,6 +15,9 @@ export interface SemanticComponentDemandProfile {
 export interface FigmaCatalogLoadingMetrics {
   publishedComponents: number;
   indexedComponents: number;
+  rawIndexRecords: number;
+  normalizedRecords: number;
+  partiallyNormalizedRecords: number;
   demandedSemanticRoles: number;
   prefilteredCandidates: number;
   hydratedCandidates: number;
@@ -22,6 +25,9 @@ export interface FigmaCatalogLoadingMetrics {
   componentSetsHydrated: number;
   skippedUnrelatedComponents: number;
   malformedRecordsSkipped: number;
+  normalizationWarnings: number;
+  publicationEvidenceRetained: number;
+  hydrationMergeFallbacks: number;
   hydrationRequests: number;
   largestHydrationBatch: number;
   largestResponseBytes: number;

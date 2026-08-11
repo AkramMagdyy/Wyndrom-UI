@@ -220,6 +220,9 @@ export interface RawFigmaSourceBundle {
   loadingMetrics?: {
     publishedComponents: number;
     indexedComponents: number;
+    rawIndexRecords: number;
+    normalizedRecords: number;
+    partiallyNormalizedRecords: number;
     demandedSemanticRoles: number;
     prefilteredCandidates: number;
     hydratedCandidates: number;
@@ -227,6 +230,9 @@ export interface RawFigmaSourceBundle {
     componentSetsHydrated: number;
     skippedUnrelatedComponents: number;
     malformedRecordsSkipped: number;
+    normalizationWarnings: number;
+    publicationEvidenceRetained: number;
+    hydrationMergeFallbacks: number;
     hydrationRequests: number;
     largestHydrationBatch: number;
     largestResponseBytes: number;

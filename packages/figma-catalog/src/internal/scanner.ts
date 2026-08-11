@@ -39,6 +39,25 @@ import type {
   RawFigmaVariable
 } from "./raw-types.js";
 
+type CatalogRecordNormalizationResult<T> =
+  | {
+      status: "NORMALIZED";
+      value: T;
+      warnings: string[];
+      catalogWarnings: FigmaDesignSystemCatalog["warnings"];
+    }
+  | {
+      status: "PARTIAL";
+      value: T;
+      warnings: string[];
+      catalogWarnings: FigmaDesignSystemCatalog["warnings"];
+    }
+  | {
+      status: "SKIPPED";
+      warnings: string[];
+      catalogWarnings: FigmaDesignSystemCatalog["warnings"];
+    };
+
 const supportedModes = new Set<FigmaCatalogScanRequest["scanMode"]>([
   "FULL_FILE",
   "SELECTED_PAGES",
@@ -113,6 +132,326 @@ const parseVariantName = (
         originalValue: rawValue || part
       };
     });
+
+const getRuntimeType = (value: unknown): string => {
+  if (Array.isArray(value)) {
+    return "array";
+  }
+
+  if (value === null) {
+    return "null";
+  }
+
+  return typeof value;
+};
+
+const createSafeNormalizationEntityId = (input: {
+  nodeId: string;
+  fieldName?: string;
+}): string =>
+  createHash("sha256")
+    .update(`${input.nodeId}:${input.fieldName ?? "record"}`)
+    .digest("hex")
+    .slice(0, 16);
+
+const createNormalizationCatalogWarning = (input: {
+  code:
+    | "FIGMA_COMPONENT_NORMALIZATION_PARTIAL"
+    | "FIGMA_COMPONENT_NORMALIZATION_SKIPPED"
+    | "FIGMA_COMPONENT_SET_NORMALIZATION_PARTIAL"
+    | "FIGMA_COMPONENT_SET_NORMALIZATION_SKIPPED"
+    | "FIGMA_VARIANT_METADATA_INVALID"
+    | "FIGMA_COMPONENT_PROPERTIES_INVALID"
+    | "FIGMA_OPTIONAL_BINDING_INVALID"
+    | "FIGMA_DOCUMENTATION_LINK_INVALID";
+  message: string;
+  nodeId: string;
+  fieldName?: string;
+}): FigmaDesignSystemCatalog["warnings"][number] => ({
+  id: createStableId("audit"),
+  classification: "VERIFIED_FINDING",
+  message: input.message,
+  entityType: input.code,
+  entityId: createSafeNormalizationEntityId({
+    nodeId: input.nodeId,
+    ...(input.fieldName ? { fieldName: input.fieldName } : {})
+  })
+});
+
+const normalizePropertyDefinitions = (input: {
+  node: RawFigmaNode;
+}): {
+  properties: FigmaDesignSystemCatalog["components"][number]["properties"];
+  warnings: string[];
+  catalogWarnings: FigmaDesignSystemCatalog["warnings"];
+  partial: boolean;
+} => {
+  const raw = input.node.componentPropertyDefinitions;
+  const warnings: string[] = [];
+  const catalogWarnings: FigmaDesignSystemCatalog["warnings"] = [];
+
+  if (raw === undefined) {
+    return { properties: [], warnings, catalogWarnings, partial: false };
+  }
+
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    warnings.push("Component property metadata was malformed and was skipped.");
+    catalogWarnings.push(
+      createNormalizationCatalogWarning({
+        code: "FIGMA_COMPONENT_PROPERTIES_INVALID",
+        message:
+          "Component property metadata had an unexpected runtime shape and was skipped.",
+        nodeId: input.node.id,
+        fieldName: "componentPropertyDefinitions"
+      })
+    );
+    return { properties: [], warnings, catalogWarnings, partial: true };
+  }
+
+  const properties: FigmaDesignSystemCatalog["components"][number]["properties"] = [];
+  let partial = false;
+
+  for (const [name, definition] of Object.entries(
+    raw as Record<string, unknown>
+  )) {
+    if (!definition || typeof definition !== "object" || Array.isArray(definition)) {
+      partial = true;
+      catalogWarnings.push(
+        createNormalizationCatalogWarning({
+          code: "FIGMA_COMPONENT_PROPERTIES_INVALID",
+          message: `Component property "${name}" had runtime type "${getRuntimeType(
+            definition
+          )}" and was skipped.`,
+          nodeId: input.node.id,
+          fieldName: `componentPropertyDefinitions.${name}`
+        })
+      );
+      continue;
+    }
+
+    const typed = definition as {
+      type?: unknown;
+      defaultValue?: unknown;
+      preferredValues?: unknown;
+    };
+    const type =
+      typed.type === "BOOLEAN"
+        ? "boolean"
+        : typed.type === "TEXT"
+          ? "text"
+          : typed.type === "INSTANCE_SWAP"
+            ? "instance-swap"
+            : typed.type === "VARIANT"
+              ? "variant"
+              : "unknown";
+    const preferredValues = Array.isArray(typed.preferredValues)
+      ? typed.preferredValues.filter(
+          (value): value is string => typeof value === "string" && value.length > 0
+        )
+      : [];
+
+    properties.push({
+      name,
+      type,
+      ...(typed.defaultValue !== undefined
+        ? { defaultValue: String(typed.defaultValue) }
+        : {}),
+      preferredValues
+    });
+  }
+
+  if (partial) {
+    warnings.push("Some component property metadata was malformed and was skipped.");
+  }
+
+  return { properties, warnings, catalogWarnings, partial };
+};
+
+const normalizeVariantMetadata = (input: {
+  node: RawFigmaNode;
+  fallbackName: string;
+}): {
+  variants: Array<{ property: string; value: string; originalValue: string }>;
+  variantAxes: FigmaDesignSystemCatalog["components"][number]["variantAxes"];
+  warnings: string[];
+  catalogWarnings: FigmaDesignSystemCatalog["warnings"];
+  partial: boolean;
+} => {
+  const warnings: string[] = [];
+  const catalogWarnings: FigmaDesignSystemCatalog["warnings"] = [];
+  let partial = false;
+  let variants: Array<{ property: string; value: string; originalValue: string }> = [];
+
+  if (input.node.variantProperties === undefined) {
+    variants = parseVariantName(input.fallbackName);
+  } else if (
+    input.node.variantProperties &&
+    typeof input.node.variantProperties === "object" &&
+    !Array.isArray(input.node.variantProperties)
+  ) {
+    variants = Object.entries(input.node.variantProperties as Record<string, unknown>)
+      .filter((entry): entry is [string, string] => {
+        const [, value] = entry;
+        return typeof value === "string" && value.length > 0;
+      })
+      .map(([property, value]) => ({
+        property,
+        value,
+        originalValue: value
+      }));
+    partial = Object.keys(input.node.variantProperties).length !== variants.length;
+  } else {
+    partial = true;
+    variants = parseVariantName(input.fallbackName);
+    catalogWarnings.push(
+      createNormalizationCatalogWarning({
+        code: "FIGMA_VARIANT_METADATA_INVALID",
+        message:
+          "Variant metadata had an unexpected runtime shape, so Wyndrom fell back to parsing the component name.",
+        nodeId: input.node.id,
+        fieldName: "variantProperties"
+      })
+    );
+  }
+
+  if (partial) {
+    warnings.push("Some variant metadata was malformed and was normalized defensively.");
+  }
+
+  const variantAxes = Object.entries(
+    variants.reduce<Record<string, string[]>>((accumulator, item) => {
+      accumulator[item.property] = [
+        ...new Set([...(accumulator[item.property] ?? []), item.value])
+      ];
+      return accumulator;
+    }, {})
+  ).map(([name, values]) => ({
+    name,
+    values,
+    originalNames: [name]
+  }));
+
+  return { variants, variantAxes, warnings, catalogWarnings, partial };
+};
+
+const normalizeOptionalStringArray = (input: {
+  values: unknown;
+  nodeId: string;
+  fieldName: "documentationLinks";
+}): {
+  values: string[];
+  warnings: string[];
+  catalogWarnings: FigmaDesignSystemCatalog["warnings"];
+  partial: boolean;
+} => {
+  const warnings: string[] = [];
+  const catalogWarnings: FigmaDesignSystemCatalog["warnings"] = [];
+
+  if (input.values === undefined) {
+    return { values: [], warnings, catalogWarnings, partial: false };
+  }
+
+  if (!Array.isArray(input.values)) {
+    warnings.push("Documentation links were malformed and were skipped.");
+    catalogWarnings.push(
+      createNormalizationCatalogWarning({
+        code: "FIGMA_DOCUMENTATION_LINK_INVALID",
+        message: `Documentation links had runtime type "${getRuntimeType(
+          input.values
+        )}" and were skipped.`,
+        nodeId: input.nodeId,
+        fieldName: input.fieldName
+      })
+    );
+    return { values: [], warnings, catalogWarnings, partial: true };
+  }
+
+  const retained = input.values
+    .map((item) =>
+      item && typeof item === "object" && !Array.isArray(item)
+        ? (item as { uri?: unknown }).uri
+        : undefined
+    )
+    .filter((uri): uri is string => typeof uri === "string" && uri.length > 0);
+  const partial = retained.length !== input.values.length;
+
+  if (partial) {
+    warnings.push("Some documentation links were malformed and were skipped.");
+    catalogWarnings.push(
+      createNormalizationCatalogWarning({
+        code: "FIGMA_DOCUMENTATION_LINK_INVALID",
+        message:
+          "Some documentation links were malformed and were skipped during normalization.",
+        nodeId: input.nodeId,
+        fieldName: input.fieldName
+      })
+    );
+  }
+
+  return { values: retained, warnings, catalogWarnings, partial };
+};
+
+const normalizeBindingIds = (input: {
+  values: unknown;
+  nodeId: string;
+  fieldName: "boundVariables" | "styles";
+}): {
+  values: string[];
+  warnings: string[];
+  catalogWarnings: FigmaDesignSystemCatalog["warnings"];
+  partial: boolean;
+} => {
+  const warnings: string[] = [];
+  const catalogWarnings: FigmaDesignSystemCatalog["warnings"] = [];
+
+  if (input.values === undefined) {
+    return { values: [], warnings, catalogWarnings, partial: false };
+  }
+
+  if (!input.values || typeof input.values !== "object" || Array.isArray(input.values)) {
+    warnings.push("Optional binding metadata was malformed and was skipped.");
+    catalogWarnings.push(
+      createNormalizationCatalogWarning({
+        code: "FIGMA_OPTIONAL_BINDING_INVALID",
+        message: `${input.fieldName} had runtime type "${getRuntimeType(
+          input.values
+        )}" and was skipped.`,
+        nodeId: input.nodeId,
+        fieldName: input.fieldName
+      })
+    );
+    return { values: [], warnings, catalogWarnings, partial: true };
+  }
+
+  const retained =
+    input.fieldName === "boundVariables"
+      ? Object.values(input.values as Record<string, unknown>)
+          .map((binding) =>
+            binding && typeof binding === "object" && !Array.isArray(binding)
+              ? (binding as { id?: unknown }).id
+              : undefined
+          )
+          .filter((value): value is string => typeof value === "string" && value.length > 0)
+      : Object.values(input.values as Record<string, unknown>).filter(
+          (value): value is string => typeof value === "string" && value.length > 0
+        );
+  const partial = retained.length !== Object.keys(input.values as Record<string, unknown>).length;
+
+  if (partial) {
+    warnings.push("Some optional binding metadata was malformed and was skipped.");
+    catalogWarnings.push(
+      createNormalizationCatalogWarning({
+        code: "FIGMA_OPTIONAL_BINDING_INVALID",
+        message:
+          "Some optional binding metadata was malformed and was skipped during normalization.",
+        nodeId: input.nodeId,
+        fieldName: input.fieldName
+      })
+    );
+  }
+
+  return { values: retained, warnings, catalogWarnings, partial };
+};
 
 type FlattenedNode = {
   node: RawFigmaNode;
@@ -298,7 +637,15 @@ const resolveVariableAliases = (
 const normalizeCatalog = (
   bundle: RawFigmaSourceBundle,
   request: FigmaCatalogScanRequest
-): { catalog: FigmaDesignSystemCatalog; limitations: string[] } => {
+): {
+  catalog: FigmaDesignSystemCatalog;
+  limitations: string[];
+  normalizationMetrics: {
+    partiallyNormalizedRecords: number;
+    skippedNormalizationRecords: number;
+    normalizationWarnings: number;
+  };
+} => {
   const now = new Date().toISOString();
   const flattened = flattenNodes(bundle.document);
   const pages = flattened
@@ -316,12 +663,16 @@ const normalizeCatalog = (
     }));
 
   const aliasResolution = resolveVariableAliases(bundle.variables);
+  const pagesByName = new Map(pages.map((page) => [page.name, page] as const));
   const allowedPageNames = new Set(
     pages
       .map((page) => page.name)
       .filter((pageName): pageName is string => Boolean(pageName))
   );
-  const components: FigmaDesignSystemCatalog["components"] = flattened
+  const normalizationCatalogWarnings: FigmaDesignSystemCatalog["warnings"] = [];
+  let partiallyNormalizedRecords = 0;
+  let skippedNormalizationRecords = 0;
+  const componentResults = flattened
     .filter((entry) => entry.node.type === "COMPONENT")
     .filter((entry) =>
       request.scanMode === "FOUNDATIONS_ONLY"
@@ -347,224 +698,356 @@ const normalizeCatalog = (
           normalizeValue(entry.node.name).includes(normalizeValue(filter))
         )
     )
-    .map((entry) => {
+    .map((entry): CatalogRecordNormalizationResult<FigmaDesignSystemCatalog["components"][number]> => {
       const category = inferComponentCategory(
         entry.node,
         entry.pageName ?? "",
         entry.path.join(" ")
       );
-      const variants =
-        entry.node.variantProperties
-          ? Object.entries(entry.node.variantProperties).map(([property, value]) => ({
-              property,
-              value,
-              originalValue: value
-            }))
-          : parseVariantName(entry.node.name);
-      const variantAxes = Object.entries(
-        variants.reduce<Record<string, string[]>>((accumulator, item) => {
-          accumulator[item.property] = [...new Set([...(accumulator[item.property] ?? []), item.value])];
-          return accumulator;
-        }, {})
-      ).map(([name, values]) => ({
-        name,
-        values,
-        originalNames: [name]
-      }));
-      const structuralFingerprint = createStructuralFingerprint(entry.node);
-      const visualSignature = createVisualSignature(entry.node);
-      const warnings = [];
+      const safeName =
+        typeof entry.node.name === "string" && entry.node.name.trim().length > 0
+          ? entry.node.name
+          : `Unnamed component ${entry.node.id}`;
+      const warnings: string[] = [];
+      const catalogWarnings: FigmaDesignSystemCatalog["warnings"] = [];
 
-      if (!entry.node.key) {
-        warnings.push("Component key missing.");
-      }
+      try {
+        const properties = normalizePropertyDefinitions({ node: entry.node });
+        const variants = normalizeVariantMetadata({
+          node: entry.node,
+          fallbackName: safeName
+        });
+        const variableBindings = normalizeBindingIds({
+          values: entry.node.boundVariables,
+          nodeId: entry.node.id,
+          fieldName: "boundVariables"
+        });
+        const styleBindings = normalizeBindingIds({
+          values: entry.node.styles,
+          nodeId: entry.node.id,
+          fieldName: "styles"
+        });
+        const documentationLinks = normalizeOptionalStringArray({
+          values: entry.node.documentationLinks,
+          nodeId: entry.node.id,
+          fieldName: "documentationLinks"
+        });
 
-      if (normalizeValue(entry.node.name) === "component 1") {
-        warnings.push("Generic component naming detected.");
-      }
+        warnings.push(
+          ...properties.warnings,
+          ...variants.warnings,
+          ...variableBindings.warnings,
+          ...styleBindings.warnings,
+          ...documentationLinks.warnings
+        );
+        catalogWarnings.push(
+          ...properties.catalogWarnings,
+          ...variants.catalogWarnings,
+          ...variableBindings.catalogWarnings,
+          ...styleBindings.catalogWarnings,
+          ...documentationLinks.catalogWarnings
+        );
 
-      return {
-        id: createStableId("catalog", entry.node.id.replace(/[^a-zA-Z0-9]/g, "")),
-        ...(entry.node.key ? { key: entry.node.key } : {}),
-        figmaNodeId: entry.node.id,
-        name: entry.node.name,
-        originalName: entry.node.name,
-        ...(entry.node.description ? { description: entry.node.description } : {}),
-        ...(pages.find((page) => page.name === entry.pageName)
-          ? {
-              pageId: pages.find((page) => page.name === entry.pageName)!.pageId,
-              pageName: entry.pageName
-            }
-          : {}),
-        parentPath: entry.path.slice(0, -1),
-        source: (bundle.fileKey.startsWith("fixture") ? "fixture" : "local") as
-          | "fixture"
-          | "local",
-        published:
-          entry.node.publicationEvidence?.publicationStatus === "PUBLISHED" ||
-          Boolean(entry.node.key),
-        remote: Boolean(entry.node.remote),
-        ...(entry.node.publicationEvidence
-          ? { publicationEvidence: entry.node.publicationEvidence }
-          : {}),
-        ...(entry.parentNode?.type === "COMPONENT_SET"
-          ? {
-              componentSetId: createStableId(
-                "catalog",
-                entry.parentNode.id.replace(/[^a-zA-Z0-9]/g, "")
-              )
-            }
-          : {}),
-        properties: Object.entries(entry.node.componentPropertyDefinitions ?? {}).map(
-          ([name, definition]) => ({
-            name,
-            type:
-              definition.type === "BOOLEAN"
-                ? "boolean"
-                : definition.type === "TEXT"
-                  ? "text"
-                  : definition.type === "INSTANCE_SWAP"
-                    ? "instance-swap"
-                    : definition.type === "VARIANT"
-                      ? "variant"
-                      : "unknown",
-            ...(definition.defaultValue !== undefined
-              ? { defaultValue: String(definition.defaultValue) }
+        if (!entry.node.key) {
+          warnings.push("Component key missing.");
+        }
+
+        if (normalizeValue(safeName) === "component 1") {
+          warnings.push("Generic component naming detected.");
+        }
+
+        return {
+          status:
+            properties.partial ||
+            variants.partial ||
+            variableBindings.partial ||
+            styleBindings.partial ||
+            documentationLinks.partial
+              ? "PARTIAL"
+              : "NORMALIZED",
+          value: {
+            id: createStableId("catalog", entry.node.id.replace(/[^a-zA-Z0-9]/g, "")),
+            ...(entry.node.key ? { key: entry.node.key } : {}),
+            figmaNodeId: entry.node.id,
+            name: safeName,
+            originalName: safeName,
+            ...(typeof entry.node.description === "string" && entry.node.description.length > 0
+              ? { description: entry.node.description }
               : {}),
-            preferredValues: definition.preferredValues ?? []
-          })
-        ),
-        variantAxes,
-        variants,
-        nestedComponents: collectNestedInstances(entry.node),
-        supportedElementTypes: category.supportedElementTypes,
-        inferredCategory: {
-          category: category.category,
-          evidence: category.evidence,
-          confidence: category.confidence,
-          reviewRecommended: category.reviewRecommended
-        },
-        ...(entry.node.absoluteBoundingBox
-          ? {
-              dimensions: {
-                width: entry.node.absoluteBoundingBox.width,
-                height: entry.node.absoluteBoundingBox.height
-              }
-            }
-          : {}),
-        ...(entry.node.layoutMode
-          ? {
-              layout: {
-                layoutMode: entry.node.layoutMode,
-                ...(typeof entry.node.paddingTop === "number"
-                  ? { paddingTop: entry.node.paddingTop }
-                  : {}),
-                ...(typeof entry.node.paddingRight === "number"
-                  ? { paddingRight: entry.node.paddingRight }
-                  : {}),
-                ...(typeof entry.node.paddingBottom === "number"
-                  ? { paddingBottom: entry.node.paddingBottom }
-                  : {}),
-                ...(typeof entry.node.paddingLeft === "number"
-                  ? { paddingLeft: entry.node.paddingLeft }
-                  : {}),
-                ...(typeof entry.node.itemSpacing === "number"
-                  ? { itemSpacing: entry.node.itemSpacing }
-                  : {}),
-                ...(entry.node.primaryAxisAlignItems
-                  ? { primaryAxisAlignItems: entry.node.primaryAxisAlignItems }
-                  : {}),
-                ...(entry.node.counterAxisAlignItems
-                  ? { counterAxisAlignItems: entry.node.counterAxisAlignItems }
-                  : {})
-              }
-            }
-          : {}),
-        visible: entry.node.visible ?? true,
-        ...(typeof entry.node.opacity === "number" ? { opacity: entry.node.opacity } : {}),
-        ...(typeof entry.node.cornerRadius === "number"
-          ? { cornerRadius: entry.node.cornerRadius }
-          : {}),
-        strokes: (entry.node.strokes ?? []).map((stroke) => stroke.type),
-        fills: (entry.node.fills ?? []).map((fill) => fill.type),
-        effects: (entry.node.effects ?? []).map((effect) => effect.type),
-        variableBindings: Object.values(entry.node.boundVariables ?? {})
-          .map((binding) => binding?.id)
-          .filter((binding): binding is string => typeof binding === "string" && binding.length > 0),
-        styleBindings: Object.values(entry.node.styles ?? {}).filter(
-          (styleId): styleId is string => typeof styleId === "string" && styleId.length > 0
-        ),
-        exportSettings: (entry.node.exportSettings ?? []).map((item) => item.format),
-        documentationLinks: (entry.node.documentationLinks ?? [])
-          .map((item) => item.uri)
-          .filter((uri): uri is string => typeof uri === "string" && uri.length > 0),
-        deprecated: normalizeValue(entry.node.name).includes("deprecated"),
-        productMetadata: entry.pageName?.toLowerCase().includes("product")
-          ? { extension: "product-specific" }
-          : {},
-        structuralFingerprint,
-        visualSignature,
-        textSummary: aggregateTextSummary(entry.node),
-        textSlots: collectTextSlots(entry.node),
-        warnings,
-        nodeReference: buildNodeReference(entry.node, entry.path, entry.pageName)
-      };
+            ...(entry.pageName && pagesByName.get(entry.pageName)
+              ? {
+                  pageId: pagesByName.get(entry.pageName)!.pageId,
+                  pageName: entry.pageName
+                }
+              : {}),
+            parentPath: entry.path.slice(0, -1),
+            source: (bundle.fileKey.startsWith("fixture") ? "fixture" : "local") as
+              | "fixture"
+              | "local",
+            published:
+              entry.node.publicationEvidence?.publicationStatus === "PUBLISHED" ||
+              Boolean(entry.node.key),
+            remote: Boolean(entry.node.remote),
+            ...(entry.node.publicationEvidence
+              ? { publicationEvidence: entry.node.publicationEvidence }
+              : {}),
+            ...(entry.parentNode?.type === "COMPONENT_SET"
+              ? {
+                  componentSetId: createStableId(
+                    "catalog",
+                    entry.parentNode.id.replace(/[^a-zA-Z0-9]/g, "")
+                  )
+                }
+              : {}),
+            properties: properties.properties,
+            variantAxes: variants.variantAxes,
+            variants: variants.variants,
+            nestedComponents: collectNestedInstances(entry.node),
+            supportedElementTypes: category.supportedElementTypes,
+            inferredCategory: {
+              category: category.category,
+              evidence: category.evidence,
+              confidence: category.confidence,
+              reviewRecommended: category.reviewRecommended
+            },
+            ...(entry.node.absoluteBoundingBox
+              ? {
+                  dimensions: {
+                    width: entry.node.absoluteBoundingBox.width,
+                    height: entry.node.absoluteBoundingBox.height
+                  }
+                }
+              : {}),
+            ...(entry.node.layoutMode
+              ? {
+                  layout: {
+                    layoutMode: entry.node.layoutMode,
+                    ...(typeof entry.node.paddingTop === "number"
+                      ? { paddingTop: entry.node.paddingTop }
+                      : {}),
+                    ...(typeof entry.node.paddingRight === "number"
+                      ? { paddingRight: entry.node.paddingRight }
+                      : {}),
+                    ...(typeof entry.node.paddingBottom === "number"
+                      ? { paddingBottom: entry.node.paddingBottom }
+                      : {}),
+                    ...(typeof entry.node.paddingLeft === "number"
+                      ? { paddingLeft: entry.node.paddingLeft }
+                      : {}),
+                    ...(typeof entry.node.itemSpacing === "number"
+                      ? { itemSpacing: entry.node.itemSpacing }
+                      : {}),
+                    ...(entry.node.primaryAxisAlignItems
+                      ? { primaryAxisAlignItems: entry.node.primaryAxisAlignItems }
+                      : {}),
+                    ...(entry.node.counterAxisAlignItems
+                      ? { counterAxisAlignItems: entry.node.counterAxisAlignItems }
+                      : {})
+                  }
+                }
+              : {}),
+            visible: entry.node.visible ?? true,
+            ...(typeof entry.node.opacity === "number" ? { opacity: entry.node.opacity } : {}),
+            ...(typeof entry.node.cornerRadius === "number"
+              ? { cornerRadius: entry.node.cornerRadius }
+              : {}),
+            strokes: (entry.node.strokes ?? []).map((stroke) => stroke.type),
+            fills: (entry.node.fills ?? []).map((fill) => fill.type),
+            effects: (entry.node.effects ?? []).map((effect) => effect.type),
+            variableBindings: variableBindings.values,
+            styleBindings: styleBindings.values,
+            exportSettings: (entry.node.exportSettings ?? []).map((item) => item.format),
+            documentationLinks: documentationLinks.values,
+            deprecated: normalizeValue(safeName).includes("deprecated"),
+            productMetadata: entry.pageName?.toLowerCase().includes("product")
+              ? { extension: "product-specific" }
+              : {},
+            structuralFingerprint: createStructuralFingerprint(entry.node),
+            visualSignature: createVisualSignature(entry.node),
+            textSummary: aggregateTextSummary(entry.node),
+            textSlots: collectTextSlots(entry.node),
+            warnings,
+            nodeReference: buildNodeReference(entry.node, entry.path, entry.pageName)
+          },
+          warnings,
+          catalogWarnings
+        };
+      } catch {
+        return {
+          status: "SKIPPED",
+          warnings: ["A malformed component record was skipped during normalization."],
+          catalogWarnings: [
+            createNormalizationCatalogWarning({
+              code: "FIGMA_COMPONENT_NORMALIZATION_SKIPPED",
+              message:
+                "A component record could not be normalized safely and was skipped.",
+              nodeId: entry.node.id
+            })
+          ]
+        };
+      }
     });
+
+  const components: FigmaDesignSystemCatalog["components"] = componentResults.flatMap(
+    (result) => {
+      normalizationCatalogWarnings.push(...result.catalogWarnings);
+      if (result.status === "SKIPPED") {
+        skippedNormalizationRecords += 1;
+        return [];
+      }
+      if (result.status === "PARTIAL") {
+        partiallyNormalizedRecords += 1;
+      }
+      return [result.value];
+    }
+  );
 
   const componentSets: FigmaDesignSystemCatalog["componentSets"] = flattened
     .filter((entry) => entry.node.type === "COMPONENT_SET")
-    .map((entry) => {
-      const childComponents = components.filter((component) =>
-        (entry.node.children ?? []).some((child) => child.id === component.figmaNodeId)
-      );
-      const variantAxes = childComponents.reduce<typeof childComponents[number]["variantAxes"]>(
-        (accumulator, component) => {
-          for (const axis of component.variantAxes) {
-            const existing = accumulator.find((item) => item.name === axis.name);
+    .map(
+      (entry): CatalogRecordNormalizationResult<FigmaDesignSystemCatalog["componentSets"][number]> => {
+        const childComponents = components.filter((component) =>
+          (entry.node.children ?? []).some((child) => child.id === component.figmaNodeId)
+        );
+        const safeName =
+          typeof entry.node.name === "string" && entry.node.name.trim().length > 0
+            ? entry.node.name
+            : `Unnamed component set ${entry.node.id}`;
+        const warnings: string[] = [];
+        const catalogWarnings: FigmaDesignSystemCatalog["warnings"] = [];
 
-            if (existing) {
-              existing.values = [...new Set([...existing.values, ...axis.values])];
-            } else {
-              accumulator.push({
-                name: axis.name,
-                values: [...axis.values],
-                originalNames: [...axis.originalNames]
-              });
+        try {
+          const variantAxes = childComponents.reduce<
+            typeof childComponents[number]["variantAxes"]
+          >((accumulator, component) => {
+            for (const axis of component.variantAxes) {
+              const existing = accumulator.find((item) => item.name === axis.name);
+
+              if (existing) {
+                existing.values = [...new Set([...existing.values, ...axis.values])];
+                existing.originalNames = [
+                  ...new Set([...existing.originalNames, ...axis.originalNames])
+                ];
+              } else {
+                accumulator.push({
+                  name: axis.name,
+                  values: [...axis.values],
+                  originalNames: [...axis.originalNames]
+                });
+              }
             }
+
+            return accumulator;
+          }, []);
+          let partial = false;
+
+          if (
+            entry.node.description !== undefined &&
+            typeof entry.node.description !== "string"
+          ) {
+            partial = true;
+            warnings.push(
+              "Component set description metadata was malformed and was skipped."
+            );
+            catalogWarnings.push(
+              createNormalizationCatalogWarning({
+                code: "FIGMA_COMPONENT_SET_NORMALIZATION_PARTIAL",
+                message:
+                  "Component set description metadata had an unexpected runtime shape and was skipped.",
+                nodeId: entry.node.id,
+                fieldName: "description"
+              })
+            );
           }
 
-          return accumulator;
-        },
-        []
-      );
-      const warnings = [];
+          if (variantAxes.length === 0) {
+            warnings.push("No variant axes detected.");
+          }
 
-      if (variantAxes.length === 0) {
-        warnings.push("No variant axes detected.");
+          if (
+            entry.node.children !== undefined &&
+            !Array.isArray(entry.node.children)
+          ) {
+            partial = true;
+            warnings.push(
+              "Component set child metadata was malformed and was normalized defensively."
+            );
+            catalogWarnings.push(
+              createNormalizationCatalogWarning({
+                code: "FIGMA_COMPONENT_SET_NORMALIZATION_PARTIAL",
+                message:
+                  "Component set child metadata had an unexpected runtime shape and was normalized defensively.",
+                nodeId: entry.node.id,
+                fieldName: "children"
+              })
+            );
+          }
+
+          return {
+            status: partial ? "PARTIAL" : "NORMALIZED",
+            value: {
+              id: createStableId("catalog", entry.node.id.replace(/[^a-zA-Z0-9]/g, "")),
+              ...(entry.node.key ? { key: entry.node.key } : {}),
+              name: safeName,
+              ...(typeof entry.node.description === "string" && entry.node.description.length > 0
+                ? { description: entry.node.description }
+                : {}),
+              nodeReference: buildNodeReference(
+                {
+                  ...entry.node,
+                  name: safeName
+                },
+                entry.path,
+                entry.pageName
+              ),
+              componentIds: childComponents.map((component) => component.id),
+              variantAxes,
+              missingVariantCombinations: [],
+              ...(childComponents[0]?.variants.length
+                ? {
+                    defaultVariant: Object.fromEntries(
+                      childComponents[0].variants.map((variant) => [
+                        variant.property,
+                        variant.value
+                      ])
+                    )
+                  }
+                : {}),
+              structuralDivergence:
+                new Set(
+                  childComponents.map((component) => component.structuralFingerprint)
+                ).size > 1,
+              warnings
+            },
+            warnings,
+            catalogWarnings
+          };
+        } catch {
+          return {
+            status: "SKIPPED",
+            warnings: ["A malformed component set record was skipped during normalization."],
+            catalogWarnings: [
+              createNormalizationCatalogWarning({
+                code: "FIGMA_COMPONENT_SET_NORMALIZATION_SKIPPED",
+                message:
+                  "A component set record could not be normalized safely and was skipped.",
+                nodeId: entry.node.id
+              })
+            ]
+          };
+        }
       }
-
-      return {
-        id: createStableId("catalog", entry.node.id.replace(/[^a-zA-Z0-9]/g, "")),
-        ...(entry.node.key ? { key: entry.node.key } : {}),
-        name: entry.node.name,
-        ...(entry.node.description ? { description: entry.node.description } : {}),
-        nodeReference: buildNodeReference(entry.node, entry.path, entry.pageName),
-        componentIds: childComponents.map((component) => component.id),
-        variantAxes,
-        missingVariantCombinations: [],
-        defaultVariant:
-          childComponents[0]?.variants.length
-            ? Object.fromEntries(
-                childComponents[0].variants.map((variant) => [
-                  variant.property,
-                  variant.value
-                ])
-              )
-            : undefined,
-        structuralDivergence:
-          new Set(childComponents.map((component) => component.structuralFingerprint)).size > 1,
-        warnings
-      };
+    )
+    .flatMap((result) => {
+      normalizationCatalogWarnings.push(...result.catalogWarnings);
+      if (result.status === "SKIPPED") {
+        skippedNormalizationRecords += 1;
+        return [];
+      }
+      if (result.status === "PARTIAL") {
+        partiallyNormalizedRecords += 1;
+      }
+      return [result.value];
     });
 
   const variableCollections: FigmaDesignSystemCatalog["variableCollections"] =
@@ -730,6 +1213,11 @@ const normalizeCatalog = (
     .digest("hex");
 
   const limitations = (bundle.partialFailures ?? []).map((failure) => failure.message);
+  if (partiallyNormalizedRecords > 0 || skippedNormalizationRecords > 0) {
+    limitations.push(
+      "Some Design System records contained malformed optional metadata. Wyndrom retained usable records and skipped only the malformed portions."
+    );
+  }
 
   return {
     catalog: {
@@ -753,7 +1241,7 @@ const normalizeCatalog = (
       styles,
       nestedRelationships,
       searchIndex,
-      warnings,
+      warnings: [...warnings, ...normalizationCatalogWarnings],
       catalogVersion: {
         schemaVersion: CURRENT_SCHEMA_VERSION,
         capturedAt: now,
@@ -764,7 +1252,12 @@ const normalizeCatalog = (
         incomplete: (bundle.partialFailures?.length ?? 0) > 0
       }
     },
-    limitations
+    limitations,
+    normalizationMetrics: {
+      partiallyNormalizedRecords,
+      skippedNormalizationRecords,
+      normalizationWarnings: normalizationCatalogWarnings.length
+    }
   };
 };
 
@@ -933,10 +1426,34 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
     }
 
     try {
-      const { catalog, limitations } = normalizeCatalog(
+      const { catalog, limitations, normalizationMetrics } = normalizeCatalog(
         sourceBundleResult.value,
         parsedRequest.data
       );
+      const rawComponentRecordCount = flattenNodes(sourceBundleResult.value.document).filter(
+        (entry) =>
+          entry.node.type === "COMPONENT" || entry.node.type === "COMPONENT_SET"
+      ).length;
+
+      if (
+        rawComponentRecordCount > 0 &&
+        catalog.components.length === 0 &&
+        catalog.componentSets.length === 0
+      ) {
+        throw new FigmaDomainError({
+          code: "FIGMA_CATALOG_NORMALIZATION_FAILED",
+          message:
+            "Figma catalog normalization failed because no usable component identities remained.",
+          retryable: false,
+          details: {
+            category: "figma_catalog_normalization",
+            rawComponentRecordCount,
+            skippedNormalizationRecords:
+              normalizationMetrics.skippedNormalizationRecords
+          }
+        });
+      }
+
       const parsedCatalogResult = FigmaDesignSystemCatalogSchema.safeParse(catalog);
       if (!parsedCatalogResult.success) {
         const firstIssue = parsedCatalogResult.error.issues[0];
@@ -984,15 +1501,65 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
         catalogId: parsedCatalog.id,
         auditId: audit.id,
         status:
-          (sourceBundleResult.value.partialFailures?.length ?? 0) > 0
+          (sourceBundleResult.value.partialFailures?.length ?? 0) > 0 ||
+          normalizationMetrics.partiallyNormalizedRecords > 0 ||
+          normalizationMetrics.skippedNormalizationRecords > 0
             ? "PARTIALLY_COMPLETED"
             : "COMPLETED",
         fromCache: false,
         failedStages: sourceBundleResult.value.partialFailures ?? [],
         endpointResults: sourceBundleResult.value.endpointResults ?? [],
-        ...(sourceBundleResult.value.loadingMetrics
-          ? { loadingMetrics: sourceBundleResult.value.loadingMetrics }
-          : {}),
+        loadingMetrics: {
+          publishedComponents:
+            sourceBundleResult.value.loadingMetrics?.publishedComponents ??
+            parsedCatalog.components.filter((component) => component.published).length,
+          indexedComponents:
+            sourceBundleResult.value.loadingMetrics?.indexedComponents ??
+            parsedCatalog.components.length,
+          rawIndexRecords:
+            sourceBundleResult.value.loadingMetrics?.rawIndexRecords ??
+            rawComponentRecordCount,
+          normalizedRecords:
+            sourceBundleResult.value.loadingMetrics?.normalizedRecords ??
+            parsedCatalog.components.length + parsedCatalog.componentSets.length,
+          partiallyNormalizedRecords:
+            normalizationMetrics.partiallyNormalizedRecords,
+          demandedSemanticRoles:
+            sourceBundleResult.value.loadingMetrics?.demandedSemanticRoles ?? 0,
+          prefilteredCandidates:
+            sourceBundleResult.value.loadingMetrics?.prefilteredCandidates ??
+            parsedCatalog.components.length,
+          hydratedCandidates:
+            sourceBundleResult.value.loadingMetrics?.hydratedCandidates ??
+            parsedCatalog.components.length,
+          eligibleCandidates:
+            sourceBundleResult.value.loadingMetrics?.eligibleCandidates ??
+            parsedCatalog.components.length,
+          componentSetsHydrated:
+            sourceBundleResult.value.loadingMetrics?.componentSetsHydrated ??
+            parsedCatalog.componentSets.length,
+          skippedUnrelatedComponents:
+            sourceBundleResult.value.loadingMetrics?.skippedUnrelatedComponents ?? 0,
+          malformedRecordsSkipped:
+            (sourceBundleResult.value.loadingMetrics?.malformedRecordsSkipped ?? 0) +
+            normalizationMetrics.skippedNormalizationRecords,
+          normalizationWarnings: normalizationMetrics.normalizationWarnings,
+          publicationEvidenceRetained:
+            sourceBundleResult.value.loadingMetrics?.publicationEvidenceRetained ?? 0,
+          hydrationMergeFallbacks:
+            sourceBundleResult.value.loadingMetrics?.hydrationMergeFallbacks ?? 0,
+          hydrationRequests: sourceBundleResult.value.loadingMetrics?.hydrationRequests ?? 0,
+          largestHydrationBatch:
+            sourceBundleResult.value.loadingMetrics?.largestHydrationBatch ?? 0,
+          largestResponseBytes:
+            sourceBundleResult.value.loadingMetrics?.largestResponseBytes ?? 0,
+          sizeGuardTriggers:
+            sourceBundleResult.value.loadingMetrics?.sizeGuardTriggers ?? 0,
+          candidateBudgetReached:
+            sourceBundleResult.value.loadingMetrics?.candidateBudgetReached ?? false,
+          cacheHits: sourceBundleResult.value.loadingMetrics?.cacheHits ?? 0,
+          cacheMisses: sourceBundleResult.value.loadingMetrics?.cacheMisses ?? 0
+        },
         startedAt,
         completedAt: new Date().toISOString()
       });

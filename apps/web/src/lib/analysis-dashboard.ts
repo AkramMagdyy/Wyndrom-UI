@@ -408,6 +408,9 @@ export interface DesignSystemSnapshot {
     totalVariables: number;
     totalStyles: number;
     indexedComponents?: number;
+    rawIndexRecords?: number;
+    normalizedRecords?: number;
+    partiallyNormalizedRecords?: number;
     demandedSemanticRoles?: number;
     prefilteredCandidates?: number;
     hydratedCandidates?: number;
@@ -415,6 +418,9 @@ export interface DesignSystemSnapshot {
     componentSetsHydrated?: number;
     skippedUnrelatedComponents?: number;
     malformedRecordsSkipped?: number;
+    normalizationWarnings?: number;
+    publicationEvidenceRetained?: number;
+    hydrationMergeFallbacks?: number;
     hydrationRequests?: number;
     largestHydrationBatch?: number;
     largestResponseBytes?: number;
@@ -4320,6 +4326,15 @@ const projectDesignSystemSnapshot = (
     ...(typeof artifact.summary.indexedComponents === "number"
       ? { indexedComponents: artifact.summary.indexedComponents }
       : {}),
+    ...(typeof artifact.summary.rawIndexRecords === "number"
+      ? { rawIndexRecords: artifact.summary.rawIndexRecords }
+      : {}),
+    ...(typeof artifact.summary.normalizedRecords === "number"
+      ? { normalizedRecords: artifact.summary.normalizedRecords }
+      : {}),
+    ...(typeof artifact.summary.partiallyNormalizedRecords === "number"
+      ? { partiallyNormalizedRecords: artifact.summary.partiallyNormalizedRecords }
+      : {}),
     ...(typeof artifact.summary.demandedSemanticRoles === "number"
       ? { demandedSemanticRoles: artifact.summary.demandedSemanticRoles }
       : {}),
@@ -4340,6 +4355,15 @@ const projectDesignSystemSnapshot = (
       : {}),
     ...(typeof artifact.summary.malformedRecordsSkipped === "number"
       ? { malformedRecordsSkipped: artifact.summary.malformedRecordsSkipped }
+      : {}),
+    ...(typeof artifact.summary.normalizationWarnings === "number"
+      ? { normalizationWarnings: artifact.summary.normalizationWarnings }
+      : {}),
+    ...(typeof artifact.summary.publicationEvidenceRetained === "number"
+      ? { publicationEvidenceRetained: artifact.summary.publicationEvidenceRetained }
+      : {}),
+    ...(typeof artifact.summary.hydrationMergeFallbacks === "number"
+      ? { hydrationMergeFallbacks: artifact.summary.hydrationMergeFallbacks }
       : {}),
     ...(typeof artifact.summary.hydrationRequests === "number"
       ? { hydrationRequests: artifact.summary.hydrationRequests }
