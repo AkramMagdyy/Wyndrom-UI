@@ -33,7 +33,26 @@ const createDeterministicId = (
 const toPublicationStatus = (input: {
   published?: boolean;
   key?: string;
-}): "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN" => {
+  publicationEvidence?: {
+    publicationStatus: "LOCAL_ONLY" | "PUBLISHED" | "UNVERIFIED" | "INVALID";
+  };
+}): "PUBLISHED" | "LOCAL_ONLY" | "UNVERIFIED" | "INVALID" | "UNKNOWN" => {
+  if (input.publicationEvidence?.publicationStatus === "PUBLISHED") {
+    return "PUBLISHED";
+  }
+
+  if (input.publicationEvidence?.publicationStatus === "UNVERIFIED") {
+    return "UNVERIFIED";
+  }
+
+  if (input.publicationEvidence?.publicationStatus === "INVALID") {
+    return "INVALID";
+  }
+
+  if (input.publicationEvidence?.publicationStatus === "LOCAL_ONLY") {
+    return "LOCAL_ONLY";
+  }
+
   if (input.published === true || typeof input.key === "string") {
     return "PUBLISHED";
   }
@@ -53,40 +72,50 @@ const inferLibraryStatus = (catalog: FigmaDesignSystemCatalog): {
   publishedComponentSets: number;
   localOnlyComponents: number;
 } => {
-  const publishedComponents = catalog.components.filter((component) => component.published).length;
+  const publishedOrVerifiedComponents = catalog.components.filter(
+    (component) =>
+      component.published ||
+      component.publicationEvidence?.publicationStatus === "PUBLISHED" ||
+      typeof component.key === "string"
+  ).length;
   const publishedComponentSets = catalog.componentSets.filter((componentSet) => Boolean(componentSet.key)).length;
-  const localOnlyComponents = catalog.components.filter((component) => !component.published).length;
+  const localOnlyComponents = catalog.components.filter(
+    (component) =>
+      !component.published &&
+      component.publicationEvidence?.publicationStatus !== "PUBLISHED" &&
+      !component.key
+  ).length;
 
   if (catalog.components.length === 0) {
     return {
       status: "NO_REUSABLE_COMPONENTS",
       crossFileInstanceReady: false,
       explanation: "No reusable Figma components were discovered in the source file.",
-      publishedComponents,
+      publishedComponents: publishedOrVerifiedComponents,
       publishedComponentSets,
       localOnlyComponents
     };
   }
 
-  if (publishedComponents > 0 && localOnlyComponents === 0) {
+  if (publishedOrVerifiedComponents > 0 && localOnlyComponents === 0) {
     return {
       status: "PUBLISHED_READY",
       crossFileInstanceReady: true,
       explanation:
         "Published component keys are available, so this source can support future cross-file instances.",
-      publishedComponents,
+      publishedComponents: publishedOrVerifiedComponents,
       publishedComponentSets,
       localOnlyComponents
     };
   }
 
-  if (publishedComponents > 0) {
+  if (publishedOrVerifiedComponents > 0) {
     return {
       status: "PARTIALLY_PUBLISHED",
       crossFileInstanceReady: true,
       explanation:
         "Published components are available, but some discovered assets remain local-only.",
-      publishedComponents,
+      publishedComponents: publishedOrVerifiedComponents,
       publishedComponentSets,
       localOnlyComponents
     };
@@ -97,7 +126,7 @@ const inferLibraryStatus = (catalog: FigmaDesignSystemCatalog): {
     crossFileInstanceReady: false,
     explanation:
       "Components were discovered, but no published component keys are available for cross-file instances.",
-    publishedComponents,
+    publishedComponents: publishedOrVerifiedComponents,
     publishedComponentSets,
     localOnlyComponents
   };
@@ -505,8 +534,14 @@ export const buildDesignSystemDiscoveryArtifact = (input: {
         : {}),
       publicationStatus: toPublicationStatus({
         published: component.published,
-        ...(component.key ? { key: component.key } : {})
+        ...(component.key ? { key: component.key } : {}),
+        ...(component.publicationEvidence
+          ? { publicationEvidence: component.publicationEvidence }
+          : {})
       }),
+      ...(component.publicationEvidence
+        ? { publicationEvidence: component.publicationEvidence }
+        : {}),
       variantProperties: Object.fromEntries(
         component.variants.map((variant) => [variant.property, variant.value])
       ),
@@ -626,6 +661,22 @@ export const buildDesignSystemDiscoveryArtifact = (input: {
           }
         : {}),
       publicationStatus: componentSet.key ? "PUBLISHED" : "LOCAL_ONLY",
+      ...(componentSet.key
+        ? {
+            publicationEvidence: {
+              componentSetKey: componentSet.key,
+              sourceFileKey: input.catalog.fileReference.fileKey,
+              sourceKind: "PUBLISHED_COMPONENT_SET",
+              publishedEvidence: {
+                componentsEndpoint: false,
+                componentSetsEndpoint: true
+              },
+              usableComponentKey: false,
+              publicationStatus: "PUBLISHED",
+              diagnostics: []
+            }
+          }
+        : {}),
       variantAxes: componentSet.variantAxes.map((axis) => ({
         name: axis.name,
         options: axis.values,

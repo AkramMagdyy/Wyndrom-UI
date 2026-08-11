@@ -153,6 +153,45 @@ describe("destination readiness explorer", () => {
     );
   });
 
+  it("treats unverified publication states as unknown for safe filtering", async () => {
+    const snapshot = await getFixtureSnapshot();
+    const published = snapshot.destinationReadinessResults?.[0];
+    expect(published).toBeDefined();
+    if (!published) {
+      return;
+    }
+
+    const augmentedSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      destinationReadinessResults: [
+        published,
+        {
+          ...published,
+          resolutionId: `${published.resolutionId}_unverified`,
+          publicationStatus: "UNVERIFIED",
+          searchableText: `${published.searchableText} unverified`
+        }
+      ]
+    };
+
+    const filtered = filterDestinationReadinessResults(
+      getDestinationReadinessResults(augmentedSnapshot),
+      {
+        searchQuery: "",
+        status: "all",
+        publication: "unknown",
+        blockingOnly: false
+      }
+    );
+
+    expect(filtered.some((item) => item.publicationStatus === "UNVERIFIED")).toBe(true);
+    expect(
+      filtered.every((item) =>
+        ["UNKNOWN", "UNVERIFIED", "INVALID"].includes(item.publicationStatus)
+      )
+    ).toBe(true);
+  });
+
   it("selects a destination readiness row safely", async () => {
     const snapshot = await getFixtureSnapshot();
     const results = getDestinationReadinessResults(snapshot);
@@ -182,6 +221,7 @@ describe("destination readiness explorer", () => {
     expect(markup).toContain("Filter destination readiness by publication status");
     expect(markup).toContain("Blocking only");
     expect(markup).toContain("Destination readiness details");
+    expect(markup).toContain("Cross-file generation is currently blocked.");
   });
 
   it("keeps older runs backward compatible when destination readiness is missing", async () => {
@@ -238,5 +278,57 @@ describe("destination readiness explorer", () => {
 
     expect(markup).toContain("Destination file not configured.");
     expect(markup).toContain("cross-file Figma readiness");
+  });
+
+  it("renders the destination-binding-lost compatibility state safely", async () => {
+    const snapshot = await getFixtureSnapshot();
+    const bindingLostSnapshot: DashboardSnapshot = {
+      ...snapshot,
+      destinationReadinessSummary: {
+        overallStatus: "NOT_CONFIGURED",
+        destinationFileName: undefined,
+        normalizedUrl: "Not configured",
+        readAccess: "UNKNOWN",
+        writeReadiness: "NOT_AVAILABLE",
+        sameAsDesignSystem: false,
+        sourceLibraryStatus: "PUBLISHED_READY",
+        destinationLibraryAvailability: "NOT_APPLICABLE",
+        destinationLibraryVerified: false,
+        destinationLibraryExplanation: "Destination binding was lost.",
+        readyComponents: 0,
+        readyWithUnverifiedLibraryAccess: 0,
+        blockedLocalOnly: 0,
+        blockedMissingComponentKey: 0,
+        blockedLibraryUnavailable: 0,
+        reviewRequired: 0,
+        unresolved: 0,
+        notApplicable: 0,
+        readableDestination: false,
+        crossFilePotential: false,
+        truncated: false,
+        diagnostics: [
+          {
+            code: "DESTINATION_BINDING_LOST",
+            severity: "ERROR",
+            stage: "URL_VALIDATION",
+            message:
+              "Wyndrom lost the Destination File connection. Reconnect the file to continue.",
+            retryable: false
+          }
+        ]
+      },
+      destinationReadinessResults: []
+    };
+
+    const markup = await renderWorkspace({
+      nodeEnv: "production",
+      initialSnapshot: bindingLostSnapshot,
+      initialSelectedTab: "destination-readiness"
+    });
+
+    expect(markup).toContain("Destination file connection lost.");
+    expect(markup).toContain(
+      "Wyndrom lost the Destination File connection. Reconnect the file to continue."
+    );
   });
 });

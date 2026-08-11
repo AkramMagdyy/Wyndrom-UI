@@ -208,6 +208,9 @@ const toCandidate = (input: {
       ...(input.componentSet?.nodeId ? { componentSetNodeId: input.componentSet.nodeId } : {}),
       componentName: variant.component.name,
       publicationStatus: variant.component.publicationStatus,
+      ...(variant.component.publicationEvidence
+        ? { publicationEvidence: variant.component.publicationEvidence }
+        : {}),
       variantProperties: variant.component.variantProperties,
       availableVariantAxes: input.componentSet?.variantAxes ?? [],
       componentProperties: propertyResolution.componentProperties,

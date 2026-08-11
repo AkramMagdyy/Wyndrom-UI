@@ -116,11 +116,10 @@ export class DeterministicDestinationReadinessService
 
     if (sameAsDesignSystem) {
       appendDiagnostic(diagnostics, {
-        code: "DESTINATION_MATCHES_DESIGN_SYSTEM",
+        code: "DESIGN_SYSTEM_DESTINATION_SAME_FILE",
         severity: "ERROR",
         stage: "SOURCE_DESTINATION_CHECK",
-        message:
-          "Destination file must be different from the Design System source file.",
+        message: "Choose a separate Figma file for the generated design.",
         retryable: false
       });
     }
@@ -219,8 +218,25 @@ export class DeterministicDestinationReadinessService
         candidate?.crossFileInstanceEligible
       );
       const publicationStatus = candidate?.publicationStatus ?? "UNKNOWN";
+      const destinationAvailability =
+        publicationStatus === "PUBLISHED" && phase4CrossFileEligible
+          ? libraryAvailabilityStatus
+          : publicationStatus === "LOCAL_ONLY"
+            ? "NOT_APPLICABLE"
+            : componentKeyAvailable
+              ? "UNVERIFIED"
+              : "NOT_APPLICABLE";
       const blockingReasons: string[] = [];
       const warnings: string[] = [];
+      let generationEligibility:
+        | "READY"
+        | "READY_WITH_UNVERIFIED_DESTINATION"
+        | "REVIEW_REQUIRED"
+        | "BLOCKED_LOCAL_ONLY"
+        | "BLOCKED_MISSING_KEY"
+        | "BLOCKED_DESTINATION_UNAVAILABLE"
+        | "BLOCKED_RESOLUTION_UNRESOLVED"
+        | "NOT_APPLICABLE" = "NOT_APPLICABLE";
       let destinationStatus:
         | "READY"
         | "READY_WITH_UNVERIFIED_LIBRARY_ACCESS"
@@ -233,6 +249,7 @@ export class DeterministicDestinationReadinessService
 
       if (resolution.status === "NOT_APPLICABLE") {
         destinationStatus = "NOT_APPLICABLE";
+        generationEligibility = "NOT_APPLICABLE";
         if (
           resolution.generationPolicy === "CREATE_EDITABLE_FRAME" ||
           resolution.generationPolicy === "CREATE_TEXT" ||
@@ -249,11 +266,13 @@ export class DeterministicDestinationReadinessService
           resolution.generationPolicy === "CREATE_PRIMITIVE"
         ) {
           destinationStatus = "NOT_APPLICABLE";
+          generationEligibility = "NOT_APPLICABLE";
           warnings.push(
             "Semantic fallback avoids blocking destination readiness."
           );
         } else {
           destinationStatus = "BLOCKED_RESOLUTION_UNRESOLVED";
+          generationEligibility = "BLOCKED_RESOLUTION_UNRESOLVED";
           blockingReasons.push("Phase 4 resolution is unresolved.");
         }
       } else if (resolution.status === "REVIEW_REQUIRED") {
@@ -262,27 +281,35 @@ export class DeterministicDestinationReadinessService
           resolution.generationPolicy !== "MATCH_COMPONENT"
         ) {
           destinationStatus = "NOT_APPLICABLE";
+          generationEligibility = "NOT_APPLICABLE";
           warnings.push("Semantic fallback avoids human review for this element.");
         } else {
           destinationStatus = "REVIEW_REQUIRED";
+          generationEligibility = "REVIEW_REQUIRED";
           warnings.push("Phase 4 resolution still requires review.");
         }
       } else if (publicationStatus === "LOCAL_ONLY") {
         destinationStatus = "BLOCKED_LOCAL_ONLY";
+        generationEligibility = "BLOCKED_LOCAL_ONLY";
         blockingReasons.push("Selected component is local-only and cannot be used cross-file.");
       } else if (!componentKeyAvailable) {
         destinationStatus = "BLOCKED_MISSING_COMPONENT_KEY";
+        generationEligibility = "BLOCKED_MISSING_KEY";
         blockingReasons.push("Selected component does not expose a reusable component key.");
       } else if (!phase4CrossFileEligible) {
         destinationStatus = "REVIEW_REQUIRED";
+        generationEligibility = "REVIEW_REQUIRED";
         warnings.push("Phase 4 did not confirm cross-file instance eligibility.");
       } else if (libraryAvailabilityStatus === "VERIFIED_UNAVAILABLE") {
         destinationStatus = "BLOCKED_LIBRARY_UNAVAILABLE";
+        generationEligibility = "BLOCKED_DESTINATION_UNAVAILABLE";
         blockingReasons.push("Destination file cannot access the source library.");
       } else if (libraryAvailabilityStatus === "VERIFIED_AVAILABLE") {
         destinationStatus = "READY";
+        generationEligibility = "READY";
       } else {
         destinationStatus = "READY_WITH_UNVERIFIED_LIBRARY_ACCESS";
+        generationEligibility = "READY_WITH_UNVERIFIED_DESTINATION";
         warnings.push("Destination library availability remains unverified.");
       }
 
@@ -299,9 +326,18 @@ export class DeterministicDestinationReadinessService
         ...(candidate?.componentSetName
           ? { componentSetName: candidate.componentSetName }
           : {}),
+        ...(candidate?.componentKey ? { componentKey: candidate.componentKey } : {}),
+        ...(candidate?.componentSetKey
+          ? { componentSetKey: candidate.componentSetKey }
+          : {}),
         componentKeyAvailable,
         publicationStatus,
+        ...(candidate?.publicationEvidence
+          ? { publicationEvidence: candidate.publicationEvidence }
+          : {}),
         phase4CrossFileEligible,
+        destinationAvailability,
+        generationEligibility,
         destinationStatus,
         blockingReasons,
         warnings
@@ -347,9 +383,7 @@ export class DeterministicDestinationReadinessService
 
     const overallStatus = blocking
       ? "BLOCKED"
-      : !input.destination.fileKey
-        ? "NOT_CONFIGURED"
-        : input.metadata.writeReadiness === "UNVERIFIED" ||
+      : input.metadata.writeReadiness === "UNVERIFIED" ||
             (!libraryAvailabilityVerified &&
               !policy.allowUnverifiedLibraryAvailability)
           ? "UNVERIFIED"

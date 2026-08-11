@@ -2049,6 +2049,7 @@ export const FigmaComponentDefinitionSchema = z.object({
   source: z.enum(["local", "library", "fixture"]),
   published: z.boolean().default(false),
   remote: z.boolean().default(false),
+  publicationEvidence: z.lazy(() => FigmaComponentPublicationEvidenceSchema).optional(),
   componentSetId: z.string().optional(),
   properties: z.array(FigmaComponentPropertySchema),
   variantAxes: z.array(FigmaVariantAxisSchema).default([]),
@@ -2364,8 +2365,38 @@ export const DesignSystemLibraryStatusSchema = z.enum([
 export const DesignSystemPublicationStatusSchema = z.enum([
   "PUBLISHED",
   "LOCAL_ONLY",
+  "UNVERIFIED",
+  "INVALID",
   "UNKNOWN"
 ]);
+
+export const FigmaPublicationSourceKindSchema = z.enum([
+  "LOCAL_MAIN_COMPONENT",
+  "PUBLISHED_COMPONENT",
+  "PUBLISHED_COMPONENT_SET"
+]);
+
+export const FigmaPublicationEvidenceDiagnosticSchema = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1).max(240),
+  retryable: z.boolean().default(false)
+});
+
+export const FigmaComponentPublicationEvidenceSchema = z.object({
+  componentKey: z.string().min(1).optional(),
+  componentSetKey: z.string().min(1).optional(),
+  sourceFileKey: z.string().min(1),
+  sourceKind: FigmaPublicationSourceKindSchema,
+  publishedEvidence: z.object({
+    componentsEndpoint: z.boolean().default(false),
+    componentSetsEndpoint: z.boolean().default(false),
+    componentDetailEndpoint: z.boolean().optional()
+  }),
+  usableComponentKey: z.boolean().default(false),
+  remoteMetadata: z.boolean().optional(),
+  publicationStatus: z.enum(["LOCAL_ONLY", "PUBLISHED", "UNVERIFIED", "INVALID"]),
+  diagnostics: z.array(FigmaPublicationEvidenceDiagnosticSchema).default([])
+});
 
 export const DesignSystemVariantAxisSchema = z.object({
   name: z.string().min(1),
@@ -2422,6 +2453,7 @@ export const DesignSystemComponentRecordSchema = z.object({
   componentSetKey: z.string().optional(),
   componentSetName: z.string().optional(),
   publicationStatus: DesignSystemPublicationStatusSchema,
+  publicationEvidence: FigmaComponentPublicationEvidenceSchema.optional(),
   variantProperties: z.record(z.string(), z.string()).default({}),
   propertyDefinitions: z.array(DesignSystemPropertyDefinitionSchema).default([]),
   geometry: z
@@ -2459,6 +2491,7 @@ export const DesignSystemComponentSetRecordSchema = z.object({
   pageId: StableIdSchema.optional(),
   pageName: z.string().optional(),
   publicationStatus: DesignSystemPublicationStatusSchema,
+  publicationEvidence: FigmaComponentPublicationEvidenceSchema.optional(),
   variantAxes: z.array(DesignSystemVariantAxisSchema).default([]),
   propertyDefinitions: z.array(DesignSystemPropertyDefinitionSchema).default([]),
   componentIds: z.array(StableIdSchema).default([]),
@@ -2802,6 +2835,7 @@ export const ResolvedComponentCandidateSchema = z.object({
   componentName: z.string().min(1),
   componentSetName: z.string().min(1).optional(),
   publicationStatus: DesignSystemPublicationStatusSchema,
+  publicationEvidence: FigmaComponentPublicationEvidenceSchema.optional(),
   variantProperties: z.record(z.string(), z.string()).default({}),
   availableVariantAxes: z.array(DesignSystemVariantAxisSchema).default([]),
   componentProperties: z.array(ResolvedComponentPropertySchema).default([]),
@@ -2957,6 +2991,17 @@ export const DestinationLibraryAvailabilityStatusSchema = z.enum([
   "UNKNOWN"
 ]);
 
+export const DestinationComponentGenerationEligibilitySchema = z.enum([
+  "READY",
+  "READY_WITH_UNVERIFIED_DESTINATION",
+  "REVIEW_REQUIRED",
+  "BLOCKED_LOCAL_ONLY",
+  "BLOCKED_MISSING_KEY",
+  "BLOCKED_DESTINATION_UNAVAILABLE",
+  "BLOCKED_RESOLUTION_UNRESOLVED",
+  "NOT_APPLICABLE"
+]);
+
 export const DestinationComponentEligibilityStatusSchema = z.enum([
   "READY",
   "READY_WITH_UNVERIFIED_LIBRARY_ACCESS",
@@ -2993,9 +3038,14 @@ export const DestinationComponentEligibilityRecordSchema = z.object({
   semanticRole: z.string().min(1).max(64).optional(),
   componentName: z.string().min(1).optional(),
   componentSetName: z.string().min(1).optional(),
+  componentKey: z.string().min(1).optional(),
+  componentSetKey: z.string().min(1).optional(),
   componentKeyAvailable: z.boolean().default(false),
   publicationStatus: DesignSystemPublicationStatusSchema,
+  publicationEvidence: FigmaComponentPublicationEvidenceSchema.optional(),
   phase4CrossFileEligible: z.boolean().default(false),
+  destinationAvailability: DestinationLibraryAvailabilityStatusSchema,
+  generationEligibility: DestinationComponentGenerationEligibilitySchema,
   destinationStatus: DestinationComponentEligibilityStatusSchema,
   blockingReasons: z.array(z.string().min(1).max(200)).default([]),
   warnings: z.array(z.string().min(1).max(200)).default([])

@@ -122,8 +122,56 @@ describe("destination readiness resolver", () => {
     expect(resolved.value.summary.overallStatus).toBe("BLOCKED");
     expect(
       resolved.value.diagnostics.some(
-        (item) => item.code === "DESTINATION_MATCHES_DESIGN_SYSTEM"
+        (item) => item.code === "DESIGN_SYSTEM_DESTINATION_SAME_FILE"
       )
     ).toBe(true);
+  });
+
+  it("separates publication evidence, destination availability, and generation eligibility", async () => {
+    const service = new DeterministicDestinationReadinessService();
+    const prerequisites = await loadFixturePrerequisites();
+
+    const resolved = await service.resolve({
+      runId: prerequisites.runId,
+      destination: {
+        normalizedUrl: "https://www.figma.com/design/ZyX987654321/FleetOps-Generated",
+        fileKey: "ZyX987654321",
+        fileLabel: "FleetOps Generated"
+      },
+      designSystem: prerequisites.designSystem,
+      componentResolution: prerequisites.componentResolution,
+      metadata: {
+        accessStatus: "READABLE",
+        writeReadiness: "UNVERIFIED",
+        readable: true,
+        fileName: "FleetOps Generated",
+        libraryAvailabilityStatus: "POTENTIALLY_AVAILABLE",
+        libraryAvailabilityVerified: false,
+        libraryAvailabilityExplanation:
+          "Published component keys exist, but final destination availability is still unverified."
+      }
+    });
+
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) {
+      return;
+    }
+
+    const publishedCandidate = resolved.value.componentEligibility.find(
+      (item) =>
+        item.publicationStatus === "PUBLISHED" && item.componentKeyAvailable
+    );
+
+    expect(publishedCandidate).toBeDefined();
+    expect(publishedCandidate?.publicationStatus).toBe("PUBLISHED");
+    expect(publishedCandidate?.componentKeyAvailable).toBe(true);
+    expect(["POTENTIALLY_AVAILABLE", "UNVERIFIED"]).toContain(
+      publishedCandidate?.destinationAvailability
+    );
+    expect([
+      "READY_WITH_UNVERIFIED_DESTINATION",
+      "REVIEW_REQUIRED",
+      "BLOCKED_RESOLUTION_UNRESOLVED"
+    ]).toContain(publishedCandidate?.generationEligibility);
   });
 });

@@ -113,6 +113,35 @@ describe("real source binding", () => {
     );
   });
 
+  it("preserves destination binding in the run request when only the real source binding provides it", () => {
+    const config = parseConfig({
+      NODE_ENV: "test",
+      ANALYSIS_ALLOW_REAL_MODE: "true"
+    });
+
+    const input = resolveRealInputFromEnvironment({
+      projectId: "project_realwebtest",
+      productId: "product_realwebtest",
+      productionUrl: "https://submitted.example.com/",
+      figmaLink: "https://www.figma.com/design/RealSourceKey123/Tepra-System",
+      destinationLink:
+        "https://www.figma.com/design/RealDestination456/Generated-File"
+    });
+
+    const request = createRealAnalysisRunRequest(config, {
+      ...input,
+      destinationFigma: undefined
+    });
+
+    expect(request.configuration.realSourceBinding?.destination?.fileKey).toBe(
+      "RealDestination456"
+    );
+    expect(request.configuration.destinationFigma?.fileKey).toBe("RealDestination456");
+    expect(request.configuration.destinationFigma?.normalizedUrl).toBe(
+      "https://www.figma.com/design/RealDestination456/Generated-File"
+    );
+  });
+
   it("sends X-Figma-Token and classifies a missing Design System file safely", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify({ err: "not found" }), {
@@ -139,7 +168,7 @@ describe("real source binding", () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.code).toBe("FIGMA_DESIGN_SYSTEM_FILE_NOT_FOUND");
+      expect(result.error.code).toBe("FIGMA_RESOURCE_NOT_FOUND");
       expect(result.error.details?.httpStatus).toBe(404);
     }
   });

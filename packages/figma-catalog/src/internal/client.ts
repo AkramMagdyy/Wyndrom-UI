@@ -757,7 +757,10 @@ const toStageFailure = (
 const buildScopedDocument = (
   document: RawFigmaNode,
   detailedNodes: RawFigmaNode[],
-  pageReferences: Map<string, FigmaPageReference>
+  pageReferences: Map<string, FigmaPageReference>,
+  publicationRecords: IndexedFigmaComponentRecord[],
+  componentSetSummaries: Record<string, RawFigmaComponentSetSummary>,
+  fileKey: string
 ): RawFigmaNode => {
   const pages = (document.children ?? [])
     .filter((child) => child.type === "CANVAS")
@@ -768,19 +771,86 @@ const buildScopedDocument = (
   const pagesById = new Map(pages.map((page) => [page.id, page]));
   const pagesByName = new Map(pages.map((page) => [page.name, page]));
   const unmatched: RawFigmaNode[] = [];
+  const publicationByNodeId = new Map(
+    publicationRecords
+      .filter((record) => Boolean(record.nodeId))
+      .map((record) => [record.nodeId as string, record] as const)
+  );
+  const componentSetByNodeId = new Map(
+    Object.values(componentSetSummaries)
+      .filter((summary): summary is RawFigmaComponentSetSummary & { node_id: string } =>
+        Boolean(summary.node_id)
+      )
+      .map((summary) => [summary.node_id, summary] as const)
+  );
 
   for (const node of detailedNodes) {
+    const publicationRecord = publicationByNodeId.get(node.id);
+    const componentSetSummary = componentSetByNodeId.get(node.id);
+    const publicationComponentSetKey =
+      publicationRecord?.componentSetKey ?? componentSetSummary?.key;
+    const publicationEvidence: RawFigmaNode["publicationEvidence"] =
+      publicationRecord || componentSetSummary
+        ? {
+            ...(publicationRecord?.sourceKind === "COMPONENT" &&
+            publicationRecord.componentKey
+              ? { componentKey: publicationRecord.componentKey }
+              : {}),
+            ...(typeof publicationComponentSetKey === "string" &&
+            publicationComponentSetKey.length > 0
+              ? {
+                  componentSetKey: publicationComponentSetKey
+                }
+              : {}),
+            sourceFileKey: fileKey,
+            sourceKind:
+              publicationRecord?.sourceKind === "COMPONENT_SET"
+                ? "PUBLISHED_COMPONENT_SET"
+                : publicationRecord?.published
+                  ? "PUBLISHED_COMPONENT"
+                  : "LOCAL_MAIN_COMPONENT",
+            publishedEvidence: {
+              componentsEndpoint: Boolean(publicationRecord),
+              componentSetsEndpoint: Boolean(publicationComponentSetKey),
+              componentDetailEndpoint: Boolean(publicationRecord)
+            },
+            usableComponentKey: Boolean(publicationRecord?.componentKey),
+            ...(typeof publicationRecord?.remote === "boolean"
+              ? { remoteMetadata: publicationRecord.remote }
+              : {}),
+            publicationStatus:
+              publicationRecord?.published || componentSetSummary?.key
+                ? "PUBLISHED"
+                : publicationRecord
+                  ? "UNVERIFIED"
+                  : "LOCAL_ONLY",
+            diagnostics: []
+          }
+        : undefined;
+    const enrichedNode: RawFigmaNode =
+      publicationRecord || componentSetSummary
+        ? {
+            ...node,
+            ...(publicationRecord?.componentKey && !node.key
+              ? { key: publicationRecord.componentKey }
+              : {}),
+            ...(typeof publicationRecord?.remote === "boolean" && node.remote === undefined
+              ? { remote: publicationRecord.remote }
+              : {}),
+            ...(publicationEvidence ? { publicationEvidence } : {})
+          }
+        : node;
     const pageReference = pageReferences.get(node.id);
     const targetPage =
       (pageReference?.pageId ? pagesById.get(pageReference.pageId) : undefined) ??
       (pageReference?.pageName ? pagesByName.get(pageReference.pageName) : undefined);
 
     if (targetPage) {
-      targetPage.children = [...(targetPage.children ?? []), node];
+      targetPage.children = [...(targetPage.children ?? []), enrichedNode];
       continue;
     }
 
-    unmatched.push(node);
+    unmatched.push(enrichedNode);
   }
 
   return {
@@ -1064,14 +1134,11 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       maxTotalDetailedComponents: DEFAULT_MAX_TOTAL_DETAILED_COMPONENTS
     });
     const selectedComponentKeySet = new Set(selectedCandidates.selectedComponentKeys);
-    const selectedComponentSummaries = Object.fromEntries(
-      Object.entries(componentSummaries).filter(([key]) =>
-        selectedComponentKeySet.has(key)
-      )
+    const selectedComponentRecords = componentRecords.filter((record) =>
+      selectedComponentKeySet.has(record.componentKey)
     );
     const targetedNodeIds = unique(
-      componentRecords
-        .filter((record) => selectedComponentKeySet.has(record.componentKey))
+      selectedComponentRecords
         .flatMap((record) => [
           record.componentSetNodeId,
           record.nodeId
@@ -1079,13 +1146,16 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         .filter((value): value is string => Boolean(value))
     );
     const pageReferences = new Map<string, FigmaPageReference>([
-      ...Object.values(selectedComponentSummaries)
-        .filter((item): item is RawFigmaComponentSummary & { node_id: string } =>
-          Boolean(item.node_id)
+      ...selectedComponentRecords
+        .filter((record): record is IndexedFigmaComponentRecord & { nodeId: string } =>
+          Boolean(record.nodeId)
         )
-        .map(
-          (item): [string, FigmaPageReference] => [item.node_id, createPageReference(item)]
-        ),
+        .map((record): [string, FigmaPageReference] => [
+          record.nodeId,
+          {
+            ...(record.pageName ? { pageName: record.pageName } : {})
+          }
+        ]),
       ...Object.values(componentSetSummaries)
         .filter((item): item is RawFigmaComponentSetSummary & { node_id: string } =>
           Boolean(item.node_id)
@@ -1208,7 +1278,10 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       document: buildScopedDocument(
         fileResult.value.data.document,
         detailedNodesResult.value.nodes,
-        pageReferences
+        pageReferences,
+        selectedComponentRecords,
+        componentSetSummaries,
+        normalizedFileKey.value
       ),
       variableCollections,
       variables,

@@ -215,6 +215,62 @@ const createNodesResponse = (ids: string[]) => ({
   )
 });
 
+const createNodesResponseWithoutPublishedKeys = (ids: string[]) => ({
+  nodes: Object.fromEntries(
+    ids.map((id) => [
+      id,
+      {
+        document:
+          id === "2:1"
+            ? {
+                id,
+                type: "COMPONENT_SET",
+                name: "Button",
+                children: [
+                  {
+                    id: "2:10",
+                    type: "COMPONENT",
+                    name: "Type=Primary",
+                    variantProperties: {
+                      Type: "Primary"
+                    },
+                    children: []
+                  }
+                ]
+              }
+            : {
+                id,
+                type: "COMPONENT",
+                name: "Standalone Input",
+                children: []
+              }
+      }
+    ])
+  )
+});
+
+const findNodeById = (
+  nodes: Array<{ id: string; children?: Array<{ id: string; children?: unknown[] }> }> | undefined,
+  id: string
+): { id: string; key?: string; publicationEvidence?: { componentKey?: string; publicationStatus?: string; usableComponentKey?: boolean }; children?: unknown[] } | undefined => {
+  if (!nodes) {
+    return undefined;
+  }
+
+  for (const node of nodes) {
+    if (node.id === id) {
+      return node;
+    }
+
+    const childMatch = findNodeById(node.children as never[] | undefined, id);
+    if (childMatch) {
+      return childMatch;
+    }
+  }
+
+  return undefined;
+};
+
 describe("HttpFigmaApiClient", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -673,6 +729,67 @@ describe("HttpFigmaApiClient", () => {
       ])
     );
     expect(result.value.document.children?.[0]?.children?.length).toBeGreaterThan(0);
+  });
+
+  it("preserves published component evidence when hydrated detail nodes omit keys", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
+      if (url.includes("/nodes?")) {
+        return createJsonResponse(
+          200,
+          createNodesResponseWithoutPublishedKeys(["2:1", "2:20"])
+        );
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(200, {
+          meta: {
+            variableCollections: [],
+            variables: []
+          }
+        });
+      }
+
+      return createJsonResponse(200, createScopedFileResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    const componentSet = findNodeById(result.value.document.children, "2:1");
+    const standaloneComponent = findNodeById(result.value.document.children, "2:20");
+
+    expect(componentSet?.publicationEvidence?.publicationStatus).toBe("PUBLISHED");
+    expect(
+      standaloneComponent?.key ?? standaloneComponent?.publicationEvidence?.componentKey
+    ).toBe("comp_standalone");
+    expect(standaloneComponent?.publicationEvidence?.componentKey).toBe(
+      "comp_standalone"
+    );
+    expect(standaloneComponent?.publicationEvidence?.usableComponentKey).toBe(true);
   });
 
   it("returns a safe failure for invalid JSON", async () => {

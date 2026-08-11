@@ -187,6 +187,83 @@ const formatManifestStatusLabel = (value: string): string =>
     .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1).toLowerCase()}`)
     .join(" ");
 
+const getDestinationAvailabilityLabel = (value: string): string => {
+  switch (value) {
+    case "VERIFIED_AVAILABLE":
+      return "Verified destination available";
+    case "VERIFIED_UNAVAILABLE":
+      return "Verified destination unavailable";
+    case "POTENTIALLY_AVAILABLE":
+      return "Published, awaiting destination verification";
+    case "UNVERIFIED":
+      return "Destination availability unverified";
+    case "NOT_APPLICABLE":
+      return "Not applicable";
+    default:
+      return formatManifestStatusLabel(value);
+  }
+};
+
+const getGenerationEligibilityLabel = (value: string): string => {
+  switch (value) {
+    case "READY":
+      return "Cross-file ready";
+    case "READY_WITH_UNVERIFIED_DESTINATION":
+      return "Published, destination unverified";
+    case "REVIEW_REQUIRED":
+      return "Review required";
+    case "BLOCKED_LOCAL_ONLY":
+      return "Blocked: local-only component";
+    case "BLOCKED_MISSING_KEY":
+      return "Blocked: missing component key";
+    case "BLOCKED_DESTINATION_UNAVAILABLE":
+      return "Blocked: destination unavailable";
+    case "BLOCKED_RESOLUTION_UNRESOLVED":
+      return "Blocked: unresolved resolution";
+    case "NOT_APPLICABLE":
+      return "Not applicable";
+    default:
+      return formatManifestStatusLabel(value);
+  }
+};
+
+const getDestinationReadinessHeadline = (
+  overallStatus: string
+): { title: string; copy: string } => {
+  switch (overallStatus) {
+    case "READY":
+      return {
+        title: "Your editable design is ready to connect to Figma.",
+        copy:
+          "Wyndrom verified a reusable path from the matched Design System into the Destination File."
+      };
+    case "REVIEW_REQUIRED":
+      return {
+        title: "Wyndrom found reusable Design System components.",
+        copy:
+          "Final library access will be verified when Figma connects, and some items still need review before generation."
+      };
+    case "BLOCKED":
+      return {
+        title: "Cross-file generation is currently blocked.",
+        copy:
+          "One or more selected matches cannot yet be reused safely in the Destination File."
+      };
+    case "NOT_CONFIGURED":
+      return {
+        title: "Destination file not configured.",
+        copy:
+          "Older runs remain compatible, but this run cannot validate cross-file Figma readiness until a separate destination file is supplied."
+      };
+    default:
+      return {
+        title: "Destination readiness is available.",
+        copy:
+          "Review source publication evidence and destination access before generating an editable design."
+      };
+  }
+};
+
 const formatReviewQueueHeadline = (classifiedType: string): string =>
   `${classifiedType} requires review`;
 
@@ -4204,15 +4281,37 @@ export default function AnalysisWorkspace(props: {
                       </div>
                     ) : (
                       <>
+                        <div className={styles.emptyState}>
+                          <h4 className={styles.emptyTitle}>
+                            {getDestinationReadinessHeadline(
+                              destinationReadinessSummary.overallStatus
+                            ).title}
+                          </h4>
+                          <p className={styles.emptyCopy}>
+                            {getDestinationReadinessHeadline(
+                              destinationReadinessSummary.overallStatus
+                            ).copy}
+                          </p>
+                        </div>
+
                         <div className={styles.inlineList}>
                           <span className={styles.tag}>
-                            Overall: {destinationReadinessSummary.overallStatus.replaceAll("_", " ")}
+                            Overall:{" "}
+                            {formatManifestStatusLabel(
+                              destinationReadinessSummary.overallStatus
+                            )}
                           </span>
                           <span className={styles.tag}>
-                            Read access: {destinationReadinessSummary.readAccess.replaceAll("_", " ")}
+                            Read access:{" "}
+                            {formatManifestStatusLabel(
+                              destinationReadinessSummary.readAccess
+                            )}
                           </span>
                           <span className={styles.tag}>
-                            Write readiness: {destinationReadinessSummary.writeReadiness.replaceAll("_", " ")}
+                            Write readiness:{" "}
+                            {formatManifestStatusLabel(
+                              destinationReadinessSummary.writeReadiness
+                            )}
                           </span>
                           <span className={styles.tag}>
                             Same file: {destinationReadinessSummary.sameAsDesignSystem ? "Yes" : "No"}
@@ -4253,15 +4352,16 @@ export default function AnalysisWorkspace(props: {
                           <div className={styles.definitionItem}>
                             <span className={styles.definitionLabel}>Source library</span>
                             <p className={styles.definitionValue}>
-                              {destinationReadinessSummary.sourceLibraryStatus.replaceAll("_", " ")}
+                              {formatManifestStatusLabel(
+                                destinationReadinessSummary.sourceLibraryStatus
+                              )}
                             </p>
                           </div>
                           <div className={styles.definitionItem}>
                             <span className={styles.definitionLabel}>Destination library</span>
                             <p className={styles.definitionValue}>
-                              {destinationReadinessSummary.destinationLibraryAvailability.replaceAll(
-                                "_",
-                                " "
+                              {getDestinationAvailabilityLabel(
+                                destinationReadinessSummary.destinationLibraryAvailability
                               )}{" "}
                               {destinationReadinessSummary.destinationLibraryVerified
                                 ? "(Verified)"
@@ -4333,7 +4433,7 @@ export default function AnalysisWorkspace(props: {
                               <option value="all">All publication states</option>
                               <option value="published">Published</option>
                               <option value="local_only">Local only</option>
-                              <option value="unknown">Unknown</option>
+                              <option value="unknown">Unknown or unverified</option>
                             </select>
                           </label>
                           <label className={`${styles.capturedUiField} ${styles.capturedUiToggle}`}>
@@ -4354,11 +4454,15 @@ export default function AnalysisWorkspace(props: {
 
                         {destinationReadinessSummary.overallStatus === "NOT_CONFIGURED" ? (
                           <div className={styles.emptyState}>
-                            <h4 className={styles.emptyTitle}>Destination file not configured.</h4>
+                            <h4 className={styles.emptyTitle}>
+                              {destinationReadinessSummary.diagnostics[0]?.code ===
+                              "DESTINATION_BINDING_LOST"
+                                ? "Destination file connection lost."
+                                : "Destination file not configured."}
+                            </h4>
                             <p className={styles.emptyCopy}>
-                              Older runs remain compatible, but this run cannot validate
-                              cross-file Figma readiness until a separate destination
-                              file is supplied.
+                              {destinationReadinessSummary.diagnostics[0]?.message ??
+                                "Older runs remain compatible, but this run cannot validate cross-file Figma readiness until a separate destination file is supplied."}
                             </p>
                           </div>
                         ) : filteredDestinationReadinessResults.length > 0 ? (
@@ -4400,18 +4504,33 @@ export default function AnalysisWorkspace(props: {
                                               : styles.statusPending
                                       }`}
                                     >
-                                      {item.destinationStatus.replaceAll("_", " ")}
+                                      {formatManifestStatusLabel(item.destinationStatus)}
                                     </span>
                                   </div>
                                   <div className={styles.capturedUiMeta}>
-                                    <span>Publication: {item.publicationStatus.replaceAll("_", " ")}</span>
-                                    <span>Component key: {item.componentKeyAvailable ? "Available" : "Missing"}</span>
-                                    <span>Cross-file: {item.phase4CrossFileEligible ? "Yes" : "No"}</span>
+                                    <span>
+                                      Publication:{" "}
+                                      {getDesignSystemPublicationStatusLabel(
+                                        item.publicationStatus
+                                      )}
+                                    </span>
+                                    <span>
+                                      Destination:{" "}
+                                      {getDestinationAvailabilityLabel(
+                                        item.destinationAvailability
+                                      )}
+                                    </span>
+                                    <span>
+                                      Eligibility:{" "}
+                                      {getGenerationEligibilityLabel(
+                                        item.generationEligibility
+                                      )}
+                                    </span>
                                   </div>
                                   <p className={styles.capturedUiPreview}>
                                     {item.blockingReasons[0] ??
                                       item.warnings[0] ??
-                                      "Ready for later reconstruction planning."}
+                                      "Ready for connect-and-generate verification."}
                                   </p>
                                 </button>
                               ))}
@@ -4428,7 +4547,9 @@ export default function AnalysisWorkspace(props: {
                                       Destination readiness details
                                     </h4>
                                     <span className={styles.tag}>
-                                      {selectedDestinationReadiness.destinationStatus.replaceAll("_", " ")}
+                                      {formatManifestStatusLabel(
+                                        selectedDestinationReadiness.destinationStatus
+                                      )}
                                     </span>
                                   </div>
                                   <div className={styles.capturedUiDefinitionGrid}>
@@ -4459,13 +4580,55 @@ export default function AnalysisWorkspace(props: {
                                     <div className={styles.definitionItem}>
                                       <span className={styles.definitionLabel}>Publication</span>
                                       <p className={styles.definitionValue}>
-                                        {selectedDestinationReadiness.publicationStatus.replaceAll("_", " ")}
+                                        {getDesignSystemPublicationStatusLabel(
+                                          selectedDestinationReadiness.publicationStatus
+                                        )}
                                       </p>
                                     </div>
                                     <div className={styles.definitionItem}>
-                                      <span className={styles.definitionLabel}>Phase 4 cross-file eligible</span>
+                                      <span className={styles.definitionLabel}>
+                                        Destination availability
+                                      </span>
                                       <p className={styles.definitionValue}>
-                                        {selectedDestinationReadiness.phase4CrossFileEligible ? "Yes" : "No"}
+                                        {getDestinationAvailabilityLabel(
+                                          selectedDestinationReadiness.destinationAvailability
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Generation eligibility
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {getGenerationEligibilityLabel(
+                                          selectedDestinationReadiness.generationEligibility
+                                        )}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Phase 4 cross-file eligible
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.phase4CrossFileEligible
+                                          ? "Yes"
+                                          : "No"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>Component key</span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.componentKey ??
+                                          "Not available"}
+                                      </p>
+                                    </div>
+                                    <div className={styles.definitionItem}>
+                                      <span className={styles.definitionLabel}>
+                                        Component set key
+                                      </span>
+                                      <p className={styles.definitionValue}>
+                                        {selectedDestinationReadiness.componentSetKey ??
+                                          "Not available"}
                                       </p>
                                     </div>
                                     <div className={styles.definitionItem}>

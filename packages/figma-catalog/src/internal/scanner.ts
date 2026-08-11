@@ -400,8 +400,13 @@ const normalizeCatalog = (
         source: (bundle.fileKey.startsWith("fixture") ? "fixture" : "local") as
           | "fixture"
           | "local",
-        published: Boolean(entry.node.key),
+        published:
+          entry.node.publicationEvidence?.publicationStatus === "PUBLISHED" ||
+          Boolean(entry.node.key),
         remote: Boolean(entry.node.remote),
+        ...(entry.node.publicationEvidence
+          ? { publicationEvidence: entry.node.publicationEvidence }
+          : {}),
         ...(entry.parentNode?.type === "COMPONENT_SET"
           ? {
               componentSetId: createStableId(

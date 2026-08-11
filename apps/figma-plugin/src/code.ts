@@ -142,7 +142,9 @@ async function createNodeForManifestNode(node) {
       if (node.fallback?.decision === "PLACEHOLDER_REQUIRED" || node.fallback?.decision === "PRIMITIVE_ALLOWED") {
         return buildPlaceholder(node, "component-import-failed");
       }
-      throw error;
+      const importError = new Error("Figma could not import the published component into the destination file.");
+      importError.name = "FIGMA_COMPONENT_IMPORT_FAILED";
+      throw importError;
     }
   }
   if (node.kind === "TEXT") {
@@ -344,8 +346,12 @@ async function executeManifest(payload) {
         progress: completedOperations + " / " + payload.reconstructionManifest.operations.length + " operations"
       });
     } catch (error) {
+      const diagnosticCode =
+        error instanceof Error && error.name === "FIGMA_COMPONENT_IMPORT_FAILED"
+          ? "FIGMA_COMPONENT_IMPORT_FAILED"
+          : "FIGMA_PLUGIN_EXECUTION_FAILED";
       diagnostics.push({
-        code: "FIGMA_PLUGIN_EXECUTION_FAILED",
+        code: diagnosticCode,
         severity: "ERROR",
         stage: "OPERATION_EXECUTION",
         message: error instanceof Error ? error.message.slice(0, 220) : "Plugin execution failed.",

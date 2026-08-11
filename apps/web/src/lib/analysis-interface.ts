@@ -676,6 +676,10 @@ export const getDesignSystemPublicationStatusLabel = (
       return "Published";
     case "LOCAL_ONLY":
       return "Local only";
+    case "UNVERIFIED":
+      return "Published, destination unverified";
+    case "INVALID":
+      return "Published metadata invalid";
     case "UNKNOWN":
       return "Unknown";
     case "PUBLISHED_READY":
@@ -996,11 +1000,27 @@ export const filterDestinationReadinessResults = (
       }
     }
 
-    if (
-      filters.publication !== "all" &&
-      item.publicationStatus.toLowerCase() !== filters.publication
-    ) {
-      return false;
+    if (filters.publication !== "all") {
+      if (
+        filters.publication === "published" &&
+        item.publicationStatus !== "PUBLISHED"
+      ) {
+        return false;
+      }
+
+      if (
+        filters.publication === "local_only" &&
+        item.publicationStatus !== "LOCAL_ONLY"
+      ) {
+        return false;
+      }
+
+      if (
+        filters.publication === "unknown" &&
+        !["UNKNOWN", "UNVERIFIED", "INVALID"].includes(item.publicationStatus)
+      ) {
+        return false;
+      }
     }
 
     if (filters.blockingOnly && !normalizedStatus.startsWith("blocked")) {

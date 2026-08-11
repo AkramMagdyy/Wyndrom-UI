@@ -215,6 +215,21 @@ const createDesignSystem = (): DesignSystemDiscoveryArtifact => ({
       componentSetKey: "button-set-key",
       componentSetName: "Button",
       publicationStatus: "PUBLISHED",
+      publicationEvidence: {
+        componentKey: "button-primary-key",
+        componentSetKey: "button-set-key",
+        sourceFileKey: "fixture-key",
+        sourceKind: "PUBLISHED_COMPONENT",
+        publishedEvidence: {
+          componentsEndpoint: true,
+          componentSetsEndpoint: true,
+          componentDetailEndpoint: true
+        },
+        usableComponentKey: true,
+        remoteMetadata: true,
+        publicationStatus: "PUBLISHED",
+        diagnostics: []
+      },
       variantProperties: {
         Type: "Primary",
         State: "Default",
@@ -593,6 +608,12 @@ describe("component instance resolver", () => {
     );
 
     expect(button?.selectedCandidate?.crossFileInstanceEligible).toBe(true);
+    expect(button?.selectedCandidate?.publicationEvidence?.publicationStatus).toBe(
+      "PUBLISHED"
+    );
+    expect(button?.selectedCandidate?.publicationEvidence?.usableComponentKey).toBe(
+      true
+    );
     expect(button?.selectedCandidate?.variantProperties.Type).toBe("Primary");
     expect(
       fieldGroup?.selectedCandidate?.textAssignments.some((assignment) =>

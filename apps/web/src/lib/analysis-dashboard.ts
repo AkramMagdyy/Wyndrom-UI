@@ -479,7 +479,7 @@ export interface DesignSystemComponentSnapshot {
   description?: string;
   pageName?: string;
   componentSetName?: string;
-  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNVERIFIED" | "INVALID" | "UNKNOWN";
   variantProperties: Record<string, string>;
   propertyDefinitions: Array<{
     name: string;
@@ -520,7 +520,7 @@ export interface DesignSystemComponentSetSnapshot {
   nodeId: string;
   componentSetKey?: string;
   name: string;
-  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNVERIFIED" | "INVALID" | "UNKNOWN";
   variantAxes: Array<{
     name: string;
     options: string[];
@@ -547,7 +547,7 @@ export interface DesignSystemStyleSnapshot {
   id: string;
   name: string;
   styleType: string;
-  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNVERIFIED" | "INVALID" | "UNKNOWN";
 }
 
 export interface ClassifiedUiElementSnapshot {
@@ -592,7 +592,7 @@ export interface ComponentResolutionResultSnapshot {
   selectedComponentId?: string;
   selectedComponentName?: string;
   selectedComponentSetName?: string;
-  publicationStatus?: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  publicationStatus?: "PUBLISHED" | "LOCAL_ONLY" | "UNVERIFIED" | "INVALID" | "UNKNOWN";
   crossFileEligible: boolean;
   confidence: number;
   confidenceLabel: "High" | "Medium" | "Low" | "Unknown";
@@ -701,9 +701,27 @@ export interface DestinationReadinessResultSnapshot {
   structureName: string;
   componentName?: string;
   componentSetName?: string;
+  componentKey?: string;
+  componentSetKey?: string;
   componentKeyAvailable: boolean;
-  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNKNOWN";
+  publicationStatus: "PUBLISHED" | "LOCAL_ONLY" | "UNVERIFIED" | "INVALID" | "UNKNOWN";
   phase4CrossFileEligible: boolean;
+  destinationAvailability:
+    | "VERIFIED_AVAILABLE"
+    | "VERIFIED_UNAVAILABLE"
+    | "POTENTIALLY_AVAILABLE"
+    | "UNVERIFIED"
+    | "NOT_APPLICABLE"
+    | "UNKNOWN";
+  generationEligibility:
+    | "READY"
+    | "READY_WITH_UNVERIFIED_DESTINATION"
+    | "REVIEW_REQUIRED"
+    | "BLOCKED_LOCAL_ONLY"
+    | "BLOCKED_MISSING_KEY"
+    | "BLOCKED_DESTINATION_UNAVAILABLE"
+    | "BLOCKED_RESOLUTION_UNRESOLVED"
+    | "NOT_APPLICABLE";
   destinationStatus:
     | "READY"
     | "READY_WITH_UNVERIFIED_LIBRARY_ACCESS"
@@ -3478,9 +3496,20 @@ const projectDestinationReadinessResults = (
             sanitizeSafeLabel(item.componentSetName, 100) ?? item.componentSetName
         }
       : {}),
+    ...(item.componentKey
+      ? { componentKey: sanitizeSafeLabel(item.componentKey, 120) ?? item.componentKey }
+      : {}),
+    ...(item.componentSetKey
+      ? {
+          componentSetKey:
+            sanitizeSafeLabel(item.componentSetKey, 120) ?? item.componentSetKey
+        }
+      : {}),
     componentKeyAvailable: item.componentKeyAvailable,
     publicationStatus: item.publicationStatus,
     phase4CrossFileEligible: item.phase4CrossFileEligible,
+    destinationAvailability: item.destinationAvailability,
+    generationEligibility: item.generationEligibility,
     destinationStatus: item.destinationStatus,
     blockingReasons: item.blockingReasons.slice(0, 4),
     warnings: item.warnings.slice(0, 4),

@@ -515,6 +515,20 @@ const validateRealSourceBinding = (
   return ok(true);
 };
 
+const resolveDestinationFigmaForRun = (
+  run: AnalysisRun
+): AnalysisRun["destinationFigma"] | undefined =>
+  run.destinationFigma ??
+  (run.realSourceBinding?.destination
+    ? {
+        normalizedUrl: run.realSourceBinding.destination.originalUrl,
+        fileKey: run.realSourceBinding.destination.fileKey,
+        ...(run.realSourceBinding.destination.fileName
+          ? { fileLabel: run.realSourceBinding.destination.fileName }
+          : {})
+      }
+    : undefined);
+
 const toConfidenceLevel = (
   value: number
 ): MatchCandidateEvaluation["score"]["confidenceLevel"] =>
@@ -2167,7 +2181,12 @@ export class AnalysisWorkspaceService {
       );
     }
 
-    if (!run.destinationFigma) {
+    const resolvedDestinationFigma = resolveDestinationFigmaForRun(run);
+
+    if (!resolvedDestinationFigma) {
+      const bindingLost =
+        run.mode === "REAL" &&
+        run.realSourceBinding?.source === "USER_SUBMITTED";
       const artifact = DestinationReadinessArtifactSchema.parse({
         schemaVersion: CURRENT_SCHEMA_VERSION,
         id: createStableId(
@@ -2230,11 +2249,12 @@ export class AnalysisWorkspaceService {
         },
         diagnostics: [
           {
-            code: "DESTINATION_URL_MISSING",
-            severity: "WARNING",
+            code: bindingLost ? "DESTINATION_BINDING_LOST" : "DESTINATION_URL_MISSING",
+            severity: bindingLost ? "ERROR" : "WARNING",
             stage: "URL_VALIDATION",
-            message:
-              "Destination Figma File is not configured for this run. Older runs remain compatible.",
+            message: bindingLost
+              ? "Wyndrom lost the Destination File connection. Reconnect the file to continue."
+              : "Destination Figma File is not configured for this run. Older runs remain compatible.",
             retryable: false
           }
         ],
@@ -2263,7 +2283,7 @@ export class AnalysisWorkspaceService {
     const result =
       await this.dependencies.destinationReadinessService.resolve({
         runId: run.id,
-        destination: run.destinationFigma,
+        destination: resolvedDestinationFigma,
         designSystem,
         componentResolution,
         metadata: metadata.value
@@ -2797,7 +2817,9 @@ export class AnalysisWorkspaceService {
       return err(bindingValidation.error);
     }
 
-    if (!run.destinationFigma) {
+    const resolvedDestinationFigma = resolveDestinationFigmaForRun(run);
+
+    if (!resolvedDestinationFigma) {
       return err(
         new DomainError({
           code: "VALIDATION_ERROR",
@@ -2811,7 +2833,7 @@ export class AnalysisWorkspaceService {
         accessStatus: "READABLE",
         writeReadiness: "UNVERIFIED",
         readable: true,
-        fileName: run.destinationFigma.fileLabel ?? "Fixture Destination File",
+        fileName: resolvedDestinationFigma.fileLabel ?? "Fixture Destination File",
         lastModified: "2026-08-03T09:00:00.000Z",
         version: "fixture-destination-v1",
         libraryAvailabilityStatus: "VERIFIED_AVAILABLE",
@@ -2841,7 +2863,7 @@ export class AnalysisWorkspaceService {
 
     try {
       const response = await fetch(
-        `${this.config.figma.apiBaseUrl}/v1/files/${run.destinationFigma.fileKey}?depth=1`,
+        `${this.config.figma.apiBaseUrl}/v1/files/${resolvedDestinationFigma.fileKey}?depth=1`,
         {
           method: "GET",
           headers: {
@@ -3187,6 +3209,17 @@ export const createRealAnalysisRunRequest = (
   }
 ): AnalysisRunRequest => {
   const analysisRunId = createStableId("analysis", randomUUID().replace(/-/g, ""));
+  const resolvedDestinationFigma =
+    input.destinationFigma ??
+    (input.sourceBinding?.destination
+      ? {
+          normalizedUrl: input.sourceBinding.destination.originalUrl,
+          fileKey: input.sourceBinding.destination.fileKey,
+          ...(input.sourceBinding.destination.fileName
+            ? { fileLabel: input.sourceBinding.destination.fileName }
+            : {})
+        }
+      : undefined);
   const sourceBinding = {
     version: "1" as const,
     runId: analysisRunId,
@@ -3201,19 +3234,19 @@ export const createRealAnalysisRunRequest = (
         ? { fileName: input.sourceBinding.designSystem.fileName }
         : {})
     },
-    ...(input.destinationFigma
+    ...(resolvedDestinationFigma
       ? {
           destination: {
             originalUrl:
               input.sourceBinding?.destination?.originalUrl ??
-              input.destinationFigma.normalizedUrl,
+              resolvedDestinationFigma.normalizedUrl,
             fileKey:
               input.sourceBinding?.destination?.fileKey ??
-              input.destinationFigma.fileKey,
+              resolvedDestinationFigma.fileKey,
             ...(input.sourceBinding?.destination?.fileName
               ? { fileName: input.sourceBinding.destination.fileName }
-              : input.destinationFigma.fileLabel
-                ? { fileName: input.destinationFigma.fileLabel }
+              : resolvedDestinationFigma.fileLabel
+                ? { fileName: resolvedDestinationFigma.fileLabel }
                 : {})
           }
         }
@@ -3258,9 +3291,9 @@ export const createRealAnalysisRunRequest = (
         forceRefresh: false
       },
       realSourceBinding: sourceBinding,
-      ...(input.destinationFigma
+      ...(resolvedDestinationFigma
         ? {
-            destinationFigma: input.destinationFigma
+            destinationFigma: resolvedDestinationFigma
           }
         : {}),
       captureConfiguration: {

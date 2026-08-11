@@ -61,6 +61,28 @@ export interface RawFigmaNode {
   documentationLinks?: Array<{ uri: string }>;
   children?: RawFigmaNode[];
   characters?: string;
+  publicationEvidence?: {
+    componentKey?: string;
+    componentSetKey?: string;
+    sourceFileKey: string;
+    sourceKind:
+      | "LOCAL_MAIN_COMPONENT"
+      | "PUBLISHED_COMPONENT"
+      | "PUBLISHED_COMPONENT_SET";
+    publishedEvidence: {
+      componentsEndpoint: boolean;
+      componentSetsEndpoint: boolean;
+      componentDetailEndpoint?: boolean;
+    };
+    usableComponentKey: boolean;
+    remoteMetadata?: boolean;
+    publicationStatus: "LOCAL_ONLY" | "PUBLISHED" | "UNVERIFIED" | "INVALID";
+    diagnostics: Array<{
+      code: string;
+      message: string;
+      retryable: boolean;
+    }>;
+  };
   style?: {
     fontFamily?: string;
     fontWeight?: number;
