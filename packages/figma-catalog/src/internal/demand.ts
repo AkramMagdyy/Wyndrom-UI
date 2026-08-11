@@ -21,6 +21,11 @@ export interface FigmaCatalogLoadingMetrics {
   eligibleCandidates: number;
   componentSetsHydrated: number;
   skippedUnrelatedComponents: number;
+  malformedRecordsSkipped: number;
+  hydrationRequests: number;
+  largestHydrationBatch: number;
+  largestResponseBytes: number;
+  sizeGuardTriggers: number;
   candidateBudgetReached: boolean;
   cacheHits: number;
   cacheMisses: number;

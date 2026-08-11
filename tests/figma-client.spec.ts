@@ -598,7 +598,7 @@ describe("HttpFigmaApiClient", () => {
     expect(decodeURIComponent(String(nodeCalls[0]?.[0]))).not.toContain("9:200");
     expect(result.value.loadingMetrics).toMatchObject({
       publishedComponents: 4000,
-      indexedComponents: 4000,
+      indexedComponents: 4001,
       demandedSemanticRoles: 2
     });
     expect(result.value.loadingMetrics?.hydratedCandidates).toBeLessThan(30);
@@ -799,7 +799,7 @@ describe("HttpFigmaApiClient", () => {
     }
 
     expect(result.value.partialFailures).toEqual([
-      {
+      expect.objectContaining({
         stage: "variables",
         retryable: true,
         message: "Figma rate limit exceeded.",
@@ -807,9 +807,111 @@ describe("HttpFigmaApiClient", () => {
         code: "FIGMA_RATE_LIMITED",
         category: "RATE_LIMIT",
         httpStatus: 429,
-        optional: true
-      }
+        optional: true,
+        pathCategory: "FILE_VARIABLES",
+        required: false
+      })
     ]);
+  });
+
+  it("falls back to shallow file metadata when published component indexes are empty", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, {
+          error: false,
+          status: 200,
+          meta: {
+            components: {}
+          }
+        });
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, {
+          error: false,
+          status: 200,
+          meta: {
+            component_sets: {}
+          }
+        });
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(400, { error: true });
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(403, { error: true });
+      }
+
+      if (url.includes("/nodes?")) {
+        return createJsonResponse(200, createNodesResponse(["2:1"]));
+      }
+
+      return createJsonResponse(200, {
+        ...createScopedFileResponse(),
+        components: {
+          comp_primary: {
+            key: "comp_primary",
+            node_id: "2:10",
+            name: "Primary Button",
+            componentSetId: "2:1",
+            containing_frame: {
+              pageId: "1:1",
+              pageName: "Core"
+            }
+          }
+        },
+        componentSets: {
+          set_button: {
+            key: "set_button",
+            node_id: "2:1",
+            name: "Button",
+            containing_frame: {
+              pageId: "1:1",
+              pageName: "Core"
+            }
+          }
+        }
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz", {
+      demandProfile: {
+        roles: [
+          {
+            role: "BUTTON",
+            count: 1,
+            labels: ["Save"],
+            interactionHints: ["interactive"]
+          }
+        ],
+        requiredFamilies: ["BUTTON"],
+        optionalFamilies: [],
+        repeatedPatterns: []
+      }
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.loadingMetrics).toMatchObject({
+      publishedComponents: 1,
+      indexedComponents: 1,
+      hydratedCandidates: 1,
+      componentSetsHydrated: 1
+    });
+    expect(result.value.document.children?.[0]?.children?.[0]?.type).toBe("COMPONENT_SET");
   });
 
   it("keeps required component data usable when styles fail with HTTP 400", async () => {

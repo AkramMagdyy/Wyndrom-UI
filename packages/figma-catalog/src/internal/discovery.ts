@@ -227,19 +227,7 @@ const createDiagnostics = (input: {
     }
 
     const classifiedCode =
-      endpointResult.error?.code === "FIGMA_BAD_REQUEST"
-        ? "FIGMA_BAD_REQUEST"
-        : endpointResult.error?.code === "FIGMA_AUTHENTICATION_FAILED"
-          ? "FIGMA_AUTHENTICATION_FAILED"
-          : endpointResult.error?.code === "FIGMA_AUTHORIZATION_FAILED"
-            ? "FIGMA_AUTHORIZATION_FAILED"
-            : endpointResult.error?.code === "FIGMA_RESOURCE_NOT_FOUND"
-              ? "FIGMA_RESOURCE_NOT_FOUND"
-              : endpointResult.error?.code === "FIGMA_RATE_LIMITED"
-                ? "FIGMA_RATE_LIMITED"
-                : endpointResult.error?.code === "FIGMA_REMOTE_SERVICE_FAILED"
-                  ? "FIGMA_REMOTE_SERVICE_FAILED"
-                  : "DESIGN_SYSTEM_METADATA_FAILED";
+      endpointResult.error?.code ?? "DESIGN_SYSTEM_METADATA_FAILED";
 
     diagnostics.push({
       code: classifiedCode,
@@ -839,6 +827,16 @@ export const buildDesignSystemDiscoveryArtifact = (input: {
               input.scanResult.loadingMetrics.componentSetsHydrated,
             skippedUnrelatedComponents:
               input.scanResult.loadingMetrics.skippedUnrelatedComponents,
+            malformedRecordsSkipped:
+              input.scanResult.loadingMetrics.malformedRecordsSkipped,
+            hydrationRequests:
+              input.scanResult.loadingMetrics.hydrationRequests,
+            largestHydrationBatch:
+              input.scanResult.loadingMetrics.largestHydrationBatch,
+            largestResponseBytes:
+              input.scanResult.loadingMetrics.largestResponseBytes,
+            sizeGuardTriggers:
+              input.scanResult.loadingMetrics.sizeGuardTriggers,
             candidateBudgetReached:
               input.scanResult.loadingMetrics.candidateBudgetReached,
             cacheHits: input.scanResult.loadingMetrics.cacheHits,

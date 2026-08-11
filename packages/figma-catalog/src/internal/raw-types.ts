@@ -135,6 +135,14 @@ export interface RawFigmaStageFailure {
     | "UNKNOWN";
   httpStatus?: number;
   optional?: boolean;
+  pathCategory?: string;
+  requestedIdCount?: number;
+  responseBytes?: number;
+  elapsedMs?: number;
+  safeSizeGuardTriggered?: boolean;
+  parsingSucceeded?: boolean;
+  parsedRecordCount?: number;
+  required?: boolean;
 }
 
 export interface RawFigmaEndpointError {
@@ -163,6 +171,14 @@ export interface RawFigmaEndpointResult<T> {
     | "VARIABLES";
   status: "SUCCESS" | "WARNING" | "FAILED";
   httpStatus?: number;
+  pathCategory?: string;
+  requestedIdCount?: number;
+  responseBytes?: number;
+  elapsedMs?: number;
+  safeSizeGuardTriggered?: boolean;
+  parsingSucceeded?: boolean;
+  parsedRecordCount?: number;
+  required?: boolean;
   data?: T;
   error?: RawFigmaEndpointError;
 }
@@ -188,6 +204,11 @@ export interface RawFigmaSourceBundle {
     eligibleCandidates: number;
     componentSetsHydrated: number;
     skippedUnrelatedComponents: number;
+    malformedRecordsSkipped: number;
+    hydrationRequests: number;
+    largestHydrationBatch: number;
+    largestResponseBytes: number;
+    sizeGuardTriggers: number;
     candidateBudgetReached: boolean;
     cacheHits: number;
     cacheMisses: number;

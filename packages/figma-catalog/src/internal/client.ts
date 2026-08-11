@@ -50,18 +50,22 @@ interface RawFigmaFrameReference {
 interface RawFigmaComponentSummary {
   key?: string;
   node_id?: string;
+  nodeId?: string;
   name: string;
   description?: string;
   containing_frame?: RawFigmaFrameReference;
+  containingFrame?: RawFigmaFrameReference;
   componentSetId?: string;
 }
 
 interface RawFigmaComponentSetSummary {
   key?: string;
   node_id?: string;
+  nodeId?: string;
   name: string;
   description?: string;
   containing_frame?: RawFigmaFrameReference;
+  containingFrame?: RawFigmaFrameReference;
 }
 
 interface RawFigmaStyleSummary {
@@ -127,6 +131,7 @@ interface IndexedFigmaComponentRecord {
   deprecated: boolean;
   remote: boolean;
   fileKey: string;
+  sourceKind: "COMPONENT" | "COMPONENT_SET";
 }
 
 interface CachedLightweightIndex {
@@ -143,6 +148,27 @@ type NodeHydrationOutcome = {
   endpointResults: Array<RawFigmaEndpointResult<unknown>>;
   cacheHits: number;
   cacheMisses: number;
+  requestCount: number;
+  largestBatch: number;
+  largestResponseBytes: number;
+  sizeGuardTriggers: number;
+};
+
+type FigmaFetchTelemetry = {
+  pathCategory: string;
+  requestedIdCount?: number;
+  responseBytes: number;
+  elapsedMs: number;
+  safeSizeGuardTriggered: boolean;
+  parsingSucceeded: boolean;
+  parsedRecordCount: number;
+  required: boolean;
+};
+
+type FetchJsonResult<T> = {
+  status: number;
+  data: T;
+  telemetry: FigmaFetchTelemetry;
 };
 
 type FigmaPageReference = {
@@ -275,27 +301,69 @@ const chunkValues = <T>(values: T[], chunkSize: number): T[][] => {
 
 const createPageReference = (
   entry?: RawFigmaComponentSummary | RawFigmaComponentSetSummary
-): FigmaPageReference => ({
-  ...(entry?.containing_frame?.pageId
-    ? { pageId: entry.containing_frame.pageId }
-    : {}),
-  ...(entry?.containing_frame?.pageName
-    ? { pageName: entry.containing_frame.pageName }
-    : {})
-});
+): FigmaPageReference => {
+  const containingFrame = entry?.containing_frame ?? entry?.containingFrame;
+  return {
+    ...(containingFrame?.pageId ? { pageId: containingFrame.pageId } : {}),
+    ...(containingFrame?.pageName ? { pageName: containingFrame.pageName } : {})
+  };
+};
+
+const normalizeComponentSummaryRecord = (
+  summary: RawFigmaComponentSummary,
+  fallbackNodeId?: string
+): RawFigmaComponentSummary => {
+  const normalizedNodeId = summary.node_id ?? summary.nodeId ?? fallbackNodeId;
+  const containingFrame = summary.containing_frame ?? summary.containingFrame;
+
+  return {
+    name: summary.name,
+    ...(summary.key ? { key: summary.key } : {}),
+    ...(normalizedNodeId ? { node_id: normalizedNodeId } : {}),
+    ...(summary.description ? { description: summary.description } : {}),
+    ...(containingFrame ? { containing_frame: containingFrame } : {}),
+    ...(summary.componentSetId ? { componentSetId: summary.componentSetId } : {})
+  };
+};
+
+const normalizeComponentSetSummaryRecord = (
+  summary: RawFigmaComponentSetSummary,
+  fallbackNodeId?: string
+): RawFigmaComponentSetSummary => {
+  const normalizedNodeId = summary.node_id ?? summary.nodeId ?? fallbackNodeId;
+  const containingFrame = summary.containing_frame ?? summary.containingFrame;
+
+  return {
+    name: summary.name,
+    ...(summary.key ? { key: summary.key } : {}),
+    ...(normalizedNodeId ? { node_id: normalizedNodeId } : {}),
+    ...(summary.description ? { description: summary.description } : {}),
+    ...(containingFrame ? { containing_frame: containingFrame } : {})
+  };
+};
 
 const normalizeComponentIndex = (
   data: RawFigmaComponentIndexResponse
-): Record<string, RawFigmaComponentSummary> => data.meta?.components ?? data.components ?? {};
+): Record<string, RawFigmaComponentSummary> =>
+  Object.fromEntries(
+    Object.entries(data.meta?.components ?? data.components ?? {}).map(([key, summary]) => [
+      key,
+      normalizeComponentSummaryRecord(summary, key)
+    ])
+  );
 
 const normalizeComponentSetIndex = (
   data: RawFigmaComponentSetIndexResponse
 ): Record<string, RawFigmaComponentSetSummary> =>
-  data.meta?.component_sets ??
-  data.meta?.componentSets ??
-  data.component_sets ??
-  data.componentSets ??
-  {};
+  Object.fromEntries(
+    Object.entries(
+      data.meta?.component_sets ??
+        data.meta?.componentSets ??
+        data.component_sets ??
+        data.componentSets ??
+        {}
+    ).map(([key, summary]) => [key, normalizeComponentSetSummaryRecord(summary, key)])
+  );
 
 const normalizeStyleIndex = (
   data: RawFigmaStyleIndexResponse
@@ -324,12 +392,16 @@ const buildIndexedComponentRecords = (input: {
   fileKey: string;
   componentSummaries: Record<string, RawFigmaComponentSummary>;
   componentSetSummaries: Record<string, RawFigmaComponentSetSummary>;
-}): IndexedFigmaComponentRecord[] =>
-  stableSortByText(
-    Object.entries(input.componentSummaries).map(([componentKey, summary]) => {
+}): IndexedFigmaComponentRecord[] => {
+  const records: IndexedFigmaComponentRecord[] = Object.entries(
+    input.componentSummaries
+  ).map(([componentKey, summary]) => {
+      const resolvedComponentKey = summary.key ?? componentKey;
       const componentSet = summary.componentSetId
         ? Object.values(input.componentSetSummaries).find(
-            (candidate) => candidate.node_id === summary.componentSetId
+            (candidate) =>
+              candidate.node_id === summary.componentSetId ||
+              candidate.key === summary.componentSetId
           )
         : undefined;
       const searchableText = [
@@ -353,7 +425,7 @@ const buildIndexedComponentRecords = (input: {
       );
 
       return {
-        componentKey,
+        componentKey: resolvedComponentKey,
         ...(summary.node_id ? { nodeId: summary.node_id } : {}),
         name: summary.name,
         ...(summary.description ? { description: summary.description } : {}),
@@ -369,11 +441,65 @@ const buildIndexedComponentRecords = (input: {
         published: true,
         deprecated: normalizedNameTokens.includes("deprecated"),
         remote: false,
-        fileKey: input.fileKey
+        fileKey: input.fileKey,
+        sourceKind: "COMPONENT"
       };
-    }),
+    });
+
+  const knownSetNodeIds = new Set(
+    records
+      .map((record) => record.componentSetNodeId)
+      .filter((value): value is string => Boolean(value))
+  );
+  const syntheticSetRecords = Object.entries(input.componentSetSummaries)
+    .filter(([, summary]) => Boolean(summary.node_id))
+    .filter(([, summary]) => !knownSetNodeIds.has(summary.node_id as string))
+    .map(([fallbackKey, summary]) => {
+      const searchableText = [
+        summary.name,
+        summary.description ?? "",
+        summary.containing_frame?.containingStateGroup?.name ?? "",
+        summary.containing_frame?.pageName ?? ""
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const normalizedNameTokens = tokenizeText(searchableText);
+      const semanticHints = unique(
+        Object.values(ROLE_HINTS).flatMap((roleTerms) =>
+          buildSemanticHints({
+            roleTerms,
+            searchableText
+          })
+        )
+      );
+
+      return {
+        componentKey: summary.key ? `set:${summary.key}` : `set-node:${fallbackKey}`,
+        ...(summary.node_id ? { nodeId: summary.node_id } : {}),
+        name: summary.name,
+        ...(summary.description ? { description: summary.description } : {}),
+        ...(summary.key ? { componentSetKey: summary.key } : {}),
+        componentSetName: summary.name,
+        ...(summary.node_id ? { componentSetNodeId: summary.node_id } : {}),
+        ...(summary.containing_frame?.pageName
+          ? { pageName: summary.containing_frame.pageName }
+          : {}),
+        normalizedNameTokens,
+        semanticHints,
+        variantPropertyNames: [],
+        published: Boolean(summary.key),
+        deprecated: normalizedNameTokens.includes("deprecated"),
+        remote: false,
+        fileKey: input.fileKey,
+        sourceKind: "COMPONENT_SET" as const
+      };
+    });
+
+  return stableSortByText(
+    [...records, ...syntheticSetRecords],
     (record) => `${record.componentSetName ?? ""}:${record.name}:${record.componentKey}`
   );
+};
 
 const rankIndexedCandidates = (input: {
   demandProfile?: SemanticComponentDemandProfile;
@@ -396,6 +522,11 @@ const rankIndexedCandidates = (input: {
     eligibleCandidates: 0,
     componentSetsHydrated: 0,
     skippedUnrelatedComponents: 0,
+    malformedRecordsSkipped: 0,
+    hydrationRequests: 0,
+    largestHydrationBatch: 0,
+    largestResponseBytes: 0,
+    sizeGuardTriggers: 0,
     candidateBudgetReached: false,
     cacheHits: 0,
     cacheMisses: 0
@@ -473,12 +604,20 @@ const rankIndexedCandidates = (input: {
   const combined = unique(
     [...selectedByRole.values()].flat().map((candidate) => candidate.key)
   );
-  const selectedComponentKeys = combined.slice(0, input.maxTotalDetailedComponents);
+  const fallbackCombined =
+    combined.length > 0
+      ? combined
+      : input.componentRecords
+          .slice(0, input.maxTotalDetailedComponents)
+          .map((record) => record.componentKey);
+  const selectedComponentKeys = fallbackCombined.slice(
+    0,
+    input.maxTotalDetailedComponents
+  );
   const selectedComponentSetNodeIds = unique(
-    [...selectedByRole.values()]
-      .flat()
-      .filter((candidate) => selectedComponentKeys.includes(candidate.key))
-      .map((candidate) => candidate.componentSetNodeId)
+    input.componentRecords
+      .filter((record) => selectedComponentKeys.includes(record.componentKey))
+      .map((record) => record.componentSetNodeId ?? record.nodeId)
       .filter((value): value is string => Boolean(value))
   );
 
@@ -500,7 +639,8 @@ const rankIndexedCandidates = (input: {
         0,
         input.componentRecords.length - selectedComponentKeys.length
       ),
-      candidateBudgetReached: selectedComponentKeys.length < combined.length
+      candidateBudgetReached:
+        selectedComponentKeys.length < Math.max(combined.length, fallbackCombined.length)
     }
   };
 };
@@ -547,6 +687,30 @@ const toEndpointFailure = (
   ...(typeof error.details?.httpStatus === "number"
     ? { httpStatus: error.details.httpStatus }
     : {}),
+  ...(typeof error.details?.pathCategory === "string"
+    ? { pathCategory: error.details.pathCategory }
+    : {}),
+  ...(typeof error.details?.requestedIdCount === "number"
+    ? { requestedIdCount: error.details.requestedIdCount }
+    : {}),
+  ...(typeof error.details?.responseBytes === "number"
+    ? { responseBytes: error.details.responseBytes }
+    : {}),
+  ...(typeof error.details?.elapsedMs === "number"
+    ? { elapsedMs: error.details.elapsedMs }
+    : {}),
+  ...(typeof error.details?.safeSizeGuardTriggered === "boolean"
+    ? { safeSizeGuardTriggered: error.details.safeSizeGuardTriggered }
+    : {}),
+  ...(typeof error.details?.parsingSucceeded === "boolean"
+    ? { parsingSucceeded: error.details.parsingSucceeded }
+    : {}),
+  ...(typeof error.details?.parsedRecordCount === "number"
+    ? { parsedRecordCount: error.details.parsedRecordCount }
+    : {}),
+  ...(typeof error.details?.required === "boolean"
+    ? { required: error.details.required }
+    : {}),
   error: {
     code: error.code,
     category: toEndpointCategory(
@@ -569,6 +733,24 @@ const toStageFailure = (
   ...(result.error?.code ? { code: result.error.code } : {}),
   ...(result.error?.category ? { category: result.error.category } : {}),
   ...(typeof result.httpStatus === "number" ? { httpStatus: result.httpStatus } : {}),
+  ...(typeof result.pathCategory === "string" ? { pathCategory: result.pathCategory } : {}),
+  ...(typeof result.requestedIdCount === "number"
+    ? { requestedIdCount: result.requestedIdCount }
+    : {}),
+  ...(typeof result.responseBytes === "number"
+    ? { responseBytes: result.responseBytes }
+    : {}),
+  ...(typeof result.elapsedMs === "number" ? { elapsedMs: result.elapsedMs } : {}),
+  ...(typeof result.safeSizeGuardTriggered === "boolean"
+    ? { safeSizeGuardTriggered: result.safeSizeGuardTriggered }
+    : {}),
+  ...(typeof result.parsingSucceeded === "boolean"
+    ? { parsingSucceeded: result.parsingSucceeded }
+    : {}),
+  ...(typeof result.parsedRecordCount === "number"
+    ? { parsedRecordCount: result.parsedRecordCount }
+    : {}),
+  ...(typeof result.required === "boolean" ? { required: result.required } : {}),
   optional
 });
 
@@ -605,6 +787,59 @@ const buildScopedDocument = (
     ...document,
     children: unmatched.length > 0 ? [...pages, ...unmatched] : pages
   };
+};
+
+const countParsedRecords = (value: unknown): number => {
+  if (!value || typeof value !== "object") {
+    return 0;
+  }
+
+  const candidate = value as Record<string, unknown>;
+
+  if (candidate.nodes && typeof candidate.nodes === "object") {
+    return Object.keys(candidate.nodes as Record<string, unknown>).length;
+  }
+
+  if (candidate.meta && typeof candidate.meta === "object") {
+    const meta = candidate.meta as Record<string, unknown>;
+    if (meta.components && typeof meta.components === "object") {
+      return Object.keys(meta.components as Record<string, unknown>).length;
+    }
+    if (meta.component_sets && typeof meta.component_sets === "object") {
+      return Object.keys(meta.component_sets as Record<string, unknown>).length;
+    }
+    if (meta.componentSets && typeof meta.componentSets === "object") {
+      return Object.keys(meta.componentSets as Record<string, unknown>).length;
+    }
+    if (meta.styles && typeof meta.styles === "object") {
+      return Array.isArray(meta.styles)
+        ? meta.styles.length
+        : Object.keys(meta.styles as Record<string, unknown>).length;
+    }
+    if (meta.variables && Array.isArray(meta.variables)) {
+      return meta.variables.length;
+    }
+    if (meta.variableCollections && Array.isArray(meta.variableCollections)) {
+      return meta.variableCollections.length;
+    }
+  }
+
+  if (candidate.components && typeof candidate.components === "object") {
+    return Object.keys(candidate.components as Record<string, unknown>).length;
+  }
+  if (candidate.componentSets && typeof candidate.componentSets === "object") {
+    return Object.keys(candidate.componentSets as Record<string, unknown>).length;
+  }
+  if (candidate.component_sets && typeof candidate.component_sets === "object") {
+    return Object.keys(candidate.component_sets as Record<string, unknown>).length;
+  }
+  if (candidate.styles && typeof candidate.styles === "object") {
+    return Array.isArray(candidate.styles)
+      ? candidate.styles.length
+      : Object.keys(candidate.styles as Record<string, unknown>).length;
+  }
+
+  return 0;
 };
 
 export class FixtureFigmaApiClient implements FigmaApiClient {
@@ -712,7 +947,16 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           status: 200,
           data: {
             components: cachedIndex.componentSummaries
-          } as RawFigmaComponentIndexResponse
+          } as RawFigmaComponentIndexResponse,
+          telemetry: {
+            pathCategory: "FILE_COMPONENTS",
+            responseBytes: 0,
+            elapsedMs: 0,
+            safeSizeGuardTriggered: false,
+            parsingSucceeded: true,
+            parsedRecordCount: Object.keys(cachedIndex.componentSummaries).length,
+            required: true
+          } satisfies FigmaFetchTelemetry
         })
       : await this.fetchJsonWithRetry<RawFigmaComponentIndexResponse>(
           `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/components`,
@@ -732,7 +976,16 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           status: 200,
           data: {
             component_sets: cachedIndex.componentSetSummaries
-          } as RawFigmaComponentSetIndexResponse
+          } as RawFigmaComponentSetIndexResponse,
+          telemetry: {
+            pathCategory: "FILE_COMPONENT_SETS",
+            responseBytes: 0,
+            elapsedMs: 0,
+            safeSizeGuardTriggered: false,
+            parsingSucceeded: true,
+            parsedRecordCount: Object.keys(cachedIndex.componentSetSummaries).length,
+            required: true
+          } satisfies FigmaFetchTelemetry
         })
       : await this.fetchJsonWithRetry<RawFigmaComponentSetIndexResponse>(
           `${this.options.apiBaseUrl}/v1/files/${normalizedFileKey.value}/component_sets`,
@@ -757,10 +1010,35 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       }
     );
 
-    const componentSummaries = cachedIndex?.componentSummaries ??
-      normalizeComponentIndex(componentsResult.value.data);
-    const componentSetSummaries = cachedIndex?.componentSetSummaries ??
-      normalizeComponentSetIndex(componentSetsResult.value.data);
+    const componentSummaries =
+      cachedIndex?.componentSummaries ??
+      (() => {
+        const endpointComponents = normalizeComponentIndex(componentsResult.value.data);
+        const fileComponents = Object.fromEntries(
+          Object.entries(fileResult.value.data.components ?? {}).map(([key, summary]) => [
+            key,
+            normalizeComponentSummaryRecord(summary, key)
+          ])
+        );
+        return Object.keys(endpointComponents).length > 0
+          ? endpointComponents
+          : fileComponents;
+      })();
+    const componentSetSummaries =
+      cachedIndex?.componentSetSummaries ??
+      (() => {
+        const endpointComponentSets = normalizeComponentSetIndex(
+          componentSetsResult.value.data
+        );
+        const fileComponentSets = Object.fromEntries(
+          Object.entries(fileResult.value.data.componentSets ?? {}).map(
+            ([key, summary]) => [key, normalizeComponentSetSummaryRecord(summary, key)]
+          )
+        );
+        return Object.keys(endpointComponentSets).length > 0
+          ? endpointComponentSets
+          : fileComponentSets;
+      })();
     const componentRecords =
       cachedIndex?.componentRecords ??
       buildIndexedComponentRecords({
@@ -846,17 +1124,20 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       {
         endpoint: "FILE",
         status: "SUCCESS",
-        httpStatus: fileResult.value.status
+        httpStatus: fileResult.value.status,
+        ...fileResult.value.telemetry
       },
       {
         endpoint: "COMPONENTS",
         status: "SUCCESS",
-        httpStatus: componentsResult.value.status
+        httpStatus: componentsResult.value.status,
+        ...componentsResult.value.telemetry
       },
       {
         endpoint: "COMPONENT_SETS",
         status: "SUCCESS",
-        httpStatus: componentSetsResult.value.status
+        httpStatus: componentSetsResult.value.status,
+        ...componentSetsResult.value.telemetry
       },
       ...detailedNodesResult.value.endpointResults
     ];
@@ -870,7 +1151,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       endpointResults.push({
         endpoint: "STYLES",
         status: "SUCCESS",
-        httpStatus: stylesResult.value.status
+        httpStatus: stylesResult.value.status,
+        ...stylesResult.value.telemetry
       });
     } else {
       const endpointFailure = toEndpointFailure("STYLES", stylesResult.error);
@@ -896,7 +1178,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       endpointResults.push({
         endpoint: "VARIABLES",
         status: "SUCCESS",
-        httpStatus: variablesResult.value.status
+        httpStatus: variablesResult.value.status,
+        ...variablesResult.value.telemetry
       });
     } else {
       const endpointFailure = toEndpointFailure("VARIABLES", variablesResult.error);
@@ -937,11 +1220,30 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       endpointResults,
       loadingMetrics: {
         ...selectedCandidates.metrics,
-        publishedComponents: componentRecords.length,
+        publishedComponents: Object.keys(componentSummaries).length,
         indexedComponents: componentRecords.length,
         hydratedCandidates: selectedCandidates.selectedComponentKeys.length,
         eligibleCandidates: selectedCandidates.selectedComponentKeys.length,
         componentSetsHydrated: selectedCandidates.selectedComponentSetNodeIds.length,
+        hydrationRequests: detailedNodesResult.value.requestCount,
+        largestHydrationBatch: detailedNodesResult.value.largestBatch,
+        largestResponseBytes: Math.max(
+          detailedNodesResult.value.largestResponseBytes,
+          fileResult.value.telemetry.responseBytes,
+          componentsResult.value.telemetry.responseBytes,
+          componentSetsResult.value.telemetry.responseBytes,
+          stylesResult.ok ? stylesResult.value.telemetry.responseBytes : 0,
+          variablesResult.ok ? variablesResult.value.telemetry.responseBytes : 0
+        ),
+        sizeGuardTriggers:
+          detailedNodesResult.value.sizeGuardTriggers +
+          [
+            fileResult.value.telemetry,
+            componentsResult.value.telemetry,
+            componentSetsResult.value.telemetry,
+            ...(stylesResult.ok ? [stylesResult.value.telemetry] : []),
+            ...(variablesResult.ok ? [variablesResult.value.telemetry] : [])
+          ].filter((telemetry) => telemetry.safeSizeGuardTriggered).length,
         cacheHits:
           selectedCandidates.metrics.cacheHits + detailedNodesResult.value.cacheHits,
         cacheMisses:
@@ -1025,7 +1327,11 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         partialFailures: [],
         endpointResults: [],
         cacheHits: 0,
-        cacheMisses: 0
+        cacheMisses: 0,
+        requestCount: 0,
+        largestBatch: 0,
+        largestResponseBytes: 0,
+        sizeGuardTriggers: 0
       });
     }
 
@@ -1052,39 +1358,63 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     const nodes: RawFigmaNode[] = [];
     const partialFailures: NonNullable<RawFigmaSourceBundle["partialFailures"]> = [];
     const endpointResults: Array<RawFigmaEndpointResult<unknown>> = [];
+    let requestCount = 0;
+    let largestBatch = 0;
+    let largestResponseBytes = 0;
+    let sizeGuardTriggers = 0;
 
-    for (let index = 0; index < batches.length; index += this.getNodeBatchConcurrency()) {
-      const concurrentBatches = batches.slice(index, index + this.getNodeBatchConcurrency());
-      const batchResults = await Promise.all(
-        concurrentBatches.map(async (batch) => {
-          const params = new URLSearchParams({
-            ids: batch.join(",")
-          });
-          const batchResult = await this.fetchJsonWithRetry<RawFigmaNodesResponse>(
-            `${this.options.apiBaseUrl}/v1/files/${fileKey}/nodes?${params.toString()}`,
-            headers,
-            {
-              endpoint: "DETAILS",
-              optionalStage: true,
-              category: "figma_targeted_nodes"
-            }
-          );
-
-          return {
-            batch,
-            batchResult
-          };
-        })
+    const fetchNodeBatch = async (
+      batch: string[]
+    ): Promise<{
+      nodes: RawFigmaNode[];
+      partialFailures: NonNullable<RawFigmaSourceBundle["partialFailures"]>;
+      endpointResults: Array<RawFigmaEndpointResult<unknown>>;
+      requestCount: number;
+      largestBatch: number;
+      largestResponseBytes: number;
+      sizeGuardTriggers: number;
+    }> => {
+      const params = new URLSearchParams({
+        ids: batch.join(",")
+      });
+      const batchResult = await this.fetchJsonWithRetry<RawFigmaNodesResponse>(
+        `${this.options.apiBaseUrl}/v1/files/${fileKey}/nodes?${params.toString()}`,
+        headers,
+        {
+          endpoint: "DETAILS",
+          optionalStage: true,
+          category: "figma_targeted_nodes"
+        }
       );
 
-      for (const { batch, batchResult } of batchResults) {
-        if (!batchResult.ok) {
-          const endpointFailure = toEndpointFailure("DETAILS", batchResult.error);
-          endpointResults.push({
-            ...endpointFailure,
-            status: "WARNING"
-          });
-          partialFailures.push(
+      if (!batchResult.ok) {
+        if (
+          batch.length > 1 &&
+          batchResult.error.code === "FIGMA_COMPONENT_DETAIL_RESPONSE_TOO_LARGE"
+        ) {
+          const midpoint = Math.ceil(batch.length / 2);
+          const left = await fetchNodeBatch(batch.slice(0, midpoint));
+          const right = await fetchNodeBatch(batch.slice(midpoint));
+          return {
+            nodes: [...left.nodes, ...right.nodes],
+            partialFailures: [...left.partialFailures, ...right.partialFailures],
+            endpointResults: [...left.endpointResults, ...right.endpointResults],
+            requestCount: 1 + left.requestCount + right.requestCount,
+            largestBatch: Math.max(batch.length, left.largestBatch, right.largestBatch),
+            largestResponseBytes: Math.max(
+              Number(batchResult.error.details?.responseBytes ?? 0),
+              left.largestResponseBytes,
+              right.largestResponseBytes
+            ),
+            sizeGuardTriggers:
+              1 + left.sizeGuardTriggers + right.sizeGuardTriggers
+          };
+        }
+
+        const endpointFailure = toEndpointFailure("DETAILS", batchResult.error);
+        return {
+          nodes: [],
+          partialFailures: [
             toStageFailure(
               {
                 ...endpointFailure,
@@ -1093,32 +1423,68 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               "details",
               true
             )
-          );
-          continue;
-        }
+          ],
+          endpointResults: [
+            {
+              ...endpointFailure,
+              status: "WARNING"
+            }
+          ],
+          requestCount: 1,
+          largestBatch: batch.length,
+          largestResponseBytes: Number(batchResult.error.details?.responseBytes ?? 0),
+          sizeGuardTriggers: batchResult.error.details?.safeSizeGuardTriggered ? 1 : 0
+        };
+      }
 
-        endpointResults.push({
-          endpoint: "DETAILS",
-          status: "SUCCESS",
-          httpStatus: batchResult.value.status
-        });
+      const returnedNodes = batch
+        .map((nodeId) => batchResult.value.data.nodes?.[nodeId]?.document)
+        .filter((node): node is RawFigmaNode => Boolean(node));
 
-        const returnedNodes = batch
-          .map((nodeId) => batchResult.value.data.nodes?.[nodeId]?.document)
-          .filter((node): node is RawFigmaNode => Boolean(node));
+      for (const node of returnedNodes) {
+        nodeDetailCache.set(
+          buildNodeCacheKey({
+            fileKey,
+            fileVersion,
+            nodeId: node.id
+          }),
+          node
+        );
+      }
 
-        for (const node of returnedNodes) {
-          nodeDetailCache.set(
-            buildNodeCacheKey({
-              fileKey,
-              fileVersion,
-              nodeId: node.id
-            }),
-            node
-          );
-        }
+      return {
+        nodes: returnedNodes,
+        partialFailures: [],
+        endpointResults: [
+          {
+            endpoint: "DETAILS",
+            status: "SUCCESS",
+            httpStatus: batchResult.value.status,
+            ...batchResult.value.telemetry
+          }
+        ],
+        requestCount: 1,
+        largestBatch: batch.length,
+        largestResponseBytes: batchResult.value.telemetry.responseBytes,
+        sizeGuardTriggers: batchResult.value.telemetry.safeSizeGuardTriggered ? 1 : 0
+      };
+    };
 
-        nodes.push(...returnedNodes);
+    for (let index = 0; index < batches.length; index += this.getNodeBatchConcurrency()) {
+      const concurrentBatches = batches.slice(index, index + this.getNodeBatchConcurrency());
+      const batchResults = await Promise.all(concurrentBatches.map(fetchNodeBatch));
+
+      for (const batchResult of batchResults) {
+        nodes.push(...batchResult.nodes);
+        partialFailures.push(...batchResult.partialFailures);
+        endpointResults.push(...batchResult.endpointResults);
+        requestCount += batchResult.requestCount;
+        largestBatch = Math.max(largestBatch, batchResult.largestBatch);
+        largestResponseBytes = Math.max(
+          largestResponseBytes,
+          batchResult.largestResponseBytes
+        );
+        sizeGuardTriggers += batchResult.sizeGuardTriggers;
       }
     }
 
@@ -1129,7 +1495,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           message: partialFailures[0]?.message ?? "Figma candidate detail hydration failed.",
           retryable: partialFailures.some((failure) => failure.retryable),
           details: {
-            category: "figma_targeted_nodes"
+            category: "figma_targeted_nodes",
+            pathCategory: "FILE_NODES_DETAIL",
+            required: true
           }
         })
       );
@@ -1140,7 +1508,11 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       partialFailures,
       endpointResults,
       cacheHits: cachedNodes.length,
-      cacheMisses: uncachedNodeIds.length
+      cacheMisses: uncachedNodeIds.length,
+      requestCount,
+      largestBatch,
+      largestResponseBytes,
+      sizeGuardTriggers
     });
   }
 
@@ -1158,13 +1530,14 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       optionalStage?: boolean;
       category: string;
     }
-  ): Promise<Result<{ status: number; data: T }, DomainError>> {
+  ): Promise<Result<FetchJsonResult<T>, DomainError>> {
     let attempt = 0;
 
     while (attempt <= this.options.maxRetries) {
       attempt += 1;
 
       try {
+        const startedAt = Date.now();
         const controller = new AbortController();
         const timeout = setTimeout(
           () => controller.abort(),
@@ -1190,6 +1563,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               retryable: false,
               details: {
                 httpStatus: response.status,
+                pathCategory: this.toPathCategory(options.endpoint),
+                required: !options.optionalStage,
                 category:
                   response.status === 401
                     ? "figma_authentication"
@@ -1208,6 +1583,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               retryable: false,
               details: {
                 httpStatus: response.status,
+                pathCategory: this.toPathCategory(options.endpoint),
+                required: !options.optionalStage,
                 category: "figma_bad_request"
               }
             })
@@ -1223,6 +1600,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               retryable: false,
               details: {
                 httpStatus: response.status,
+                pathCategory: this.toPathCategory(options.endpoint),
+                required: !options.optionalStage,
                 category: "figma_not_found"
               }
             })
@@ -1243,6 +1622,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               retryable: true,
               details: {
                 httpStatus: response.status,
+                pathCategory: this.toPathCategory(options.endpoint),
+                required: !options.optionalStage,
                 category: "figma_rate_limit"
               }
             })
@@ -1263,6 +1644,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               retryable: true,
               details: {
                 httpStatus: response.status,
+                pathCategory: this.toPathCategory(options.endpoint),
+                required: !options.optionalStage,
                 category: "figma_remote_service"
               }
             })
@@ -1278,6 +1661,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               retryable: false,
               details: {
                 httpStatus: response.status,
+                pathCategory: this.toPathCategory(options.endpoint),
+                required: !options.optionalStage,
                 category: options.category
               }
             })
@@ -1304,7 +1689,19 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           );
         }
 
-        const bodyResult = await this.readJsonResponse<T>(response, controller.signal);
+        const requestedIdCount =
+          options.endpoint === "DETAILS"
+            ? Number(
+                new URL(url).searchParams.get("ids")?.split(",").filter(Boolean)
+                  .length ?? 0
+              )
+            : undefined;
+        const bodyResult = await this.readJsonResponse<T>(response, controller.signal, {
+          endpoint: options.endpoint,
+          required: !options.optionalStage,
+          ...(typeof requestedIdCount === "number" ? { requestedIdCount } : {}),
+          startedAt
+        });
         clearTimeout(timeout);
 
         if (!bodyResult.ok) {
@@ -1313,7 +1710,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
         return ok({
           status: response.status,
-          data: bodyResult.value
+          data: bodyResult.value.data,
+          telemetry: bodyResult.value.telemetry
         });
       } catch (error) {
         const isAbortError =
@@ -1334,7 +1732,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
                 : "Figma request failed.",
             retryable: true,
             details: {
-              category: isAbortError ? "figma_timeout" : "figma_network"
+              category: isAbortError ? "figma_timeout" : "figma_network",
+              pathCategory: this.toPathCategory(options.endpoint),
+              required: !options.optionalStage
             }
           })
         );
@@ -1347,7 +1747,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         message: "Figma request exhausted retries.",
         retryable: true,
         details: {
-          category: options.category
+          category: options.category,
+          pathCategory: this.toPathCategory(options.endpoint),
+          required: !options.optionalStage
         }
       })
     );
@@ -1355,24 +1757,55 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
   private async readJsonResponse<T>(
     response: Response,
-    signal: AbortSignal
-  ): Promise<Result<T, DomainError>> {
-    const textResult = await this.readResponseText(response, signal);
+    signal: AbortSignal,
+    context: {
+      endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "DETAILS" | "STYLES" | "VARIABLES";
+      required: boolean;
+      requestedIdCount?: number;
+      startedAt: number;
+    }
+  ): Promise<Result<{ data: T; telemetry: FigmaFetchTelemetry }, DomainError>> {
+    const textResult = await this.readResponseText(response, signal, context);
 
     if (!textResult.ok) {
       return textResult;
     }
 
     try {
-      return ok(JSON.parse(textResult.value) as T);
+      const parsed = JSON.parse(textResult.value.content) as T;
+      return ok({
+        data: parsed,
+        telemetry: {
+          pathCategory: this.toPathCategory(context.endpoint),
+          ...(typeof context.requestedIdCount === "number"
+            ? { requestedIdCount: context.requestedIdCount }
+            : {}),
+          responseBytes: textResult.value.bytes,
+          elapsedMs: Date.now() - context.startedAt,
+          safeSizeGuardTriggered: false,
+          parsingSucceeded: true,
+          parsedRecordCount: countParsedRecords(parsed),
+          required: context.required
+        }
+      });
     } catch {
       return err(
         new FigmaDomainError({
-          code: "FIGMA_CATALOG_ERROR",
+          code: "FIGMA_CATALOG_INDEX_PARSE_FAILED",
           message: "Figma response contained invalid JSON.",
           retryable: false,
           details: {
-            category: "figma_invalid_json"
+            category: "figma_invalid_json",
+            pathCategory: this.toPathCategory(context.endpoint),
+            ...(typeof context.requestedIdCount === "number"
+              ? { requestedIdCount: context.requestedIdCount }
+              : {}),
+            responseBytes: textResult.value.bytes,
+            elapsedMs: Date.now() - context.startedAt,
+            safeSizeGuardTriggered: false,
+            parsingSucceeded: false,
+            parsedRecordCount: 0,
+            required: context.required
           }
         })
       );
@@ -1381,10 +1814,19 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
   private async readResponseText(
     response: Response,
-    signal: AbortSignal
-  ): Promise<Result<string, DomainError>> {
+    signal: AbortSignal,
+    context: {
+      endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "DETAILS" | "STYLES" | "VARIABLES";
+      required: boolean;
+      requestedIdCount?: number;
+      startedAt: number;
+    }
+  ): Promise<Result<{ content: string; bytes: number }, DomainError>> {
     if (!response.body) {
-      return ok("");
+      return ok({
+        content: "",
+        bytes: 0
+      });
     }
 
     const reader = response.body.getReader();
@@ -1413,7 +1855,14 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               message: "Figma request timed out.",
               retryable: true,
               details: {
-                category: "figma_timeout"
+                category: "figma_timeout",
+                pathCategory: this.toPathCategory(context.endpoint),
+                responseBytes: totalBytes,
+                elapsedMs: Date.now() - context.startedAt,
+                safeSizeGuardTriggered: false,
+                parsingSucceeded: false,
+                parsedRecordCount: 0,
+                required: context.required
               }
             })
           );
@@ -1428,13 +1877,29 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
         if (totalBytes > this.getMaxResponseBytes()) {
           await reader.cancel();
+          const oversizedCode =
+            context.endpoint === "DETAILS"
+              ? context.requestedIdCount && context.requestedIdCount <= 1
+                ? "FIGMA_COMPONENT_SET_DETAIL_RESPONSE_TOO_LARGE"
+                : "FIGMA_COMPONENT_DETAIL_RESPONSE_TOO_LARGE"
+              : "FIGMA_CATALOG_INDEX_RESPONSE_TOO_LARGE";
           return err(
             new FigmaDomainError({
-              code: "FIGMA_CATALOG_ERROR",
+              code: oversizedCode,
               message: "Figma response exceeded the safe size limit.",
               retryable: false,
               details: {
-                category: "figma_response_size"
+                category: "figma_response_size",
+                pathCategory: this.toPathCategory(context.endpoint),
+                ...(typeof context.requestedIdCount === "number"
+                  ? { requestedIdCount: context.requestedIdCount }
+                  : {}),
+                responseBytes: totalBytes,
+                elapsedMs: Date.now() - context.startedAt,
+                safeSizeGuardTriggered: true,
+                parsingSucceeded: false,
+                parsedRecordCount: 0,
+                required: context.required
               }
             })
           );
@@ -1446,6 +1911,28 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       reader.releaseLock();
     }
 
-    return ok(content);
+    return ok({
+      content,
+      bytes: totalBytes
+    });
+  }
+
+  private toPathCategory(
+    endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "DETAILS" | "STYLES" | "VARIABLES"
+  ): string {
+    switch (endpoint) {
+      case "FILE":
+        return "FILE_METADATA";
+      case "COMPONENTS":
+        return "FILE_COMPONENTS";
+      case "COMPONENT_SETS":
+        return "FILE_COMPONENT_SETS";
+      case "DETAILS":
+        return "FILE_NODES_DETAIL";
+      case "STYLES":
+        return "FILE_STYLES";
+      case "VARIABLES":
+        return "FILE_VARIABLES";
+    }
   }
 }

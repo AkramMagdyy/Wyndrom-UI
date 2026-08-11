@@ -2250,7 +2250,15 @@ export const FigmaCatalogStageFailureSchema = z.object({
     ])
     .optional(),
   httpStatus: z.number().int().positive().optional(),
-  optional: z.boolean().optional()
+  optional: z.boolean().optional(),
+  pathCategory: z.string().min(1).optional(),
+  requestedIdCount: z.number().int().nonnegative().optional(),
+  responseBytes: z.number().int().nonnegative().optional(),
+  elapsedMs: z.number().int().nonnegative().optional(),
+  safeSizeGuardTriggered: z.boolean().optional(),
+  parsingSucceeded: z.boolean().optional(),
+  parsedRecordCount: z.number().int().nonnegative().optional(),
+  required: z.boolean().optional()
 });
 
 export const FigmaCatalogEndpointErrorSchema = z.object({
@@ -2281,6 +2289,14 @@ export const FigmaCatalogEndpointResultSchema = z.object({
   ]),
   status: z.enum(["SUCCESS", "WARNING", "FAILED"]),
   httpStatus: z.number().int().positive().optional(),
+  pathCategory: z.string().min(1).optional(),
+  requestedIdCount: z.number().int().nonnegative().optional(),
+  responseBytes: z.number().int().nonnegative().optional(),
+  elapsedMs: z.number().int().nonnegative().optional(),
+  safeSizeGuardTriggered: z.boolean().optional(),
+  parsingSucceeded: z.boolean().optional(),
+  parsedRecordCount: z.number().int().nonnegative().optional(),
+  required: z.boolean().optional(),
   error: FigmaCatalogEndpointErrorSchema.optional()
 });
 
@@ -2293,6 +2309,11 @@ export const FigmaCatalogLoadingMetricsSchema = z.object({
   eligibleCandidates: z.number().int().nonnegative(),
   componentSetsHydrated: z.number().int().nonnegative(),
   skippedUnrelatedComponents: z.number().int().nonnegative(),
+  malformedRecordsSkipped: z.number().int().nonnegative().default(0),
+  hydrationRequests: z.number().int().nonnegative().default(0),
+  largestHydrationBatch: z.number().int().nonnegative().default(0),
+  largestResponseBytes: z.number().int().nonnegative().default(0),
+  sizeGuardTriggers: z.number().int().nonnegative().default(0),
   candidateBudgetReached: z.boolean().default(false),
   cacheHits: z.number().int().nonnegative().default(0),
   cacheMisses: z.number().int().nonnegative().default(0)
@@ -2507,6 +2528,11 @@ export const DesignSystemDiscoverySummarySchema = z.object({
   eligibleCandidates: z.number().int().nonnegative().optional(),
   componentSetsHydrated: z.number().int().nonnegative().optional(),
   skippedUnrelatedComponents: z.number().int().nonnegative().optional(),
+  malformedRecordsSkipped: z.number().int().nonnegative().optional(),
+  hydrationRequests: z.number().int().nonnegative().optional(),
+  largestHydrationBatch: z.number().int().nonnegative().optional(),
+  largestResponseBytes: z.number().int().nonnegative().optional(),
+  sizeGuardTriggers: z.number().int().nonnegative().optional(),
   candidateBudgetReached: z.boolean().optional(),
   cacheHits: z.number().int().nonnegative().optional(),
   cacheMisses: z.number().int().nonnegative().optional(),

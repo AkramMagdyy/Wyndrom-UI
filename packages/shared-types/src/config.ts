@@ -91,7 +91,7 @@ export const AppConfigSchema = z.object({
     requestTimeoutMs: z.number().int().positive().default(10000),
     maxRetries: z.number().int().min(0).default(2),
     maxResponseBytes: z.number().int().positive().default(8_000_000),
-    nodeBatchSize: z.number().int().positive().default(25),
+    nodeBatchSize: z.number().int().positive().default(1),
     allowCachedCatalog: z.boolean().default(true)
   }),
   ai: z.object({

@@ -483,12 +483,16 @@ const normalizeCatalog = (
         strokes: (entry.node.strokes ?? []).map((stroke) => stroke.type),
         fills: (entry.node.fills ?? []).map((fill) => fill.type),
         effects: (entry.node.effects ?? []).map((effect) => effect.type),
-        variableBindings: Object.values(entry.node.boundVariables ?? {}).map(
-          (binding) => binding.id
+        variableBindings: Object.values(entry.node.boundVariables ?? {})
+          .map((binding) => binding?.id)
+          .filter((binding): binding is string => typeof binding === "string" && binding.length > 0),
+        styleBindings: Object.values(entry.node.styles ?? {}).filter(
+          (styleId): styleId is string => typeof styleId === "string" && styleId.length > 0
         ),
-        styleBindings: Object.values(entry.node.styles ?? {}),
         exportSettings: (entry.node.exportSettings ?? []).map((item) => item.format),
-        documentationLinks: (entry.node.documentationLinks ?? []).map((item) => item.uri),
+        documentationLinks: (entry.node.documentationLinks ?? [])
+          .map((item) => item.uri)
+          .filter((uri): uri is string => typeof uri === "string" && uri.length > 0),
         deprecated: normalizeValue(entry.node.name).includes("deprecated"),
         productMetadata: entry.pageName?.toLowerCase().includes("product")
           ? { extension: "product-specific" }
@@ -928,10 +932,43 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
         sourceBundleResult.value,
         parsedRequest.data
       );
-      const parsedCatalog = FigmaDesignSystemCatalogSchema.parse(catalog);
-      const audit = FigmaCatalogAuditSummarySchema.parse(
+      const parsedCatalogResult = FigmaDesignSystemCatalogSchema.safeParse(catalog);
+      if (!parsedCatalogResult.success) {
+        const firstIssue = parsedCatalogResult.error.issues[0];
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_CATALOG_NORMALIZATION_FAILED",
+            message: "Figma catalog normalization failed.",
+            retryable: false,
+            details: {
+              category: "figma_catalog_normalization",
+              issuePath: firstIssue?.path.join(".") || "unknown",
+              issueCode: firstIssue?.code ?? "unknown"
+            }
+          })
+        );
+      }
+
+      const parsedCatalog = parsedCatalogResult.data;
+      const parsedAuditResult = FigmaCatalogAuditSummarySchema.safeParse(
         generateAuditSummary(parsedCatalog, limitations)
       );
+      if (!parsedAuditResult.success) {
+        const firstIssue = parsedAuditResult.error.issues[0];
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_CATALOG_NORMALIZATION_FAILED",
+            message: "Figma catalog audit normalization failed.",
+            retryable: false,
+            details: {
+              category: "figma_catalog_normalization",
+              issuePath: firstIssue?.path.join(".") || "unknown",
+              issueCode: firstIssue?.code ?? "unknown"
+            }
+          })
+        );
+      }
+      const audit = parsedAuditResult.data;
       await this.repositories.catalogs.save(parsedCatalog);
       await this.repositories.audits.save(audit);
 
@@ -961,7 +998,19 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
         audit,
         scanResult
       });
-    } catch {
+    } catch (error) {
+      const normalizedError =
+        error instanceof FigmaDomainError
+          ? error
+          : new FigmaDomainError({
+              code: "FIGMA_CATALOG_NORMALIZATION_FAILED",
+              message: "Figma catalog normalization failed.",
+              retryable: false,
+              details: {
+                category: "figma_catalog_normalization"
+              },
+              ...(error instanceof Error ? { cause: error } : {})
+            });
       const failed = FigmaCatalogScanResultSchema.parse({
         schemaVersion: CURRENT_SCHEMA_VERSION,
         id: createStableId("scan"),
@@ -971,8 +1020,46 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
         failedStages: [
           {
             stage: "normalize-catalog",
-            retryable: false,
-            message: "Figma catalog normalization failed."
+            retryable: normalizedError.retryable,
+            message: normalizedError.message,
+            code: normalizedError.code,
+            ...(normalizeEndpointCategory(normalizedError.details?.category)
+              ? {
+                  category: normalizeEndpointCategory(
+                    normalizedError.details?.category
+                  )
+                }
+              : {}),
+            ...(typeof normalizedError.details?.httpStatus === "number"
+              ? { httpStatus: normalizedError.details.httpStatus }
+              : {}),
+            ...(typeof normalizedError.details?.pathCategory === "string"
+              ? { pathCategory: normalizedError.details.pathCategory }
+              : {}),
+            ...(typeof normalizedError.details?.requestedIdCount === "number"
+              ? { requestedIdCount: normalizedError.details.requestedIdCount }
+              : {}),
+            ...(typeof normalizedError.details?.responseBytes === "number"
+              ? { responseBytes: normalizedError.details.responseBytes }
+              : {}),
+            ...(typeof normalizedError.details?.elapsedMs === "number"
+              ? { elapsedMs: normalizedError.details.elapsedMs }
+              : {}),
+            ...(typeof normalizedError.details?.safeSizeGuardTriggered === "boolean"
+              ? {
+                  safeSizeGuardTriggered:
+                    normalizedError.details.safeSizeGuardTriggered
+                }
+              : {}),
+            ...(typeof normalizedError.details?.parsingSucceeded === "boolean"
+              ? { parsingSucceeded: normalizedError.details.parsingSucceeded }
+              : {}),
+            ...(typeof normalizedError.details?.parsedRecordCount === "number"
+              ? { parsedRecordCount: normalizedError.details.parsedRecordCount }
+              : {}),
+            ...(typeof normalizedError.details?.required === "boolean"
+              ? { required: normalizedError.details.required }
+              : {})
           }
         ],
         endpointResults: sourceBundleResult.value.endpointResults ?? [],
@@ -981,16 +1068,7 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
       });
       await this.repositories.scans.saveResult(failed);
 
-      return err(
-        new FigmaDomainError({
-          code: "FIGMA_CATALOG_ERROR",
-          message: "Figma catalog normalization failed.",
-          retryable: false,
-          details: {
-            category: "figma_catalog_normalization"
-          }
-        })
-      );
+      return err(normalizedError);
     }
   }
 

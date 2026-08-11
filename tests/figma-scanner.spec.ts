@@ -422,6 +422,90 @@ describe("FigmaCatalogScannerService", () => {
       discovery.diagnostics.some((item) => item.code === "FIGMA_STYLES_LOAD_FAILED")
     ).toBe(true);
   });
+
+  it("sanitizes malformed optional component bindings during normalization", async () => {
+    const malformedOptionalClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        const fixture = createFixtureFigmaSourceBundle();
+        const firstComponent = fixture.document.children?.[1]?.children?.[0]?.children?.[0];
+
+        if (!firstComponent || firstComponent.type !== "COMPONENT") {
+          throw new Error("Fixture component missing.");
+        }
+
+        return {
+          ok: true,
+          value: {
+            ...fixture,
+            document: {
+              ...fixture.document,
+              children: fixture.document.children?.map((page, pageIndex) =>
+                pageIndex !== 1
+                  ? page
+                  : {
+                      ...page,
+                      children: page.children?.map((section, sectionIndex) =>
+                        sectionIndex !== 0
+                          ? section
+                          : {
+                              ...section,
+                              children: section.children?.map((node, nodeIndex) =>
+                                nodeIndex !== 0 || node.type !== "COMPONENT"
+                                  ? node
+                                  : {
+                                      ...node,
+                                      boundVariables: {
+                                        color: { id: "variable_primary" },
+                                        invalid: {},
+                                        empty: { id: "" }
+                                      },
+                                      styles: {
+                                        fill: "style_fill_primary",
+                                        malformed: 17 as never
+                                      },
+                                      documentationLinks: [
+                                        { uri: "https://example.com/component-docs" },
+                                        {} as never,
+                                        { uri: "" }
+                                      ]
+                                    }
+                              )
+                            }
+                      )
+                    }
+              )
+            }
+          }
+        };
+      }
+    };
+
+    const scanner = new FigmaCatalogScannerService(malformedOptionalClient, {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: new InMemoryFigmaCatalogScanRepository(),
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    });
+
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      id: "scan_malformedoptionalbindings"
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    const component = result.value.catalog.components[0];
+    expect(component).toBeDefined();
+    expect(component?.variableBindings).toEqual(["variable_primary"]);
+    expect(component?.styleBindings).toEqual(["style_fill_primary"]);
+    expect(component?.documentationLinks).toEqual([
+      "https://example.com/component-docs"
+    ]);
+  });
 });
 
 describe("Figma scanner fingerprints", () => {

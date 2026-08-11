@@ -414,6 +414,11 @@ export interface DesignSystemSnapshot {
     eligibleCandidates?: number;
     componentSetsHydrated?: number;
     skippedUnrelatedComponents?: number;
+    malformedRecordsSkipped?: number;
+    hydrationRequests?: number;
+    largestHydrationBatch?: number;
+    largestResponseBytes?: number;
+    sizeGuardTriggers?: number;
     candidateBudgetReached?: boolean;
     cacheHits?: number;
     cacheMisses?: number;
@@ -4303,6 +4308,21 @@ const projectDesignSystemSnapshot = (
       : {}),
     ...(typeof artifact.summary.skippedUnrelatedComponents === "number"
       ? { skippedUnrelatedComponents: artifact.summary.skippedUnrelatedComponents }
+      : {}),
+    ...(typeof artifact.summary.malformedRecordsSkipped === "number"
+      ? { malformedRecordsSkipped: artifact.summary.malformedRecordsSkipped }
+      : {}),
+    ...(typeof artifact.summary.hydrationRequests === "number"
+      ? { hydrationRequests: artifact.summary.hydrationRequests }
+      : {}),
+    ...(typeof artifact.summary.largestHydrationBatch === "number"
+      ? { largestHydrationBatch: artifact.summary.largestHydrationBatch }
+      : {}),
+    ...(typeof artifact.summary.largestResponseBytes === "number"
+      ? { largestResponseBytes: artifact.summary.largestResponseBytes }
+      : {}),
+    ...(typeof artifact.summary.sizeGuardTriggers === "number"
+      ? { sizeGuardTriggers: artifact.summary.sizeGuardTriggers }
       : {}),
     ...(typeof artifact.summary.candidateBudgetReached === "boolean"
       ? { candidateBudgetReached: artifact.summary.candidateBudgetReached }
