@@ -1548,6 +1548,36 @@ export class FigmaCatalogScannerService implements FigmaScannerService {
             sourceBundleResult.value.loadingMetrics?.publicationEvidenceRetained ?? 0,
           hydrationMergeFallbacks:
             sourceBundleResult.value.loadingMetrics?.hydrationMergeFallbacks ?? 0,
+          detailRequestsPlanned:
+            sourceBundleResult.value.loadingMetrics?.detailRequestsPlanned ?? 0,
+          detailRequestsStarted:
+            sourceBundleResult.value.loadingMetrics?.detailRequestsStarted ?? 0,
+          detailRequestsCompleted:
+            sourceBundleResult.value.loadingMetrics?.detailRequestsCompleted ?? 0,
+          detailRequestsDeduplicated:
+            sourceBundleResult.value.loadingMetrics?.detailRequestsDeduplicated ?? 0,
+          detailRequestsSkippedByEarlyStop:
+            sourceBundleResult.value.loadingMetrics?.detailRequestsSkippedByEarlyStop ??
+            0,
+          metadataOnlyMatches:
+            sourceBundleResult.value.loadingMetrics?.metadataOnlyMatches ?? 0,
+          hydrationCacheHits:
+            sourceBundleResult.value.loadingMetrics?.hydrationCacheHits ?? 0,
+          hydrationCacheMisses:
+            sourceBundleResult.value.loadingMetrics?.hydrationCacheMisses ?? 0,
+          rateLimitResponses:
+            sourceBundleResult.value.loadingMetrics?.rateLimitResponses ?? 0,
+          retryCount: sourceBundleResult.value.loadingMetrics?.retryCount ?? 0,
+          cooldownMs: sourceBundleResult.value.loadingMetrics?.cooldownMs ?? 0,
+          finalConcurrency:
+            sourceBundleResult.value.loadingMetrics?.finalConcurrency ?? 0,
+          hydrationBudgetUsed:
+            sourceBundleResult.value.loadingMetrics?.hydrationBudgetUsed ?? 0,
+          hydrationBudgetRemaining:
+            sourceBundleResult.value.loadingMetrics?.hydrationBudgetRemaining ?? 0,
+          semanticRolesResolvedWithoutHydration:
+            sourceBundleResult.value.loadingMetrics
+              ?.semanticRolesResolvedWithoutHydration ?? 0,
           hydrationRequests: sourceBundleResult.value.loadingMetrics?.hydrationRequests ?? 0,
           largestHydrationBatch:
             sourceBundleResult.value.loadingMetrics?.largestHydrationBatch ?? 0,

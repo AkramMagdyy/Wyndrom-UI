@@ -327,7 +327,7 @@ describe("HttpFigmaApiClient", () => {
     );
   });
 
-  it("uses a bounded main file depth and targeted node requests by default", async () => {
+  it("uses a bounded main file depth and deduplicated targeted node requests by default", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith("/components")) {
         return createJsonResponse(200, createComponentsResponse());
@@ -341,8 +341,12 @@ describe("HttpFigmaApiClient", () => {
         return createJsonResponse(200, createStylesResponse());
       }
 
-      if (url.includes("/nodes?")) {
-        return createJsonResponse(200, createNodesResponse(["2:1", "2:20"]));
+      if (url.includes("/nodes?ids=2%3A1")) {
+        return createJsonResponse(200, createNodesResponse(["2:1"]));
+      }
+
+      if (url.includes("/nodes?ids=2%3A20")) {
+        return createJsonResponse(200, createNodesResponse(["2:20"]));
       }
 
       if (url.endsWith("/variables/local")) {
@@ -396,13 +400,14 @@ describe("HttpFigmaApiClient", () => {
       "https://api.figma.com/v1/files/AbC123xyz/styles",
       expect.any(Object)
     );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      5,
-      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A1%2C2%3A10%2C2%3A11%2C2%3A20",
-      expect.any(Object)
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      6,
+    const nodeCalls = fetchMock.mock.calls
+      .map((call) => String(call[0]))
+      .filter((url) => url.includes("/nodes?ids="));
+    expect(nodeCalls).toEqual([
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A1",
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A20"
+    ]);
+    expect(fetchMock).toHaveBeenLastCalledWith(
       "https://api.figma.com/v1/files/AbC123xyz/variables/local",
       expect.any(Object)
     );
@@ -412,9 +417,15 @@ describe("HttpFigmaApiClient", () => {
     );
     expect(result.value.document.children?.[0]?.children).toHaveLength(2);
     expect(result.value.styles).toHaveLength(1);
+    expect(result.value.loadingMetrics).toMatchObject({
+      detailRequestsPlanned: 2,
+      detailRequestsDeduplicated: 1,
+      detailRequestsStarted: 2,
+      detailRequestsCompleted: 2
+    });
   });
 
-  it("splits targeted node requests into bounded batches", async () => {
+  it("hydrates unique node targets one request at a time in deterministic order", async () => {
     const scopedResponse = createScopedFileResponse({
       extraStandaloneComponentIds: ["2:21", "2:22", "2:23"]
     });
@@ -433,12 +444,20 @@ describe("HttpFigmaApiClient", () => {
         return createJsonResponse(200, createStylesResponse());
       }
 
-      if (url.includes("/nodes?ids=2%3A1%2C2%3A20")) {
-        return createJsonResponse(200, createNodesResponse(["2:1", "2:20"]));
+      if (url.includes("/nodes?ids=2%3A1")) {
+        return createJsonResponse(200, createNodesResponse(["2:1"]));
       }
 
-      if (url.includes("/nodes?ids=2%3A21%2C2%3A22")) {
-        return createJsonResponse(200, createNodesResponse(["2:21", "2:22"]));
+      if (url.includes("/nodes?ids=2%3A20")) {
+        return createJsonResponse(200, createNodesResponse(["2:20"]));
+      }
+
+      if (url.includes("/nodes?ids=2%3A21")) {
+        return createJsonResponse(200, createNodesResponse(["2:21"]));
+      }
+
+      if (url.includes("/nodes?ids=2%3A22")) {
+        return createJsonResponse(200, createNodesResponse(["2:22"]));
       }
 
       if (url.includes("/nodes?ids=2%3A23")) {
@@ -473,12 +492,22 @@ describe("HttpFigmaApiClient", () => {
       .map((call) => String(call[0]))
       .filter((url) => url.includes("/nodes?ids="));
     expect(nodeCalls).toEqual([
-      expect.stringContaining("/nodes?ids=2%3A1%2C2%3A10"),
-      expect.stringContaining("/nodes?ids=2%3A11%2C2%3A20"),
-      expect.stringContaining("/nodes?ids=2%3A21%2C2%3A22"),
-      expect.stringContaining("/nodes?ids=2%3A23")
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A1",
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A20",
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A21",
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A22",
+      "https://api.figma.com/v1/files/AbC123xyz/nodes?ids=2%3A23"
     ]);
     expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("/variables/local");
+    if (!result.ok) {
+      return;
+    }
+    expect(result.value.loadingMetrics).toMatchObject({
+      detailRequestsPlanned: 5,
+      detailRequestsStarted: 5,
+      detailRequestsCompleted: 5,
+      largestHydrationBatch: 1
+    });
   });
 
   it("keeps the timeout active during body consumption", async () => {
@@ -650,12 +679,14 @@ describe("HttpFigmaApiClient", () => {
     const nodeCalls = fetchMock.mock.calls.filter(([url]) =>
       String(url).includes("/nodes?")
     );
-    expect(nodeCalls).toHaveLength(1);
+    expect(nodeCalls.length).toBeGreaterThan(0);
+    expect(nodeCalls.length).toBeLessThanOrEqual(12);
     expect(decodeURIComponent(String(nodeCalls[0]?.[0]))).not.toContain("9:200");
     expect(result.value.loadingMetrics).toMatchObject({
       publishedComponents: 4000,
       indexedComponents: 4001,
-      demandedSemanticRoles: 2
+      demandedSemanticRoles: 2,
+      finalConcurrency: expect.any(Number)
     });
     expect(result.value.loadingMetrics?.hydratedCandidates).toBeLessThan(30);
     expect(result.value.loadingMetrics?.skippedUnrelatedComponents).toBeGreaterThan(3900);
@@ -859,7 +890,322 @@ describe("HttpFigmaApiClient", () => {
     const result = await client.getSourceBundle("AbC123xyz");
 
     expect(result.ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(7);
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it("honors Retry-After and records scheduler rate-limit metrics", async () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    let shouldRateLimit = true;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
+      if (url.includes("/nodes?ids=2%3A1") && shouldRateLimit) {
+        shouldRateLimit = false;
+        return new Response(JSON.stringify({ retry: true }), {
+          status: 429,
+          headers: {
+            "Content-Type": "application/json",
+            "Retry-After": "1"
+          }
+        });
+      }
+
+      if (url.includes("/nodes?ids=2%3A1")) {
+        return createJsonResponse(200, createNodesResponse(["2:1"]));
+      }
+
+      if (url.includes("/nodes?ids=2%3A20")) {
+        return createJsonResponse(200, createNodesResponse(["2:20"]));
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(200, {
+          meta: {
+            variableCollections: [],
+            variables: []
+          }
+        });
+      }
+
+      return createJsonResponse(200, createScopedFileResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.loadingMetrics).toMatchObject({
+      rateLimitResponses: 1,
+      retryCount: 1,
+      cooldownMs: expect.any(Number),
+      finalConcurrency: 1
+    });
+    expect(result.value.loadingMetrics.cooldownMs).toBeGreaterThanOrEqual(1000);
+    expect(
+      setTimeoutSpy.mock.calls.some((call) => Number(call[1]) >= 1000)
+    ).toBe(true);
+  });
+
+  it("uses bounded backoff when Retry-After is absent", async () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    let shouldRateLimit = true;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
+      if (url.includes("/nodes?ids=2%3A1") && shouldRateLimit) {
+        shouldRateLimit = false;
+        return createJsonResponse(429, { retry: true });
+      }
+
+      if (url.includes("/nodes?ids=2%3A1")) {
+        return createJsonResponse(200, createNodesResponse(["2:1"]));
+      }
+
+      if (url.includes("/nodes?ids=2%3A20")) {
+        return createJsonResponse(200, createNodesResponse(["2:20"]));
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(200, {
+          meta: {
+            variableCollections: [],
+            variables: []
+          }
+        });
+      }
+
+      return createJsonResponse(200, createScopedFileResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(result.value.loadingMetrics.rateLimitResponses).toBe(1);
+    expect(result.value.loadingMetrics.retryCount).toBe(1);
+    expect(result.value.loadingMetrics.cooldownMs).toBeGreaterThanOrEqual(400);
+    expect(
+      setTimeoutSpy.mock.calls.some((call) => Number(call[1]) >= 400 && Number(call[1]) < 1000)
+    ).toBe(true);
+  });
+
+  it("reuses component-set hydration and records deduplicated requests", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
+      if (url.includes("/nodes?ids=2%3A1")) {
+        return createJsonResponse(200, createNodesResponse(["2:1"]));
+      }
+
+      if (url.includes("/nodes?ids=2%3A20")) {
+        return createJsonResponse(200, createNodesResponse(["2:20"]));
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(200, {
+          meta: {
+            variableCollections: [],
+            variables: []
+          }
+        });
+      }
+
+      return createJsonResponse(200, createScopedFileResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(
+      fetchMock.mock.calls.filter(([url]) => String(url).includes("/nodes?ids=2%3A1"))
+    ).toHaveLength(1);
+    expect(result.value.loadingMetrics).toMatchObject({
+      detailRequestsPlanned: 2,
+      detailRequestsDeduplicated: 1,
+      componentSetsHydrated: 1
+    });
+  });
+
+  it("keeps strong metadata-only candidates without hydrating details unnecessarily", async () => {
+    const scopedResponse = {
+      ...createScopedFileResponse(),
+      components: {
+        hero_button: {
+          key: "hero_button",
+          node_id: "9:1",
+          name: "Button CTA Action",
+          componentSetId: "9:10",
+          containing_frame: {
+            pageId: "1:1",
+            pageName: "Core"
+          }
+        },
+        decorative_icon: {
+          key: "decorative_icon",
+          node_id: "9:2",
+          name: "Decorative Illustration",
+          containing_frame: {
+            pageId: "1:1",
+            pageName: "Core"
+          }
+        }
+      },
+      componentSets: {
+        set_button: {
+          key: "set_button",
+          node_id: "9:10",
+          name: "Button",
+          containing_frame: {
+            pageId: "1:1",
+            pageName: "Core"
+          }
+        }
+      }
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, {
+          meta: {
+            components: scopedResponse.components
+          }
+        });
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, {
+          meta: {
+            component_sets: scopedResponse.componentSets
+          }
+        });
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, {
+          meta: {
+            styles: {}
+          }
+        });
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(200, {
+          meta: {
+            variableCollections: [],
+            variables: []
+          }
+        });
+      }
+
+      if (url.includes("/nodes?")) {
+        throw new Error("Strong metadata-only match should not hydrate details.");
+      }
+
+      return createJsonResponse(200, scopedResponse);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz", {
+      demandProfile: {
+        roles: [
+          {
+            role: "BUTTON",
+            count: 1,
+            labels: ["CTA action"],
+            interactionHints: ["button"]
+          }
+        ],
+        requiredFamilies: ["BUTTON"],
+        optionalFamilies: [],
+        repeatedPatterns: ["cta"]
+      }
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("/nodes?"))
+    ).toBe(false);
+    expect(result.value.loadingMetrics).toMatchObject({
+      metadataOnlyMatches: 1,
+      semanticRolesResolvedWithoutHydration: 1,
+      detailRequestsPlanned: 0,
+      detailRequestsStarted: 0
+    });
+    expect(JSON.stringify(result.value.document)).toContain("METADATA_ONLY_CANDIDATE");
   });
 
   it("does not retry non-retryable failures", async () => {

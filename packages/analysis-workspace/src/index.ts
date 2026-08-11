@@ -3477,6 +3477,9 @@ export const createRealAnalysisWorkspace = (
         maxRetries: config.figma.maxRetries,
         maxResponseBytes: config.figma.maxResponseBytes,
         nodeBatchSize: config.figma.nodeBatchSize,
+        nodeBatchConcurrency: config.figma.nodeBatchConcurrency,
+        maxDetailedCandidatesPerRole: config.figma.maxDetailedCandidatesPerRole,
+        maxTotalDetailedComponents: config.figma.maxTotalDetailedComponents,
         ...(config.figma.accessToken ? { accessToken: config.figma.accessToken } : {})
       }),
       {

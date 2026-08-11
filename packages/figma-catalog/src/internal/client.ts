@@ -35,9 +35,16 @@ const DEFAULT_SCOPED_FILE_DEPTH = 2;
 const DEFAULT_NODE_BATCH_SIZE = 25;
 const DEFAULT_MAX_RESPONSE_BYTES = 8_000_000;
 const DEFAULT_MAX_COMPONENT_FAMILIES_PER_ROLE = 50;
-const DEFAULT_MAX_DETAILED_CANDIDATES_PER_ROLE = 20;
-const DEFAULT_MAX_TOTAL_DETAILED_COMPONENTS = 200;
-const DEFAULT_MAX_NODE_BATCH_CONCURRENCY = 4;
+const DEFAULT_MAX_DETAILED_CANDIDATES_PER_ROLE = 6;
+const DEFAULT_MAX_TOTAL_DETAILED_COMPONENTS = 48;
+const DEFAULT_MAX_NODE_BATCH_CONCURRENCY = 2;
+const DEFAULT_INITIAL_HYDRATION_CONCURRENCY = 1;
+const DEFAULT_MAX_HYDRATION_RETRIES = 3;
+const DEFAULT_MAX_HYDRATION_COOLDOWN_MS = 8_000;
+const DEFAULT_BASE_HYDRATION_BACKOFF_MS = 400;
+const DEFAULT_STRONG_MATCH_METADATA_THRESHOLD = 0.82;
+const DEFAULT_STRONG_MATCH_MARGIN = 0.16;
+const DEFAULT_METADATA_ONLY_CANDIDATES_PER_ROLE = 2;
 
 interface RawFigmaFrameReference {
   containingStateGroup?: {
@@ -142,13 +149,55 @@ interface CachedLightweightIndex {
   componentSetSummaries: Record<string, RawFigmaComponentSetSummary>;
 }
 
+interface HydrationCandidate {
+  record: IndexedFigmaComponentRecord;
+  semanticRole?: string;
+  retrievalScore: number;
+  priority: number;
+  crossFileEligible: boolean;
+  metadataOnly: boolean;
+}
+
+interface HydrationTask {
+  id: string;
+  nodeId: string;
+  priority: number;
+  sourceKind: "COMPONENT" | "COMPONENT_SET";
+  componentKeys: string[];
+  componentSetKey?: string;
+  componentSetNodeId?: string;
+  attempts: number;
+}
+
+interface FigmaRateLimitState {
+  requestsStarted: number;
+  requestsCompleted: number;
+  requestsRateLimited: number;
+  currentConcurrency: number;
+  cooldownUntil?: number;
+  retriesPerformed: number;
+  budgetRemaining: number;
+}
+
 type NodeHydrationOutcome = {
   nodes: RawFigmaNode[];
   partialFailures: NonNullable<RawFigmaSourceBundle["partialFailures"]>;
   endpointResults: Array<RawFigmaEndpointResult<unknown>>;
   cacheHits: number;
   cacheMisses: number;
+  plannedRequests: number;
   requestCount: number;
+  completedRequestCount: number;
+  deduplicatedRequests: number;
+  skippedByEarlyStop: number;
+  metadataOnlyMatches: number;
+  rateLimitResponses: number;
+  retryCount: number;
+  cooldownMs: number;
+  finalConcurrency: number;
+  hydrationBudgetUsed: number;
+  hydrationBudgetRemaining: number;
+  semanticRolesResolvedWithoutHydration: number;
   largestBatch: number;
   largestResponseBytes: number;
   sizeGuardTriggers: number;
@@ -174,6 +223,14 @@ type FetchJsonResult<T> = {
 type FigmaPageReference = {
   pageId?: string;
   pageName?: string;
+};
+
+type RankedCandidatePlan = {
+  selectedComponentKeys: string[];
+  selectedComponentSetNodeIds: string[];
+  metadataOnlyComponentKeys: string[];
+  hydrationTasks: HydrationTask[];
+  metrics: FigmaCatalogLoadingMetrics;
 };
 
 const lightweightIndexCache = new Map<string, CachedLightweightIndex>();
@@ -289,16 +346,6 @@ const normalizeStyles = (
 
 const unique = <T>(values: T[]): T[] => [...new Set(values)];
 
-const chunkValues = <T>(values: T[], chunkSize: number): T[][] => {
-  const result: T[][] = [];
-
-  for (let index = 0; index < values.length; index += chunkSize) {
-    result.push(values.slice(index, index + chunkSize));
-  }
-
-  return result;
-};
-
 const createPageReference = (
   entry?: RawFigmaComponentSummary | RawFigmaComponentSetSummary
 ): FigmaPageReference => {
@@ -341,6 +388,49 @@ const normalizeComponentSetSummaryRecord = (
     ...(containingFrame ? { containing_frame: containingFrame } : {})
   };
 };
+
+const createMetadataOnlyNode = (input: {
+  fileKey: string;
+  record: IndexedFigmaComponentRecord;
+}): RawFigmaNode => ({
+  id: input.record.nodeId ?? input.record.componentSetNodeId ?? input.record.componentKey,
+  type: input.record.sourceKind === "COMPONENT_SET" ? "COMPONENT_SET" : "COMPONENT",
+  name: input.record.name,
+  ...(input.record.componentKey ? { key: input.record.componentKey } : {}),
+  ...(input.record.description ? { description: input.record.description } : {}),
+  remote: input.record.remote,
+  visible: true,
+  children: [],
+  publicationEvidence: {
+    ...(input.record.sourceKind === "COMPONENT"
+      ? { componentKey: input.record.componentKey }
+      : {}),
+    ...(input.record.componentSetKey ? { componentSetKey: input.record.componentSetKey } : {}),
+    sourceFileKey: input.fileKey,
+    sourceKind:
+      input.record.sourceKind === "COMPONENT_SET"
+        ? "PUBLISHED_COMPONENT_SET"
+        : input.record.published
+          ? "PUBLISHED_COMPONENT"
+          : "LOCAL_MAIN_COMPONENT",
+    publishedEvidence: {
+      componentsEndpoint: input.record.sourceKind === "COMPONENT",
+      componentSetsEndpoint: Boolean(input.record.componentSetKey),
+      componentDetailEndpoint: false
+    },
+    usableComponentKey: Boolean(input.record.componentKey),
+    remoteMetadata: input.record.remote,
+    publicationStatus: input.record.published ? "PUBLISHED" : "UNVERIFIED",
+    diagnostics: [
+      {
+        code: "METADATA_ONLY_CANDIDATE",
+        message:
+          "This candidate was retained from published metadata without full detail hydration.",
+        retryable: false
+      }
+    ]
+  }
+});
 
 const normalizeComponentIndex = (
   data: RawFigmaComponentIndexResponse
@@ -501,17 +591,51 @@ const buildIndexedComponentRecords = (input: {
   );
 };
 
+const scoreMetadataCandidate = (input: {
+  record: IndexedFigmaComponentRecord;
+  roleTerms: string[];
+  roleCount: number;
+}): Pick<HydrationCandidate, "retrievalScore" | "priority" | "crossFileEligible"> => {
+  const tokenHits = input.roleTerms.filter((term) =>
+    input.record.normalizedNameTokens.includes(term)
+  ).length;
+  const hintHits = input.roleTerms.filter((term) =>
+    input.record.semanticHints.includes(term)
+  ).length;
+  const publicationBonus = input.record.published ? 0.14 : 0;
+  const setBonus = input.record.componentSetKey ? 0.08 : 0;
+  const repeatedUsageBonus = Math.min(0.18, Math.max(0, input.roleCount - 1) * 0.03);
+  const retrievalScore = Number(
+    Math.min(
+      1,
+      tokenHits * 0.28 + hintHits * 0.18 + publicationBonus + setBonus + repeatedUsageBonus
+    ).toFixed(4)
+  );
+  const priority = Number(
+    (
+      retrievalScore +
+      (input.record.published ? 0.2 : 0) +
+      (input.record.componentSetKey ? 0.08 : 0)
+    ).toFixed(4)
+  );
+
+  return {
+    retrievalScore,
+    priority,
+    crossFileEligible: input.record.published && Boolean(input.record.componentKey)
+  };
+};
+
+const createHydrationTaskId = (record: IndexedFigmaComponentRecord): string =>
+  `${record.fileKey}:${record.componentSetNodeId ?? record.nodeId ?? record.componentKey}`;
+
 const rankIndexedCandidates = (input: {
   demandProfile?: SemanticComponentDemandProfile;
   componentRecords: IndexedFigmaComponentRecord[];
   maxComponentFamiliesPerRole: number;
   maxDetailedCandidatesPerRole: number;
   maxTotalDetailedComponents: number;
-}): {
-  selectedComponentKeys: string[];
-  selectedComponentSetNodeIds: string[];
-  metrics: FigmaCatalogLoadingMetrics;
-} => {
+}): RankedCandidatePlan => {
   const profile = input.demandProfile;
   const baseMetrics: FigmaCatalogLoadingMetrics = {
     publishedComponents: input.componentRecords.length,
@@ -529,6 +653,21 @@ const rankIndexedCandidates = (input: {
     normalizationWarnings: 0,
     publicationEvidenceRetained: 0,
     hydrationMergeFallbacks: 0,
+    detailRequestsPlanned: 0,
+    detailRequestsStarted: 0,
+    detailRequestsCompleted: 0,
+    detailRequestsDeduplicated: 0,
+    detailRequestsSkippedByEarlyStop: 0,
+    metadataOnlyMatches: 0,
+    hydrationCacheHits: 0,
+    hydrationCacheMisses: 0,
+    rateLimitResponses: 0,
+    retryCount: 0,
+    cooldownMs: 0,
+    finalConcurrency: 0,
+    hydrationBudgetUsed: 0,
+    hydrationBudgetRemaining: input.maxTotalDetailedComponents,
+    semanticRolesResolvedWithoutHydration: 0,
     hydrationRequests: 0,
     largestHydrationBatch: 0,
     largestResponseBytes: 0,
@@ -539,22 +678,56 @@ const rankIndexedCandidates = (input: {
   };
 
   if (!profile || profile.roles.length === 0) {
-    const fallbackSelected = input.componentRecords
-      .slice(0, input.maxTotalDetailedComponents)
-      .map((record) => record.componentKey);
+    const fallbackRecords = input.componentRecords.slice(0, input.maxTotalDetailedComponents);
+    const fallbackSelected = fallbackRecords.map((record) => record.componentKey);
+    const fallbackTasks = unique(
+      fallbackRecords.map((record) => record.componentSetNodeId ?? record.nodeId).filter(Boolean)
+    ).map((nodeId) => ({
+      id: `${input.componentRecords[0]?.fileKey ?? "figma"}:${nodeId}`,
+      nodeId: nodeId as string,
+      priority: 1,
+      sourceKind: "COMPONENT" as const,
+      componentKeys: fallbackRecords
+        .filter((record) => (record.componentSetNodeId ?? record.nodeId) === nodeId)
+        .map((record) => record.componentKey),
+      attempts: 0
+    }));
+
     return {
       selectedComponentKeys: fallbackSelected,
       selectedComponentSetNodeIds: unique(
-        input.componentRecords
-          .slice(0, input.maxTotalDetailedComponents)
+        fallbackRecords
           .map((record) => record.componentSetNodeId)
           .filter((value): value is string => Boolean(value))
       ),
+      metadataOnlyComponentKeys: [],
+      hydrationTasks: fallbackTasks,
       metrics: {
         ...baseMetrics,
         prefilteredCandidates: input.componentRecords.length,
         hydratedCandidates: fallbackSelected.length,
         eligibleCandidates: fallbackSelected.length,
+        detailRequestsPlanned: fallbackTasks.length,
+        detailRequestsStarted: 0,
+        detailRequestsCompleted: 0,
+        detailRequestsDeduplicated: Math.max(
+          0,
+          fallbackSelected.length - fallbackTasks.length
+        ),
+        detailRequestsSkippedByEarlyStop: 0,
+        metadataOnlyMatches: 0,
+        hydrationCacheHits: 0,
+        hydrationCacheMisses: 0,
+        rateLimitResponses: 0,
+        retryCount: 0,
+        cooldownMs: 0,
+        finalConcurrency: DEFAULT_INITIAL_HYDRATION_CONCURRENCY,
+        hydrationBudgetUsed: 0,
+        hydrationBudgetRemaining: Math.max(
+          0,
+          input.maxTotalDetailedComponents - fallbackTasks.length
+        ),
+        semanticRolesResolvedWithoutHydration: 0,
         skippedUnrelatedComponents: Math.max(
           0,
           input.componentRecords.length - fallbackSelected.length
@@ -567,8 +740,11 @@ const rankIndexedCandidates = (input: {
 
   const selectedByRole = new Map<
     string,
-    Array<{ key: string; componentSetNodeId?: string; score: number }>
+    HydrationCandidate[]
   >();
+  let metadataOnlyMatches = 0;
+  let semanticRolesResolvedWithoutHydration = 0;
+  let detailRequestsSkippedByEarlyStop = 0;
 
   for (const role of stableSortByText(profile.roles, (item) => item.role)) {
     const roleTerms = unique([
@@ -578,38 +754,77 @@ const rankIndexedCandidates = (input: {
     ]);
     const ranked = input.componentRecords
       .map((record) => {
-        const tokenHits = roleTerms.filter((term) =>
-          record.normalizedNameTokens.includes(term)
-        ).length;
-        const hintHits = roleTerms.filter((term) =>
-          record.semanticHints.includes(term)
-        ).length;
-        const score = tokenHits * 3 + hintHits * 2;
+        const metadataScore = scoreMetadataCandidate({
+          record,
+          roleTerms,
+          roleCount: role.count
+        });
         return {
-          key: record.componentKey,
-          ...(record.componentSetNodeId
-            ? { componentSetNodeId: record.componentSetNodeId }
-            : {}),
-          score,
+          record,
+          semanticRole: role.role,
+          retrievalScore: metadataScore.retrievalScore,
+          priority: metadataScore.priority,
+          crossFileEligible: metadataScore.crossFileEligible,
+          metadataOnly: false,
           sortKey: `${record.componentSetName ?? ""}:${record.name}:${record.componentKey}`
         };
       })
-      .filter((candidate) => candidate.score > 0)
+      .filter((candidate) => candidate.retrievalScore > 0)
       .sort((left, right) => {
-        if (right.score !== left.score) {
-          return right.score - left.score;
+        if (right.priority !== left.priority) {
+          return right.priority - left.priority;
         }
         return left.sortKey.localeCompare(right.sortKey);
       })
       .slice(0, input.maxComponentFamiliesPerRole)
-      .slice(0, input.maxDetailedCandidatesPerRole);
+      .slice(
+        0,
+        Math.max(
+          DEFAULT_METADATA_ONLY_CANDIDATES_PER_ROLE,
+          input.maxDetailedCandidatesPerRole
+        )
+      );
 
-    selectedByRole.set(role.role, ranked);
+    const strongest = ranked[0];
+    const secondStrongest = ranked[1];
+    const strongMatchReady =
+      strongest &&
+      strongest.crossFileEligible &&
+      strongest.retrievalScore >= DEFAULT_STRONG_MATCH_METADATA_THRESHOLD &&
+      strongest.retrievalScore -
+        (secondStrongest?.retrievalScore ?? 0) >=
+        DEFAULT_STRONG_MATCH_MARGIN;
+
+    if (strongMatchReady && strongest) {
+      strongest.metadataOnly = true;
+      semanticRolesResolvedWithoutHydration += 1;
+      metadataOnlyMatches += 1;
+      detailRequestsSkippedByEarlyStop += Math.max(0, ranked.length - 1);
+      selectedByRole.set(role.role, [strongest]);
+      continue;
+    }
+
+    selectedByRole.set(
+      role.role,
+      ranked.map((candidate, index) => ({
+        ...candidate,
+        metadataOnly: index >= input.maxDetailedCandidatesPerRole
+      }))
+    );
+    metadataOnlyMatches += ranked.filter((candidate, index) => index >= input.maxDetailedCandidatesPerRole).length;
   }
 
   const combined = unique(
-    [...selectedByRole.values()].flat().map((candidate) => candidate.key)
+    [...selectedByRole.values()].flat().map((candidate) => candidate.record.componentKey)
   );
+  const selectedCandidates = [...selectedByRole.values()]
+    .flat()
+    .sort((left, right) => {
+      if (right.priority !== left.priority) {
+        return right.priority - left.priority;
+      }
+      return left.record.componentKey.localeCompare(right.record.componentKey);
+    });
   const fallbackCombined =
     combined.length > 0
       ? combined
@@ -626,6 +841,59 @@ const rankIndexedCandidates = (input: {
       .map((record) => record.componentSetNodeId ?? record.nodeId)
       .filter((value): value is string => Boolean(value))
   );
+  const metadataOnlyComponentKeys = unique(
+    selectedCandidates
+      .filter((candidate) => candidate.metadataOnly)
+      .map((candidate) => candidate.record.componentKey)
+  );
+  const hydrationTasksById = new Map<string, HydrationTask>();
+
+  for (const candidate of selectedCandidates.filter((item) => !item.metadataOnly)) {
+    const nodeId = candidate.record.componentSetNodeId ?? candidate.record.nodeId;
+    if (!nodeId) {
+      continue;
+    }
+
+    const taskId = createHydrationTaskId(candidate.record);
+    const existing = hydrationTasksById.get(taskId);
+    if (existing) {
+      existing.priority = Math.max(existing.priority, candidate.priority);
+      existing.componentKeys = unique([
+        ...existing.componentKeys,
+        candidate.record.componentKey
+      ]);
+      continue;
+    }
+
+    hydrationTasksById.set(taskId, {
+      id: taskId,
+      nodeId,
+      priority: candidate.priority,
+      sourceKind: candidate.record.componentSetNodeId ? "COMPONENT_SET" : "COMPONENT",
+      componentKeys: [candidate.record.componentKey],
+      ...(candidate.record.componentSetKey
+        ? { componentSetKey: candidate.record.componentSetKey }
+        : {}),
+      ...(candidate.record.componentSetNodeId
+        ? { componentSetNodeId: candidate.record.componentSetNodeId }
+        : {}),
+      attempts: 0
+    });
+  }
+  const hydrationTasks = [...hydrationTasksById.values()]
+    .sort((left, right) => {
+      if (right.priority !== left.priority) {
+        return right.priority - left.priority;
+      }
+      return left.id.localeCompare(right.id);
+    })
+    .slice(0, input.maxTotalDetailedComponents);
+  const budgetRemaining = Math.max(0, input.maxTotalDetailedComponents - hydrationTasks.length);
+  const hydratableKeys = new Set(hydrationTasks.flatMap((task) => task.componentKeys));
+  const effectiveMetadataOnlyComponentKeys = unique([
+    ...metadataOnlyComponentKeys,
+    ...selectedComponentKeys.filter((key) => !hydratableKeys.has(key))
+  ]);
 
   const prefilteredCandidates = [...selectedByRole.values()].reduce(
     (total, candidates) => total + candidates.length,
@@ -635,17 +903,37 @@ const rankIndexedCandidates = (input: {
   return {
     selectedComponentKeys,
     selectedComponentSetNodeIds,
+    metadataOnlyComponentKeys: effectiveMetadataOnlyComponentKeys,
+    hydrationTasks,
     metrics: {
       ...baseMetrics,
       prefilteredCandidates,
-      hydratedCandidates: selectedComponentKeys.length,
+      hydratedCandidates: hydrationTasks.length,
       eligibleCandidates: selectedComponentKeys.length,
-      componentSetsHydrated: selectedComponentSetNodeIds.length,
+      componentSetsHydrated: hydrationTasks.filter(
+        (task) => task.sourceKind === "COMPONENT_SET"
+      ).length,
+      detailRequestsPlanned: hydrationTasks.length,
+      detailRequestsStarted: 0,
+      detailRequestsCompleted: 0,
+      detailRequestsDeduplicated: Math.max(0, selectedCandidates.length - hydrationTasksById.size),
+      detailRequestsSkippedByEarlyStop,
+      metadataOnlyMatches,
+      hydrationCacheHits: 0,
+      hydrationCacheMisses: 0,
+      rateLimitResponses: 0,
+      retryCount: 0,
+      cooldownMs: 0,
+      finalConcurrency: DEFAULT_INITIAL_HYDRATION_CONCURRENCY,
+      hydrationBudgetUsed: 0,
+      hydrationBudgetRemaining: budgetRemaining,
+      semanticRolesResolvedWithoutHydration,
       skippedUnrelatedComponents: Math.max(
         0,
         input.componentRecords.length - selectedComponentKeys.length
       ),
       candidateBudgetReached:
+        hydrationTasks.length < hydrationTasksById.size ||
         selectedComponentKeys.length < Math.max(combined.length, fallbackCombined.length)
     }
   };
@@ -763,6 +1051,7 @@ const toStageFailure = (
 const buildScopedDocument = (
   document: RawFigmaNode,
   detailedNodes: RawFigmaNode[],
+  metadataOnlyNodes: RawFigmaNode[],
   pageReferences: Map<string, FigmaPageReference>,
   publicationRecords: IndexedFigmaComponentRecord[],
   componentSetSummaries: Record<string, RawFigmaComponentSetSummary>,
@@ -796,7 +1085,13 @@ const buildScopedDocument = (
   let publicationEvidenceRetained = 0;
   let hydrationMergeFallbacks = 0;
 
-  for (const node of detailedNodes) {
+  const seenNodeIds = new Set<string>();
+
+  for (const node of [...detailedNodes, ...metadataOnlyNodes]) {
+    if (seenNodeIds.has(node.id)) {
+      continue;
+    }
+    seenNodeIds.add(node.id);
     const publicationRecord = publicationByNodeId.get(node.id);
     const componentSetSummary = componentSetByNodeId.get(node.id);
     const publicationComponentSetKey =
@@ -836,7 +1131,7 @@ const buildScopedDocument = (
                 : publicationRecord
                   ? "UNVERIFIED"
                   : "LOCAL_ONLY",
-            diagnostics: []
+            diagnostics: node.publicationEvidence?.diagnostics ?? []
           }
         : undefined;
     const enrichedNode: RawFigmaNode =
@@ -993,6 +1288,8 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       maxResponseBytes?: number;
       nodeBatchSize?: number;
       nodeBatchConcurrency?: number;
+      maxDetailedCandidatesPerRole?: number;
+      maxTotalDetailedComponents?: number;
     }
   ) {}
 
@@ -1149,20 +1446,13 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       ...(options?.demandProfile ? { demandProfile: options.demandProfile } : {}),
       componentRecords,
       maxComponentFamiliesPerRole: DEFAULT_MAX_COMPONENT_FAMILIES_PER_ROLE,
-      maxDetailedCandidatesPerRole: DEFAULT_MAX_DETAILED_CANDIDATES_PER_ROLE,
-      maxTotalDetailedComponents: DEFAULT_MAX_TOTAL_DETAILED_COMPONENTS
+      maxDetailedCandidatesPerRole: this.getMaxDetailedCandidatesPerRole(),
+      maxTotalDetailedComponents: this.getMaxTotalDetailedComponents()
     });
     const selectedComponentKeySet = new Set(selectedCandidates.selectedComponentKeys);
+    const metadataOnlyKeySet = new Set(selectedCandidates.metadataOnlyComponentKeys);
     const selectedComponentRecords = componentRecords.filter((record) =>
       selectedComponentKeySet.has(record.componentKey)
-    );
-    const targetedNodeIds = unique(
-      selectedComponentRecords
-        .flatMap((record) => [
-          record.componentSetNodeId,
-          record.nodeId
-        ])
-        .filter((value): value is string => Boolean(value))
     );
     const pageReferences = new Map<string, FigmaPageReference>([
       ...selectedComponentRecords
@@ -1186,8 +1476,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     const detailedNodesResult = await this.fetchNodesByBatch(
       normalizedFileKey.value,
       fileResult.value.data.version,
-      targetedNodeIds,
-      headers.value
+      selectedCandidates.hydrationTasks,
+      headers.value,
+      selectedCandidates.metrics
     );
 
     if (!detailedNodesResult.ok) {
@@ -1291,6 +1582,14 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     const scopedDocument = buildScopedDocument(
       fileResult.value.data.document,
       detailedNodesResult.value.nodes,
+      selectedComponentRecords
+        .filter((record) => metadataOnlyKeySet.has(record.componentKey))
+        .map((record) =>
+          createMetadataOnlyNode({
+            fileKey: normalizedFileKey.value,
+            record
+          })
+        ),
       pageReferences,
       selectedComponentRecords,
       componentSetSummaries,
@@ -1317,12 +1616,31 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         publishedComponents: Object.keys(componentSummaries).length,
         indexedComponents: componentRecords.length,
         rawIndexRecords: componentRecords.length,
-        normalizedRecords: detailedNodesResult.value.nodes.length,
-        hydratedCandidates: selectedCandidates.selectedComponentKeys.length,
+        normalizedRecords:
+          detailedNodesResult.value.nodes.length + selectedCandidates.metadataOnlyComponentKeys.length,
+        hydratedCandidates: detailedNodesResult.value.nodes.length,
         eligibleCandidates: selectedCandidates.selectedComponentKeys.length,
-        componentSetsHydrated: selectedCandidates.selectedComponentSetNodeIds.length,
+        componentSetsHydrated: detailedNodesResult.value.nodes.filter(
+          (node) => node.type === "COMPONENT_SET"
+        ).length,
         publicationEvidenceRetained: scopedDocument.publicationEvidenceRetained,
         hydrationMergeFallbacks: scopedDocument.hydrationMergeFallbacks,
+        detailRequestsStarted: detailedNodesResult.value.requestCount,
+        detailRequestsCompleted: detailedNodesResult.value.completedRequestCount,
+        detailRequestsPlanned: detailedNodesResult.value.plannedRequests,
+        detailRequestsDeduplicated: detailedNodesResult.value.deduplicatedRequests,
+        detailRequestsSkippedByEarlyStop: detailedNodesResult.value.skippedByEarlyStop,
+        metadataOnlyMatches: detailedNodesResult.value.metadataOnlyMatches,
+        hydrationCacheHits: detailedNodesResult.value.cacheHits,
+        hydrationCacheMisses: detailedNodesResult.value.cacheMisses,
+        rateLimitResponses: detailedNodesResult.value.rateLimitResponses,
+        retryCount: detailedNodesResult.value.retryCount,
+        cooldownMs: detailedNodesResult.value.cooldownMs,
+        finalConcurrency: detailedNodesResult.value.finalConcurrency,
+        hydrationBudgetUsed: detailedNodesResult.value.hydrationBudgetUsed,
+        hydrationBudgetRemaining: detailedNodesResult.value.hydrationBudgetRemaining,
+        semanticRolesResolvedWithoutHydration:
+          detailedNodesResult.value.semanticRolesResolvedWithoutHydration,
         hydrationRequests: detailedNodesResult.value.requestCount,
         largestHydrationBatch: detailedNodesResult.value.largestBatch,
         largestResponseBytes: Math.max(
@@ -1413,31 +1731,70 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     return this.options.nodeBatchConcurrency ?? DEFAULT_MAX_NODE_BATCH_CONCURRENCY;
   }
 
+  private getMaxDetailedCandidatesPerRole(): number {
+    return (
+      this.options.maxDetailedCandidatesPerRole ??
+      DEFAULT_MAX_DETAILED_CANDIDATES_PER_ROLE
+    );
+  }
+
+  private getMaxTotalDetailedComponents(): number {
+    return (
+      this.options.maxTotalDetailedComponents ??
+      DEFAULT_MAX_TOTAL_DETAILED_COMPONENTS
+    );
+  }
+
   private async fetchNodesByBatch(
     fileKey: string,
     fileVersion: string,
-    nodeIds: string[],
-    headers: Record<string, string>
+    tasks: HydrationTask[],
+    headers: Record<string, string>,
+    planningMetrics: FigmaCatalogLoadingMetrics
   ): Promise<Result<NodeHydrationOutcome, DomainError>> {
-    if (nodeIds.length === 0) {
+    if (tasks.length === 0) {
       return ok({
         nodes: [],
         partialFailures: [],
         endpointResults: [],
         cacheHits: 0,
         cacheMisses: 0,
+        plannedRequests: 0,
         requestCount: 0,
+        completedRequestCount: 0,
+        deduplicatedRequests: planningMetrics.detailRequestsDeduplicated,
+        skippedByEarlyStop: planningMetrics.detailRequestsSkippedByEarlyStop,
+        metadataOnlyMatches: planningMetrics.metadataOnlyMatches,
+        rateLimitResponses: 0,
+        retryCount: 0,
+        cooldownMs: 0,
+        finalConcurrency: DEFAULT_INITIAL_HYDRATION_CONCURRENCY,
+        hydrationBudgetUsed: 0,
+        hydrationBudgetRemaining: planningMetrics.hydrationBudgetRemaining,
+        semanticRolesResolvedWithoutHydration:
+          planningMetrics.semanticRolesResolvedWithoutHydration,
         largestBatch: 0,
         largestResponseBytes: 0,
         sizeGuardTriggers: 0
       });
     }
 
-    const orderedNodeIds = stableSortByText(unique(nodeIds), (value) => value);
+    const orderedTasks = [...tasks].sort((left, right) => {
+      if (right.priority !== left.priority) {
+        return right.priority - left.priority;
+      }
+      return left.id.localeCompare(right.id);
+    });
     const cachedNodes: RawFigmaNode[] = [];
-    const uncachedNodeIds: string[] = [];
+    const queuedTasks: HydrationTask[] = [];
+    const deduplicated = new Set<string>();
 
-    for (const nodeId of orderedNodeIds) {
+    for (const task of orderedTasks) {
+      if (deduplicated.has(task.id)) {
+        continue;
+      }
+      deduplicated.add(task.id);
+      const nodeId = task.nodeId;
       const cachedNode = nodeDetailCache.get(
         buildNodeCacheKey({
           fileKey,
@@ -1448,11 +1805,10 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       if (cachedNode) {
         cachedNodes.push(cachedNode);
       } else {
-        uncachedNodeIds.push(nodeId);
+        queuedTasks.push(task);
       }
     }
 
-    const batches = chunkValues(uncachedNodeIds, this.getNodeBatchSize());
     const nodes: RawFigmaNode[] = [];
     const partialFailures: NonNullable<RawFigmaSourceBundle["partialFailures"]> = [];
     const endpointResults: Array<RawFigmaEndpointResult<unknown>> = [];
@@ -1460,59 +1816,110 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     let largestBatch = 0;
     let largestResponseBytes = 0;
     let sizeGuardTriggers = 0;
+    const governor: FigmaRateLimitState = {
+      requestsStarted: 0,
+      requestsCompleted: 0,
+      requestsRateLimited: 0,
+      currentConcurrency: Math.min(
+        this.getNodeBatchConcurrency(),
+        DEFAULT_INITIAL_HYDRATION_CONCURRENCY
+      ),
+      retriesPerformed: 0,
+      budgetRemaining:
+        planningMetrics.detailRequestsPlanned + planningMetrics.hydrationBudgetRemaining
+    };
+    let cooldownMs = 0;
+    let healthyCompletions = 0;
+    const maxConcurrency = this.getNodeBatchConcurrency();
+    const queue = [...queuedTasks];
 
-    const fetchNodeBatch = async (
-      batch: string[]
-    ): Promise<{
-      nodes: RawFigmaNode[];
-      partialFailures: NonNullable<RawFigmaSourceBundle["partialFailures"]>;
-      endpointResults: Array<RawFigmaEndpointResult<unknown>>;
-      requestCount: number;
-      largestBatch: number;
-      largestResponseBytes: number;
-      sizeGuardTriggers: number;
-    }> => {
-      const params = new URLSearchParams({
-        ids: batch.join(",")
-      });
-      const batchResult = await this.fetchJsonWithRetry<RawFigmaNodesResponse>(
-        `${this.options.apiBaseUrl}/v1/files/${fileKey}/nodes?${params.toString()}`,
-        headers,
-        {
+    while (queue.length > 0) {
+      if (governor.budgetRemaining <= 0) {
+        partialFailures.push({
+          stage: "details",
+          code: "FIGMA_DETAIL_HYDRATION_BUDGET_REACHED",
+          category: "RATE_LIMIT",
+          retryable: false,
+          message:
+            "The bounded Figma detail hydration budget was exhausted, so Wyndrom continued with the candidate details already available.",
           endpoint: "DETAILS",
-          optionalStage: true,
-          category: "figma_targeted_nodes"
-        }
+          optional: true,
+          pathCategory: this.toPathCategory("DETAILS"),
+          required: false
+        });
+        break;
+      }
+
+      if (governor.cooldownUntil && governor.cooldownUntil > Date.now()) {
+        const waitMs = governor.cooldownUntil - Date.now();
+        cooldownMs += waitMs;
+        await sleep(waitMs);
+      }
+
+      const batch = queue.splice(
+        0,
+        Math.max(
+          1,
+          Math.min(queue.length, governor.currentConcurrency, governor.budgetRemaining)
+        )
+      );
+      const batchResults = await Promise.all(
+        batch.map(async (task) => {
+          governor.requestsStarted += 1;
+          governor.budgetRemaining = Math.max(0, governor.budgetRemaining - 1);
+          const params = new URLSearchParams({
+            ids: task.nodeId
+          });
+          const batchResult = await this.fetchJsonForScheduler<RawFigmaNodesResponse>(
+            `${this.options.apiBaseUrl}/v1/files/${fileKey}/nodes?${params.toString()}`,
+            headers,
+            {
+              endpoint: "DETAILS",
+              optionalStage: true,
+              category: "figma_targeted_nodes"
+            }
+          );
+          return {
+            task,
+            result: batchResult
+          };
+        })
       );
 
-      if (!batchResult.ok) {
-        if (
-          batch.length > 1 &&
-          batchResult.error.code === "FIGMA_COMPONENT_DETAIL_RESPONSE_TOO_LARGE"
-        ) {
-          const midpoint = Math.ceil(batch.length / 2);
-          const left = await fetchNodeBatch(batch.slice(0, midpoint));
-          const right = await fetchNodeBatch(batch.slice(midpoint));
-          return {
-            nodes: [...left.nodes, ...right.nodes],
-            partialFailures: [...left.partialFailures, ...right.partialFailures],
-            endpointResults: [...left.endpointResults, ...right.endpointResults],
-            requestCount: 1 + left.requestCount + right.requestCount,
-            largestBatch: Math.max(batch.length, left.largestBatch, right.largestBatch),
-            largestResponseBytes: Math.max(
-              Number(batchResult.error.details?.responseBytes ?? 0),
-              left.largestResponseBytes,
-              right.largestResponseBytes
-            ),
-            sizeGuardTriggers:
-              1 + left.sizeGuardTriggers + right.sizeGuardTriggers
-          };
-        }
+      for (const batchResult of batchResults) {
+        requestCount += 1;
+        largestBatch = Math.max(largestBatch, batch.length);
 
-        const endpointFailure = toEndpointFailure("DETAILS", batchResult.error);
-        return {
-          nodes: [],
-          partialFailures: [
+        if (!batchResult.result.ok) {
+          const error = batchResult.result.error;
+          largestResponseBytes = Math.max(
+            largestResponseBytes,
+            Number(error.details?.responseBytes ?? 0)
+          );
+          sizeGuardTriggers += error.details?.safeSizeGuardTriggered ? 1 : 0;
+
+          if (
+            error.code === "FIGMA_RATE_LIMITED" &&
+            batchResult.task.attempts + 1 < DEFAULT_MAX_HYDRATION_RETRIES
+          ) {
+            governor.requestsRateLimited += 1;
+            governor.retriesPerformed += 1;
+            governor.currentConcurrency = DEFAULT_INITIAL_HYDRATION_CONCURRENCY;
+            healthyCompletions = 0;
+            const waitMs = this.resolveRateLimitDelayMs(
+              error.details?.retryAfterMs,
+              batchResult.task.attempts + 1
+            );
+            governor.cooldownUntil = Date.now() + waitMs;
+            queue.unshift({
+              ...batchResult.task,
+              attempts: batchResult.task.attempts + 1
+            });
+            continue;
+          }
+
+          const endpointFailure = toEndpointFailure("DETAILS", error);
+          partialFailures.push(
             toStageFailure(
               {
                 ...endpointFailure,
@@ -1521,68 +1928,53 @@ export class HttpFigmaApiClient implements FigmaApiClient {
               "details",
               true
             )
-          ],
-          endpointResults: [
-            {
-              ...endpointFailure,
-              status: "WARNING"
-            }
-          ],
-          requestCount: 1,
-          largestBatch: batch.length,
-          largestResponseBytes: Number(batchResult.error.details?.responseBytes ?? 0),
-          sizeGuardTriggers: batchResult.error.details?.safeSizeGuardTriggered ? 1 : 0
-        };
-      }
+          );
+          endpointResults.push({
+            ...endpointFailure,
+            status: "WARNING"
+          });
+          continue;
+        }
 
-      const returnedNodes = batch
-        .map((nodeId) => batchResult.value.data.nodes?.[nodeId]?.document)
-        .filter((node): node is RawFigmaNode => Boolean(node));
+        governor.requestsCompleted += 1;
+        healthyCompletions += 1;
+        delete governor.cooldownUntil;
+        if (
+          healthyCompletions >= 4 &&
+          governor.currentConcurrency < maxConcurrency
+        ) {
+          governor.currentConcurrency += 1;
+          healthyCompletions = 0;
+        }
 
-      for (const node of returnedNodes) {
-        nodeDetailCache.set(
-          buildNodeCacheKey({
-            fileKey,
-            fileVersion,
-            nodeId: node.id
-          }),
-          node
-        );
-      }
+        const successfulResult = batchResult.result.value;
+        const returnedNodes = [batchResult.task.nodeId]
+          .map((nodeId) => successfulResult.data.nodes?.[nodeId]?.document)
+          .filter((node): node is RawFigmaNode => Boolean(node));
 
-      return {
-        nodes: returnedNodes,
-        partialFailures: [],
-        endpointResults: [
-          {
-            endpoint: "DETAILS",
-            status: "SUCCESS",
-            httpStatus: batchResult.value.status,
-            ...batchResult.value.telemetry
-          }
-        ],
-        requestCount: 1,
-        largestBatch: batch.length,
-        largestResponseBytes: batchResult.value.telemetry.responseBytes,
-        sizeGuardTriggers: batchResult.value.telemetry.safeSizeGuardTriggered ? 1 : 0
-      };
-    };
+        for (const node of returnedNodes) {
+          nodeDetailCache.set(
+            buildNodeCacheKey({
+              fileKey,
+              fileVersion,
+              nodeId: node.id
+            }),
+            node
+          );
+        }
 
-    for (let index = 0; index < batches.length; index += this.getNodeBatchConcurrency()) {
-      const concurrentBatches = batches.slice(index, index + this.getNodeBatchConcurrency());
-      const batchResults = await Promise.all(concurrentBatches.map(fetchNodeBatch));
-
-      for (const batchResult of batchResults) {
-        nodes.push(...batchResult.nodes);
-        partialFailures.push(...batchResult.partialFailures);
-        endpointResults.push(...batchResult.endpointResults);
-        requestCount += batchResult.requestCount;
-        largestBatch = Math.max(largestBatch, batchResult.largestBatch);
+        nodes.push(...returnedNodes);
+        endpointResults.push({
+          endpoint: "DETAILS",
+          status: "SUCCESS",
+          httpStatus: successfulResult.status,
+          ...successfulResult.telemetry
+        });
         largestResponseBytes = Math.max(
           largestResponseBytes,
-          batchResult.largestResponseBytes
+          successfulResult.telemetry.responseBytes
         );
-        sizeGuardTriggers += batchResult.sizeGuardTriggers;
+        sizeGuardTriggers += successfulResult.telemetry.safeSizeGuardTriggered ? 1 : 0;
       }
     }
 
@@ -1606,12 +1998,265 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       partialFailures,
       endpointResults,
       cacheHits: cachedNodes.length,
-      cacheMisses: uncachedNodeIds.length,
+      cacheMisses: queuedTasks.length,
+      plannedRequests: tasks.length,
       requestCount,
+      completedRequestCount: governor.requestsCompleted,
+      deduplicatedRequests: planningMetrics.detailRequestsDeduplicated,
+      skippedByEarlyStop: planningMetrics.detailRequestsSkippedByEarlyStop,
+      metadataOnlyMatches: planningMetrics.metadataOnlyMatches,
+      rateLimitResponses: governor.requestsRateLimited,
+      retryCount: governor.retriesPerformed,
+      cooldownMs,
+      finalConcurrency: governor.currentConcurrency,
+      hydrationBudgetUsed:
+        planningMetrics.detailRequestsPlanned +
+        planningMetrics.hydrationBudgetRemaining -
+        governor.budgetRemaining,
+      hydrationBudgetRemaining: governor.budgetRemaining,
+      semanticRolesResolvedWithoutHydration:
+        planningMetrics.semanticRolesResolvedWithoutHydration,
       largestBatch,
       largestResponseBytes,
       sizeGuardTriggers
     });
+  }
+
+  private resolveRateLimitDelayMs(
+    retryAfterMs: unknown,
+    attempt: number
+  ): number {
+    if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+      return Math.min(DEFAULT_MAX_HYDRATION_COOLDOWN_MS, retryAfterMs);
+    }
+
+    const backoffMs =
+      DEFAULT_BASE_HYDRATION_BACKOFF_MS * Math.pow(2, Math.max(0, attempt - 1)) +
+      attempt * 75;
+    return Math.min(DEFAULT_MAX_HYDRATION_COOLDOWN_MS, backoffMs);
+  }
+
+  private readRetryAfterMs(value: string | null): number | undefined {
+    if (!value) {
+      return undefined;
+    }
+
+    const asSeconds = Number(value);
+    if (Number.isFinite(asSeconds) && asSeconds >= 0) {
+      return asSeconds * 1000;
+    }
+
+    const asDate = Date.parse(value);
+    if (Number.isNaN(asDate)) {
+      return undefined;
+    }
+
+    return Math.max(0, asDate - Date.now());
+  }
+
+  private async fetchJsonForScheduler<T>(
+    url: string,
+    headers: Record<string, string>,
+    options: {
+      endpoint:
+        | "FILE"
+        | "COMPONENTS"
+        | "COMPONENT_SETS"
+        | "DETAILS"
+        | "STYLES"
+        | "VARIABLES";
+      optionalStage?: boolean;
+      category: string;
+    }
+  ): Promise<Result<FetchJsonResult<T>, DomainError>> {
+    try {
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const timeout = setTimeout(
+        () => controller.abort(),
+        this.options.requestTimeoutMs
+      );
+      const response = await fetch(url, {
+        headers,
+        signal: controller.signal
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        clearTimeout(timeout);
+        return err(
+          new FigmaDomainError({
+            code:
+              response.status === 401
+                ? "FIGMA_AUTHENTICATION_FAILED"
+                : "FIGMA_AUTHORIZATION_FAILED",
+            message:
+              response.status === 401
+                ? "Figma authentication failed."
+                : "Figma authorization failed.",
+            retryable: false,
+            details: {
+              httpStatus: response.status,
+              pathCategory: this.toPathCategory(options.endpoint),
+              required: !options.optionalStage,
+              category:
+                response.status === 401
+                  ? "figma_authentication"
+                  : "figma_authorization"
+            }
+          })
+        );
+      }
+
+      if (response.status === 400) {
+        clearTimeout(timeout);
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_BAD_REQUEST",
+            message: "Figma request was rejected as a bad request.",
+            retryable: false,
+            details: {
+              httpStatus: response.status,
+              pathCategory: this.toPathCategory(options.endpoint),
+              required: !options.optionalStage,
+              category: "figma_bad_request"
+            }
+          })
+        );
+      }
+
+      if (response.status === 404) {
+        clearTimeout(timeout);
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_RESOURCE_NOT_FOUND",
+            message: "The configured Figma resource was not found.",
+            retryable: false,
+            details: {
+              httpStatus: response.status,
+              pathCategory: this.toPathCategory(options.endpoint),
+              required: !options.optionalStage,
+              category: "figma_not_found"
+            }
+          })
+        );
+      }
+
+      if (response.status === 429) {
+        clearTimeout(timeout);
+        const retryAfterMs = this.readRetryAfterMs(response.headers.get("Retry-After"));
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_RATE_LIMITED",
+            message: "Figma rate limit exceeded.",
+            retryable: true,
+            details: {
+              httpStatus: response.status,
+              pathCategory: this.toPathCategory(options.endpoint),
+              required: !options.optionalStage,
+              category: "figma_rate_limit",
+              ...(typeof retryAfterMs === "number" ? { retryAfterMs } : {})
+            }
+          })
+        );
+      }
+
+      if (response.status >= 500) {
+        clearTimeout(timeout);
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_REMOTE_SERVICE_FAILED",
+            message: "Figma remote service failed.",
+            retryable: true,
+            details: {
+              httpStatus: response.status,
+              pathCategory: this.toPathCategory(options.endpoint),
+              required: !options.optionalStage,
+              category: "figma_remote_service"
+            }
+          })
+        );
+      }
+
+      if (!response.ok) {
+        clearTimeout(timeout);
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_CATALOG_ERROR",
+            message: `Figma request failed with status ${response.status}.`,
+            retryable: false,
+            details: {
+              httpStatus: response.status,
+              pathCategory: this.toPathCategory(options.endpoint),
+              required: !options.optionalStage,
+              category: options.category
+            }
+          })
+        );
+      }
+
+      const contentLength = response.headers.get("content-length");
+
+      if (
+        contentLength &&
+        Number.isFinite(Number(contentLength)) &&
+        Number(contentLength) > this.getMaxResponseBytes()
+      ) {
+        clearTimeout(timeout);
+        return err(
+          new FigmaDomainError({
+            code: "FIGMA_CATALOG_ERROR",
+            message: "Figma response exceeded the safe size limit.",
+            retryable: false,
+            details: {
+              category: "figma_response_size"
+            }
+          })
+        );
+      }
+
+      const requestedIdCount =
+        options.endpoint === "DETAILS"
+          ? Number(
+              new URL(url).searchParams.get("ids")?.split(",").filter(Boolean).length ?? 0
+            )
+          : undefined;
+      const bodyResult = await this.readJsonResponse<T>(response, controller.signal, {
+        endpoint: options.endpoint,
+        required: !options.optionalStage,
+        ...(typeof requestedIdCount === "number" ? { requestedIdCount } : {}),
+        startedAt
+      });
+      clearTimeout(timeout);
+
+      if (!bodyResult.ok) {
+        return bodyResult;
+      }
+
+      return ok({
+        status: response.status,
+        data: bodyResult.value.data,
+        telemetry: bodyResult.value.telemetry
+      });
+    } catch (error) {
+      const isAbortError = error instanceof Error && error.name === "AbortError";
+
+      return err(
+        new FigmaDomainError({
+          code: "FIGMA_CATALOG_ERROR",
+          message: isAbortError
+            ? "Figma request timed out."
+            : options.optionalStage
+              ? "Optional Figma stage failed."
+              : "Figma request failed.",
+          retryable: true,
+          details: {
+            category: isAbortError ? "figma_timeout" : "figma_network",
+            pathCategory: this.toPathCategory(options.endpoint),
+            required: !options.optionalStage
+          }
+        })
+      );
+    }
   }
 
   private async fetchJsonWithRetry<T>(
@@ -1633,210 +2278,28 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
     while (attempt <= this.options.maxRetries) {
       attempt += 1;
+      const result = await this.fetchJsonForScheduler<T>(url, headers, options);
+      if (result.ok) {
+        return result;
+      }
 
-      try {
-        const startedAt = Date.now();
-        const controller = new AbortController();
-        const timeout = setTimeout(
-          () => controller.abort(),
-          this.options.requestTimeoutMs
-        );
-        const response = await fetch(url, {
-          headers,
-          signal: controller.signal
-        });
-
-        if (response.status === 401 || response.status === 403) {
-          clearTimeout(timeout);
-          return err(
-            new FigmaDomainError({
-              code:
-                response.status === 401
-                  ? "FIGMA_AUTHENTICATION_FAILED"
-                  : "FIGMA_AUTHORIZATION_FAILED",
-              message:
-                response.status === 401
-                  ? "Figma authentication failed."
-                  : "Figma authorization failed.",
-              retryable: false,
-              details: {
-                httpStatus: response.status,
-                pathCategory: this.toPathCategory(options.endpoint),
-                required: !options.optionalStage,
-                category:
-                  response.status === 401
-                    ? "figma_authentication"
-                    : "figma_authorization"
-              }
-            })
-          );
-        }
-
-        if (response.status === 400) {
-          clearTimeout(timeout);
-          return err(
-            new FigmaDomainError({
-              code: "FIGMA_BAD_REQUEST",
-              message: "Figma request was rejected as a bad request.",
-              retryable: false,
-              details: {
-                httpStatus: response.status,
-                pathCategory: this.toPathCategory(options.endpoint),
-                required: !options.optionalStage,
-                category: "figma_bad_request"
-              }
-            })
-          );
-        }
-
-        if (response.status === 404) {
-          clearTimeout(timeout);
-          return err(
-            new FigmaDomainError({
-              code: "FIGMA_RESOURCE_NOT_FOUND",
-              message: "The configured Figma resource was not found.",
-              retryable: false,
-              details: {
-                httpStatus: response.status,
-                pathCategory: this.toPathCategory(options.endpoint),
-                required: !options.optionalStage,
-                category: "figma_not_found"
-              }
-            })
-          );
-        }
-
-        if (response.status === 429) {
-          clearTimeout(timeout);
-          if (attempt <= this.options.maxRetries) {
-            await sleep(50 * attempt);
-            continue;
-          }
-
-          return err(
-            new FigmaDomainError({
-              code: "FIGMA_RATE_LIMITED",
-              message: "Figma rate limit exceeded.",
-              retryable: true,
-              details: {
-                httpStatus: response.status,
-                pathCategory: this.toPathCategory(options.endpoint),
-                required: !options.optionalStage,
-                category: "figma_rate_limit"
-              }
-            })
-          );
-        }
-
-        if (response.status >= 500) {
-          clearTimeout(timeout);
-          if (attempt <= this.options.maxRetries) {
-            await sleep(50 * attempt);
-            continue;
-          }
-
-          return err(
-            new FigmaDomainError({
-              code: "FIGMA_REMOTE_SERVICE_FAILED",
-              message: "Figma remote service failed.",
-              retryable: true,
-              details: {
-                httpStatus: response.status,
-                pathCategory: this.toPathCategory(options.endpoint),
-                required: !options.optionalStage,
-                category: "figma_remote_service"
-              }
-            })
-          );
-        }
-
-        if (!response.ok) {
-          clearTimeout(timeout);
-          return err(
-            new FigmaDomainError({
-              code: "FIGMA_CATALOG_ERROR",
-              message: `Figma request failed with status ${response.status}.`,
-              retryable: false,
-              details: {
-                httpStatus: response.status,
-                pathCategory: this.toPathCategory(options.endpoint),
-                required: !options.optionalStage,
-                category: options.category
-              }
-            })
-          );
-        }
-
-        const contentLength = response.headers.get("content-length");
-
-        if (
-          contentLength &&
-          Number.isFinite(Number(contentLength)) &&
-          Number(contentLength) > this.getMaxResponseBytes()
-        ) {
-          clearTimeout(timeout);
-          return err(
-            new FigmaDomainError({
-              code: "FIGMA_CATALOG_ERROR",
-              message: "Figma response exceeded the safe size limit.",
-              retryable: false,
-              details: {
-                category: "figma_response_size"
-              }
-            })
-          );
-        }
-
-        const requestedIdCount =
-          options.endpoint === "DETAILS"
-            ? Number(
-                new URL(url).searchParams.get("ids")?.split(",").filter(Boolean)
-                  .length ?? 0
-              )
-            : undefined;
-        const bodyResult = await this.readJsonResponse<T>(response, controller.signal, {
-          endpoint: options.endpoint,
-          required: !options.optionalStage,
-          ...(typeof requestedIdCount === "number" ? { requestedIdCount } : {}),
-          startedAt
-        });
-        clearTimeout(timeout);
-
-        if (!bodyResult.ok) {
-          return bodyResult;
-        }
-
-        return ok({
-          status: response.status,
-          data: bodyResult.value.data,
-          telemetry: bodyResult.value.telemetry
-        });
-      } catch (error) {
-        const isAbortError =
-          error instanceof Error && error.name === "AbortError";
-
+      if (
+        result.error.code === "FIGMA_RATE_LIMITED" ||
+        result.error.code === "FIGMA_REMOTE_SERVICE_FAILED" ||
+        (result.error.details?.category === "figma_network" &&
+          result.error.retryable)
+      ) {
         if (attempt <= this.options.maxRetries) {
-          await sleep(50 * attempt);
+          await sleep(
+            result.error.code === "FIGMA_RATE_LIMITED"
+              ? this.resolveRateLimitDelayMs(result.error.details?.retryAfterMs, attempt)
+              : DEFAULT_BASE_HYDRATION_BACKOFF_MS * attempt
+          );
           continue;
         }
-
-        return err(
-          new FigmaDomainError({
-            code: "FIGMA_CATALOG_ERROR",
-            message: isAbortError
-              ? "Figma request timed out."
-              : options.optionalStage
-                ? "Optional Figma stage failed."
-                : "Figma request failed.",
-            retryable: true,
-            details: {
-              category: isAbortError ? "figma_timeout" : "figma_network",
-              pathCategory: this.toPathCategory(options.endpoint),
-              required: !options.optionalStage
-            }
-          })
-        );
       }
+
+      return result;
     }
 
     return err(

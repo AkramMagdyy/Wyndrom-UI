@@ -34,6 +34,7 @@ const loadFixturePrerequisites = async () => {
 
   if (
     !result.value.pageStructure ||
+    !result.value.semanticInterface ||
     !result.value.componentResolution ||
     !result.value.destinationReadiness
   ) {
@@ -43,6 +44,7 @@ const loadFixturePrerequisites = async () => {
   return {
     runId: result.value.run.id,
     pageStructure: result.value.pageStructure,
+    semanticInterface: result.value.semanticInterface,
     componentResolution: result.value.componentResolution,
     destinationReadiness: result.value.destinationReadiness,
     manifest: result.value.reconstructionManifest
@@ -57,12 +59,14 @@ describe("reconstruction manifest builder", () => {
     const first = await builder.build({
       runId: prerequisites.runId,
       pageStructure: prerequisites.pageStructure,
+      semanticInterface: prerequisites.semanticInterface,
       componentResolution: prerequisites.componentResolution,
       destinationReadiness: prerequisites.destinationReadiness
     });
     const second = await builder.build({
       runId: prerequisites.runId,
       pageStructure: prerequisites.pageStructure,
+      semanticInterface: prerequisites.semanticInterface,
       componentResolution: prerequisites.componentResolution,
       destinationReadiness: prerequisites.destinationReadiness
     });

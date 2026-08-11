@@ -418,9 +418,127 @@ describe("FigmaCatalogScannerService", () => {
     expect(
       discovery.diagnostics.some((item) => item.code === "FIGMA_CATALOG_REQUIRED_DATA_READY")
     ).toBe(true);
-    expect(
+  expect(
       discovery.diagnostics.some((item) => item.code === "FIGMA_STYLES_LOAD_FAILED")
     ).toBe(true);
+  });
+
+  it("surfaces rate-limited hydration as bounded diagnostics without per-request detail noise", async () => {
+    const rateLimitedClient = {
+      async getSourceBundle(): Promise<
+        Result<ReturnType<typeof createFixtureFigmaSourceBundle>, DomainError>
+      > {
+        const fixture = createFixtureFigmaSourceBundle();
+        return {
+          ok: true,
+          value: {
+            ...fixture,
+            endpointResults: [
+              {
+                endpoint: "FILE",
+                status: "SUCCESS",
+                httpStatus: 200
+              },
+              {
+                endpoint: "DETAILS",
+                status: "SUCCESS",
+                httpStatus: 200
+              },
+              {
+                endpoint: "DETAILS",
+                status: "SUCCESS",
+                httpStatus: 200
+              }
+            ],
+            partialFailures: [
+              {
+                stage: "details",
+                endpoint: "DETAILS",
+                code: "FIGMA_DETAIL_HYDRATION_BUDGET_REACHED",
+                category: "RATE_LIMIT",
+                retryable: false,
+                message:
+                  "The bounded Figma detail hydration budget was exhausted, so Wyndrom continued with the candidate details already available.",
+                optional: true
+              }
+            ],
+            loadingMetrics: {
+              publishedComponents: 6,
+              indexedComponents: 6,
+              rawIndexRecords: 6,
+              normalizedRecords: 6,
+              partiallyNormalizedRecords: 0,
+              demandedSemanticRoles: 2,
+              prefilteredCandidates: 6,
+              hydratedCandidates: 3,
+              eligibleCandidates: 6,
+              componentSetsHydrated: 1,
+              skippedUnrelatedComponents: 0,
+              malformedRecordsSkipped: 0,
+              normalizationWarnings: 0,
+              publicationEvidenceRetained: 6,
+              hydrationMergeFallbacks: 0,
+              detailRequestsPlanned: 6,
+              detailRequestsStarted: 4,
+              detailRequestsCompleted: 3,
+              detailRequestsDeduplicated: 2,
+              detailRequestsSkippedByEarlyStop: 1,
+              metadataOnlyMatches: 2,
+              hydrationCacheHits: 0,
+              hydrationCacheMisses: 4,
+              rateLimitResponses: 1,
+              retryCount: 1,
+              cooldownMs: 1000,
+              finalConcurrency: 1,
+              hydrationBudgetUsed: 4,
+              hydrationBudgetRemaining: 2,
+              semanticRolesResolvedWithoutHydration: 1,
+              hydrationRequests: 4,
+              largestHydrationBatch: 1,
+              largestResponseBytes: 2048,
+              sizeGuardTriggers: 0,
+              candidateBudgetReached: true,
+              cacheHits: 0,
+              cacheMisses: 4
+            }
+          }
+        };
+      }
+    };
+    const scanner = new FigmaCatalogScannerService(rateLimitedClient, {
+      catalogs: new InMemoryFigmaCatalogRepository(),
+      scans: new InMemoryFigmaCatalogScanRepository(),
+      audits: new InMemoryFigmaCatalogAuditRepository()
+    });
+
+    const result = await scanner.scan({
+      ...createFixtureScanRequest(),
+      id: "scan_ratelimitedhydration"
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      return;
+    }
+
+    const discovery = buildDesignSystemDiscoveryArtifact({
+      runId: "analysis_fixture",
+      catalog: result.value.catalog,
+      audit: result.value.audit,
+      scanResult: result.value.scanResult
+    });
+
+    expect(
+      discovery.diagnostics.some((item) => item.code === "FIGMA_RATE_LIMITED")
+    ).toBe(true);
+    expect(
+      discovery.diagnostics.some(
+        (item) => item.code === "FIGMA_DETAIL_HYDRATION_BUDGET_REACHED"
+      )
+    ).toBe(true);
+    expect(
+      discovery.diagnostics.filter((item) => item.code === "DESIGN_SYSTEM_DISCOVERY_STARTED")
+    ).toHaveLength(1);
   });
 
   it("sanitizes malformed optional component bindings during normalization", async () => {

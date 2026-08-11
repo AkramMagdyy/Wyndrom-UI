@@ -92,6 +92,9 @@ export const AppConfigSchema = z.object({
     maxRetries: z.number().int().min(0).default(2),
     maxResponseBytes: z.number().int().positive().default(8_000_000),
     nodeBatchSize: z.number().int().positive().default(1),
+    nodeBatchConcurrency: z.number().int().positive().default(2),
+    maxDetailedCandidatesPerRole: z.number().int().positive().default(6),
+    maxTotalDetailedComponents: z.number().int().positive().default(48),
     allowCachedCatalog: z.boolean().default(true)
   }),
   ai: z.object({
@@ -282,6 +285,15 @@ export const parseConfig = (
         : undefined,
       nodeBatchSize: env.FIGMA_NODE_BATCH_SIZE
         ? Number(env.FIGMA_NODE_BATCH_SIZE)
+        : undefined,
+      nodeBatchConcurrency: env.FIGMA_NODE_BATCH_CONCURRENCY
+        ? Number(env.FIGMA_NODE_BATCH_CONCURRENCY)
+        : undefined,
+      maxDetailedCandidatesPerRole: env.FIGMA_MAX_DETAILED_CANDIDATES_PER_ROLE
+        ? Number(env.FIGMA_MAX_DETAILED_CANDIDATES_PER_ROLE)
+        : undefined,
+      maxTotalDetailedComponents: env.FIGMA_MAX_TOTAL_DETAILED_COMPONENTS
+        ? Number(env.FIGMA_MAX_TOTAL_DETAILED_COMPONENTS)
         : undefined,
       allowCachedCatalog: env.FIGMA_ALLOW_CACHED_CATALOG
         ? booleanFromEnv.parse(env.FIGMA_ALLOW_CACHED_CATALOG)

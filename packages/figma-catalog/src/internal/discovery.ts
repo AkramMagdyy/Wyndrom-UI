@@ -172,7 +172,10 @@ const createDiagnostics = (input: {
         demandedSemanticRoles: input.scanResult.loadingMetrics.demandedSemanticRoles,
         prefilteredCandidates: input.scanResult.loadingMetrics.prefilteredCandidates,
         skippedUnrelatedComponents:
-          input.scanResult.loadingMetrics.skippedUnrelatedComponents
+          input.scanResult.loadingMetrics.skippedUnrelatedComponents,
+        metadataOnlyMatches: input.scanResult.loadingMetrics.metadataOnlyMatches,
+        detailRequestsSkippedByEarlyStop:
+          input.scanResult.loadingMetrics.detailRequestsSkippedByEarlyStop
       }
     });
 
@@ -197,13 +200,16 @@ const createDiagnostics = (input: {
       safeContext: {
         hydratedCandidates: input.scanResult.loadingMetrics.hydratedCandidates,
         eligibleCandidates: input.scanResult.loadingMetrics.eligibleCandidates,
-        componentSetsHydrated: input.scanResult.loadingMetrics.componentSetsHydrated
+        componentSetsHydrated: input.scanResult.loadingMetrics.componentSetsHydrated,
+        detailRequestsPlanned: input.scanResult.loadingMetrics.detailRequestsPlanned,
+        detailRequestsStarted: input.scanResult.loadingMetrics.detailRequestsStarted,
+        detailRequestsCompleted: input.scanResult.loadingMetrics.detailRequestsCompleted
       }
     });
 
     if (input.scanResult.loadingMetrics.candidateBudgetReached) {
       diagnostics.push({
-        code: "FIGMA_CANDIDATE_BUDGET_REACHED",
+        code: "FIGMA_DETAIL_HYDRATION_BUDGET_REACHED",
         severity: "WARNING",
         stage: "DETAILS",
         message:
@@ -211,13 +217,37 @@ const createDiagnostics = (input: {
         retryable: false,
         safeContext: {
           prefilteredCandidates: input.scanResult.loadingMetrics.prefilteredCandidates,
-          hydratedCandidates: input.scanResult.loadingMetrics.hydratedCandidates
+          hydratedCandidates: input.scanResult.loadingMetrics.hydratedCandidates,
+          detailRequestsPlanned: input.scanResult.loadingMetrics.detailRequestsPlanned,
+          detailRequestsDeduplicated:
+            input.scanResult.loadingMetrics.detailRequestsDeduplicated
+        }
+      });
+    }
+
+    if (input.scanResult.loadingMetrics.rateLimitResponses > 0) {
+      diagnostics.push({
+        code: "FIGMA_RATE_LIMITED",
+        severity: "WARNING",
+        stage: "DETAILS",
+        message:
+          "Wyndrom continued using the Design System information already available.",
+        retryable: true,
+        safeContext: {
+          rateLimitResponses: input.scanResult.loadingMetrics.rateLimitResponses,
+          retryCount: input.scanResult.loadingMetrics.retryCount,
+          cooldownMs: input.scanResult.loadingMetrics.cooldownMs,
+          finalConcurrency: input.scanResult.loadingMetrics.finalConcurrency
         }
       });
     }
   }
 
   for (const endpointResult of input.scanResult.endpointResults ?? []) {
+    if (endpointResult.endpoint === "DETAILS" && endpointResult.status === "SUCCESS") {
+      continue;
+    }
+
     if (endpointResult.status === "SUCCESS") {
       diagnostics.push({
         code:
@@ -227,7 +257,9 @@ const createDiagnostics = (input: {
               ? "FIGMA_COMPONENT_SETS_LOAD_SUCCEEDED"
               : endpointResult.endpoint === "STYLES"
                 ? "FIGMA_STYLES_LOAD_SUCCEEDED"
-                : "DESIGN_SYSTEM_DISCOVERY_STARTED",
+                : endpointResult.endpoint === "VARIABLES"
+                  ? "FIGMA_VARIABLES_LOAD_SUCCEEDED"
+                  : "FIGMA_FILE_LOAD_SUCCEEDED",
         severity: "INFO",
         stage:
           endpointResult.endpoint === "COMPONENTS"
@@ -236,7 +268,9 @@ const createDiagnostics = (input: {
               ? "COMPONENTS"
               : endpointResult.endpoint === "STYLES"
                 ? "STYLES"
-                : "FILE_METADATA",
+                : endpointResult.endpoint === "VARIABLES"
+                  ? "VARIABLES"
+                  : "FILE_METADATA",
         message:
           endpointResult.endpoint === "COMPONENTS"
             ? "Figma components loaded successfully."
@@ -244,7 +278,9 @@ const createDiagnostics = (input: {
               ? "Figma component sets loaded successfully."
               : endpointResult.endpoint === "STYLES"
                 ? "Figma styles loaded successfully."
-                : "Figma endpoint completed successfully.",
+                : endpointResult.endpoint === "VARIABLES"
+                  ? "Figma variables loaded successfully."
+                  : "Figma file metadata loaded successfully.",
         retryable: false,
         safeContext: {
           ...(typeof endpointResult.httpStatus === "number"
