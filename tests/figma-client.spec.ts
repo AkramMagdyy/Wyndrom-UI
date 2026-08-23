@@ -556,9 +556,100 @@ describe("HttpFigmaApiClient", () => {
       return;
     }
 
+    expect(result.error.code).toBe("FIGMA_REQUEST_TIMEOUT");
     expect(result.error.message).toBe("Figma request timed out.");
     expect(result.error.details).toMatchObject({
-      category: "figma_timeout"
+      category: "figma_timeout",
+      discoveryPhase: "SOURCE_LOADING"
+    });
+  });
+
+  it("preserves structured errors when all candidate detail hydration requests fail", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(200, createComponentsResponse());
+      }
+
+      if (url.endsWith("/component_sets")) {
+        return createJsonResponse(200, createComponentSetsResponse());
+      }
+
+      if (url.endsWith("/styles")) {
+        return createJsonResponse(200, createStylesResponse());
+      }
+
+      if (url.includes("/nodes?")) {
+        return createJsonResponse(500, { temporary: true });
+      }
+
+      if (url.endsWith("/variables/local")) {
+        return createJsonResponse(200, {
+          meta: {
+            variableCollections: [],
+            variables: []
+          }
+        });
+      }
+
+      return createJsonResponse(200, createScopedFileResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0,
+      nodeBatchSize: 1
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.code).toBe("FIGMA_CANDIDATE_HYDRATION_FAILED");
+    expect(result.error.details).toMatchObject({
+      discoveryPhase: "DETAIL_HYDRATION",
+      underlyingCode: "FIGMA_REMOTE_SERVICE_FAILED",
+      detailRequestsPlanned: 2,
+      detailRequestsStarted: 2,
+      detailRequestsCompleted: 0
+    });
+    expect(JSON.stringify(result.error.toJSON())).not.toContain("top-secret-token");
+  });
+
+  it("classifies unexpected HTTP failures without collapsing to a generic catalog error", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/components")) {
+        return createJsonResponse(418, { hidden: true });
+      }
+
+      return createJsonResponse(200, createScopedFileResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new HttpFigmaApiClient({
+      apiBaseUrl: "https://api.figma.com",
+      accessToken: "top-secret-token",
+      requestTimeoutMs: 1000,
+      maxRetries: 0
+    });
+
+    const result = await client.getSourceBundle("AbC123xyz");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) {
+      return;
+    }
+
+    expect(result.error.code).toBe("FIGMA_UNEXPECTED_HTTP_STATUS");
+    expect(result.error.details).toMatchObject({
+      httpStatus: 418,
+      pathCategory: "FILE_COMPONENTS",
+      discoveryPhase: "SOURCE_LOADING"
     });
   });
 

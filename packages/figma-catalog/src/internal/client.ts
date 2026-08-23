@@ -46,6 +46,16 @@ const DEFAULT_STRONG_MATCH_METADATA_THRESHOLD = 0.82;
 const DEFAULT_STRONG_MATCH_MARGIN = 0.16;
 const DEFAULT_METADATA_ONLY_CANDIDATES_PER_ROLE = 2;
 
+const getOversizedResponseCode = (input: {
+  endpoint: "FILE" | "COMPONENTS" | "COMPONENT_SETS" | "DETAILS" | "STYLES" | "VARIABLES";
+  requestedIdCount?: number;
+}): DomainError["code"] =>
+  input.endpoint === "DETAILS"
+    ? input.requestedIdCount && input.requestedIdCount <= 1
+      ? "FIGMA_COMPONENT_SET_DETAIL_RESPONSE_TOO_LARGE"
+      : "FIGMA_COMPONENT_DETAIL_RESPONSE_TOO_LARGE"
+    : "FIGMA_CATALOG_INDEX_RESPONSE_TOO_LARGE";
+
 interface RawFigmaFrameReference {
   containingStateGroup?: {
     name?: string;
@@ -1979,15 +1989,26 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     }
 
     if (nodes.length === 0 && partialFailures.length > 0) {
+      const primaryFailure = partialFailures[0];
       return err(
         new FigmaDomainError({
-          code: "FIGMA_CATALOG_ERROR",
-          message: partialFailures[0]?.message ?? "Figma candidate detail hydration failed.",
+          code: "FIGMA_CANDIDATE_HYDRATION_FAILED",
+          message:
+            primaryFailure?.message ?? "Figma candidate detail hydration failed.",
           retryable: partialFailures.some((failure) => failure.retryable),
           details: {
             category: "figma_targeted_nodes",
             pathCategory: "FILE_NODES_DETAIL",
-            required: true
+            required: true,
+            discoveryPhase: "DETAIL_HYDRATION",
+            ...(primaryFailure?.code ? { underlyingCode: primaryFailure.code } : {}),
+            detailRequestsPlanned: tasks.length,
+            detailRequestsStarted: requestCount,
+            detailRequestsCompleted: governor.requestsCompleted,
+            rateLimitResponses: governor.requestsRateLimited,
+            retryCount: governor.retriesPerformed,
+            sizeGuardTriggers,
+            usableComponentsRetained: cachedNodes.length
           }
         })
       );
@@ -2181,14 +2202,16 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         clearTimeout(timeout);
         return err(
           new FigmaDomainError({
-            code: "FIGMA_CATALOG_ERROR",
-            message: `Figma request failed with status ${response.status}.`,
+            code: "FIGMA_UNEXPECTED_HTTP_STATUS",
+            message: "Figma request failed with an unexpected HTTP status.",
             retryable: false,
             details: {
               httpStatus: response.status,
               pathCategory: this.toPathCategory(options.endpoint),
               required: !options.optionalStage,
-              category: options.category
+              category: options.category,
+              discoveryPhase:
+                options.endpoint === "DETAILS" ? "DETAIL_HYDRATION" : "SOURCE_LOADING"
             }
           })
         );
@@ -2204,11 +2227,39 @@ export class HttpFigmaApiClient implements FigmaApiClient {
         clearTimeout(timeout);
         return err(
           new FigmaDomainError({
-            code: "FIGMA_CATALOG_ERROR",
+            code: getOversizedResponseCode(
+              options.endpoint === "DETAILS"
+                ? {
+                    endpoint: options.endpoint,
+                    requestedIdCount: Number(
+                      new URL(url)
+                        .searchParams.get("ids")
+                        ?.split(",")
+                        .filter(Boolean).length ?? 0
+                    )
+                  }
+                : {
+                    endpoint: options.endpoint
+                  }
+            ),
             message: "Figma response exceeded the safe size limit.",
             retryable: false,
             details: {
-              category: "figma_response_size"
+              category: "figma_response_size",
+              pathCategory: this.toPathCategory(options.endpoint),
+              ...(options.endpoint === "DETAILS"
+                ? {
+                    requestedIdCount: Number(
+                      new URL(url)
+                        .searchParams.get("ids")
+                        ?.split(",")
+                        .filter(Boolean).length ?? 0
+                    )
+                  }
+                : {}),
+              required: !options.optionalStage,
+              discoveryPhase:
+                options.endpoint === "DETAILS" ? "DETAIL_HYDRATION" : "SOURCE_LOADING"
             }
           })
         );
@@ -2242,7 +2293,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
       return err(
         new FigmaDomainError({
-          code: "FIGMA_CATALOG_ERROR",
+          code: isAbortError ? "FIGMA_REQUEST_TIMEOUT" : "FIGMA_NETWORK_FAILURE",
           message: isAbortError
             ? "Figma request timed out."
             : options.optionalStage
@@ -2252,7 +2303,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           details: {
             category: isAbortError ? "figma_timeout" : "figma_network",
             pathCategory: this.toPathCategory(options.endpoint),
-            required: !options.optionalStage
+            required: !options.optionalStage,
+            discoveryPhase:
+              options.endpoint === "DETAILS" ? "DETAIL_HYDRATION" : "SOURCE_LOADING"
           }
         })
       );
@@ -2275,6 +2328,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
     }
   ): Promise<Result<FetchJsonResult<T>, DomainError>> {
     let attempt = 0;
+    let lastError: DomainError | undefined;
 
     while (attempt <= this.options.maxRetries) {
       attempt += 1;
@@ -2282,10 +2336,13 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       if (result.ok) {
         return result;
       }
+      lastError = result.error;
 
       if (
         result.error.code === "FIGMA_RATE_LIMITED" ||
         result.error.code === "FIGMA_REMOTE_SERVICE_FAILED" ||
+        result.error.code === "FIGMA_REQUEST_TIMEOUT" ||
+        result.error.code === "FIGMA_NETWORK_FAILURE" ||
         (result.error.details?.category === "figma_network" &&
           result.error.retryable)
       ) {
@@ -2302,15 +2359,21 @@ export class HttpFigmaApiClient implements FigmaApiClient {
       return result;
     }
 
+    if (lastError) {
+      return err(lastError);
+    }
+
     return err(
       new FigmaDomainError({
-        code: "FIGMA_CATALOG_ERROR",
+        code: "FIGMA_DISCOVERY_RUNTIME_ERROR",
         message: "Figma request exhausted retries.",
         retryable: true,
         details: {
           category: options.category,
           pathCategory: this.toPathCategory(options.endpoint),
-          required: !options.optionalStage
+          required: !options.optionalStage,
+          discoveryPhase:
+            options.endpoint === "DETAILS" ? "DETAIL_HYDRATION" : "SOURCE_LOADING"
         }
       })
     );
@@ -2412,7 +2475,7 @@ export class HttpFigmaApiClient implements FigmaApiClient {
           await reader.cancel();
           return err(
             new FigmaDomainError({
-              code: "FIGMA_CATALOG_ERROR",
+              code: "FIGMA_REQUEST_TIMEOUT",
               message: "Figma request timed out.",
               retryable: true,
               details: {
@@ -2423,7 +2486,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
                 safeSizeGuardTriggered: false,
                 parsingSucceeded: false,
                 parsedRecordCount: 0,
-                required: context.required
+                required: context.required,
+                discoveryPhase:
+                  context.endpoint === "DETAILS" ? "DETAIL_HYDRATION" : "SOURCE_LOADING"
               }
             })
           );
@@ -2438,15 +2503,18 @@ export class HttpFigmaApiClient implements FigmaApiClient {
 
         if (totalBytes > this.getMaxResponseBytes()) {
           await reader.cancel();
-          const oversizedCode =
-            context.endpoint === "DETAILS"
-              ? context.requestedIdCount && context.requestedIdCount <= 1
-                ? "FIGMA_COMPONENT_SET_DETAIL_RESPONSE_TOO_LARGE"
-                : "FIGMA_COMPONENT_DETAIL_RESPONSE_TOO_LARGE"
-              : "FIGMA_CATALOG_INDEX_RESPONSE_TOO_LARGE";
           return err(
             new FigmaDomainError({
-              code: oversizedCode,
+              code: getOversizedResponseCode(
+                typeof context.requestedIdCount === "number"
+                  ? {
+                      endpoint: context.endpoint,
+                      requestedIdCount: context.requestedIdCount
+                    }
+                  : {
+                      endpoint: context.endpoint
+                    }
+              ),
               message: "Figma response exceeded the safe size limit.",
               retryable: false,
               details: {
@@ -2460,7 +2528,9 @@ export class HttpFigmaApiClient implements FigmaApiClient {
                 safeSizeGuardTriggered: true,
                 parsingSucceeded: false,
                 parsedRecordCount: 0,
-                required: context.required
+                required: context.required,
+                discoveryPhase:
+                  context.endpoint === "DETAILS" ? "DETAIL_HYDRATION" : "SOURCE_LOADING"
               }
             })
           );

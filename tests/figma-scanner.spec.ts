@@ -253,7 +253,7 @@ describe("FigmaCatalogScannerService", () => {
         return {
           ok: false,
           error: new SharedDomainError({
-            code: "FIGMA_CATALOG_ERROR",
+            code: "FIGMA_REQUEST_TIMEOUT",
             message: "Figma request timed out.",
             retryable: true,
             details: {
@@ -290,7 +290,7 @@ describe("FigmaCatalogScannerService", () => {
       return;
     }
 
-    expect(result.error.code).toBe("FIGMA_CATALOG_ERROR");
+    expect(result.error.code).toBe("FIGMA_REQUEST_TIMEOUT");
     expect(result.error.message).toBe("Figma request timed out.");
     expect(result.error.details).toMatchObject({
       category: "figma_timeout"
@@ -302,7 +302,7 @@ describe("FigmaCatalogScannerService", () => {
         stage: "load-source",
         retryable: true,
         message: "Figma request timed out.",
-        code: "FIGMA_CATALOG_ERROR",
+        code: "FIGMA_REQUEST_TIMEOUT",
         category: "NETWORK"
       }
     ]);
